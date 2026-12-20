@@ -1,0 +1,110 @@
+// config.h — definições do MeshDeck T-Deck (persistidas na NVS como um blob).
+// Os nomes seguem o config.proto do Meshtastic, para quem vem do MeshDeckWeb.
+#pragma once
+#include <stdint.h>
+#include <string.h>
+
+constexpr uint16_t CONFIG_VERSION = 4;
+constexpr int MAX_CHANNELS = 8;  // como o firmware (índices 0–7)
+constexpr int AUTO_BUILTINS = 8;
+constexpr int AUTO_CUSTOM = 8;
+constexpr int AUTO_TPL_LEN = 160;
+constexpr int MAX_FAVORITES = 32;
+
+struct ChannelCfg {
+  bool enabled = false;
+  char name[12] = "";      // vazio = nome do preset (LongFast, …)
+  uint8_t psk[32] = {0};
+  uint8_t pskLen = 0;      // 1 = AQ== (chave por defeito)
+  uint8_t positionPrecision = 32;  // 0 = não partilhar posição neste canal
+};
+
+enum Who : uint8_t { WHO_ALL = 0, WHO_FAVORITES = 1 };
+
+struct AutoCmdCfg {
+  bool enabled = true;
+  uint8_t who = WHO_ALL;
+  char tpl[AUTO_TPL_LEN] = "";  // vazio = modelo por defeito do idioma
+};
+
+struct AutoCustomCfg {
+  bool enabled = false;
+  uint8_t who = WHO_ALL;
+  char word[25] = "";
+  char reply[AUTO_TPL_LEN] = "";
+};
+
+struct AutomationsCfg {
+  bool enabled = false;     // como no MeshDeckWeb: vem desligado
+  bool dm = true;
+  uint8_t channelMask = 0;  // bit i = responder no canal i
+  uint16_t cooldownS = 30;
+  uint8_t maxPerMin = 5;
+  bool ignoreMqtt = true;
+  AutoCmdCfg cmd[AUTO_BUILTINS];
+  AutoCustomCfg custom[AUTO_CUSTOM];
+};
+
+struct Config {
+  uint16_t version = CONFIG_VERSION;
+  // Utilizador
+  char longName[40] = "";   // vazio = "MeshDeck xxxx"
+  char shortName[5] = "";   // vazio = últimos 4 hex do ID
+  bool isLicensed = false;
+  // LoRa
+  uint8_t region = 3;       // EU_868
+  uint8_t preset = 0;       // LONG_FAST
+  uint16_t slot = 0;        // 0 = pelo hash do nome do canal
+  int8_t txPower = 22;      // dBm (o SX1262 dá no máximo 22)
+  uint8_t hopLimit = 3;
+  uint8_t role = 1;         // CLIENT_MUTE: não retransmite (CLIENT = 0)
+  bool rxBoostedGain = true;
+  ChannelCfg channel[MAX_CHANNELS];
+  // Difusões periódicas (minutos; 0 = nunca)
+  uint16_t nodeInfoMin = 180;
+  uint16_t positionMin = 15;
+  uint16_t telemetryMin = 30;
+  bool gpsEnabled = true;
+  // Ecrã e sistema
+  uint8_t lang = 0;         // 0 = pt, 1 = en
+  int16_t tzMin = 0;        // Portugal continental
+  bool euDst = true;        // hora de verão da UE
+  uint8_t brightness = 12;  // 1–16 (o controlador do T-Deck tem 16 níveis)
+  uint16_t screenOffS = 120;
+  bool sdLog = true;        // pacotes em CSV no cartão
+  bool kbBeep = false;
+  // Automações
+  AutomationsCfg automations;
+  // Favoritos (o MeshDeckWeb guarda-os no firmware do nó; aqui somos o nó)
+  uint32_t favorites[MAX_FAVORITES] = {0};
+
+  Config() {
+    channel[0].enabled = true;
+    channel[0].psk[0] = 1;  // AQ==
+    channel[0].pskLen = 1;
+    automations.cmd[5].who = WHO_FAVORITES;  // dist
+    automations.cmd[6].who = WHO_FAVORITES;  // pos
+  }
+  bool isFavorite(uint32_t n) const {
+    for (uint32_t f : favorites)
+      if (f == n) return true;
+    return false;
+  }
+  bool toggleFavorite(uint32_t n) {
+    for (uint32_t& f : favorites)
+      if (f == n) { f = 0; return false; }
+    for (uint32_t& f : favorites)
+      if (!f) { f = n; return true; }
+    return false;
+  }
+};
+
+namespace config {
+Config& get();
+// Aplica um URL de canais do Meshtastic à configuração (não guarda).
+// Devolve o número de canais importados, ou -1 com a razão em err.
+int importChannelUrl(const char* url, char* err, size_t errCap);
+bool load();   // false = usou os valores por defeito
+bool save();
+void reset();
+}  // namespace config

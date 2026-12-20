@@ -1,0 +1,6 @@
+.pio/
+dist/
+tests/host/meshtool
+tests/host/unit_tests
+__pycache__/
+.idea/

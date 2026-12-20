@@ -1,0 +1,86 @@
+#include "hw/radio.h"
+
+#include <Arduino.h>
+#include <RadioLib.h>
+#include <SPI.h>
+
+#include "board.h"
+
+static SX1262 g_lora = new Module(PIN_LORA_CS, PIN_LORA_DIO1, PIN_LORA_RST, PIN_LORA_BUSY, SPI);
+static volatile bool g_irq = false;
+static volatile bool g_txActive = false;
+
+static void IRAM_ATTR onDio1() {
+  if (!g_txActive) g_irq = true;
+}
+
+bool LoRaRadio::begin(float freqMHz, const mesh::Preset& p, int8_t powerDbm, bool boostedGain) {
+  err_ = g_lora.begin(freqMHz, p.bwKHz, p.sf, p.cr, mesh::SYNC_WORD, powerDbm, mesh::PREAMBLE_LEN, LORA_TCXO_V, false);
+  if (err_ != RADIOLIB_ERR_NONE) {
+    ok_ = false;
+    return false;
+  }
+  g_lora.setDio2AsRfSwitch(true);
+  g_lora.setCurrentLimit(140);
+  g_lora.setCRC(2);  // CRC de 2 bytes, como o firmware
+  g_lora.setRxBoostedGainMode(boostedGain);
+  g_lora.setPacketReceivedAction(onDio1);
+  err_ = g_lora.startReceive();
+  ok_ = err_ == RADIOLIB_ERR_NONE;
+  return ok_;
+}
+
+bool LoRaRadio::reconfigure(float freqMHz, const mesh::Preset& p, int8_t powerDbm, bool boostedGain) {
+  if (!ok_) return begin(freqMHz, p, powerDbm, boostedGain);
+  g_lora.standby();
+  bool good = g_lora.setFrequency(freqMHz) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(p.bwKHz) == RADIOLIB_ERR_NONE &&
+              g_lora.setSpreadingFactor(p.sf) == RADIOLIB_ERR_NONE && g_lora.setCodingRate(p.cr) == RADIOLIB_ERR_NONE &&
+              g_lora.setOutputPower(powerDbm) == RADIOLIB_ERR_NONE;
+  g_lora.setRxBoostedGainMode(boostedGain);
+  g_irq = false;
+  err_ = g_lora.startReceive();
+  return good && err_ == RADIOLIB_ERR_NONE;
+}
+
+void LoRaRadio::poll(RxFn fn) {
+  if (!ok_ || !g_irq) return;
+  g_irq = false;
+  busySinceMs_ = 0;
+  uint8_t buf[256];
+  size_t len = g_lora.getPacketLength();
+  int16_t st = len > 0 && len <= 255 ? g_lora.readData(buf, len) : RADIOLIB_ERR_PACKET_TOO_LONG;
+  float snr = g_lora.getSNR();
+  int16_t rssi = int16_t(g_lora.getRSSI());
+  g_lora.startReceive();
+  if (st == RADIOLIB_ERR_CRC_MISMATCH) { crc_++; return; }
+  if (st != RADIOLIB_ERR_NONE || len < mesh::HEADER_LEN) return;
+  rx_++;
+  fn(buf, len, snr, rssi);
+}
+
+bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
+  if (!ok_) return false;
+  g_txActive = true;
+  int16_t st = g_lora.transmit(buf, len);
+  g_txActive = false;
+  g_irq = false;
+  g_lora.startReceive();
+  return st == RADIOLIB_ERR_NONE;
+}
+
+bool LoRaRadio::channelBusy() {
+  if (!ok_) return false;
+  // Cabeçalho LoRa válido = alguém está a meio de um pacote. Se o estado
+  // ficar preso (pacote que nunca acaba), reinicia a recepção.
+  bool busy = g_lora.getIrqFlags() & RADIOLIB_SX126X_IRQ_HEADER_VALID;
+  if (!busy) { busySinceMs_ = 0; return false; }
+  uint32_t now = millis();
+  if (!busySinceMs_) busySinceMs_ = now;
+  if (now - busySinceMs_ > 3000) {
+    busySinceMs_ = 0;
+    g_lora.standby();
+    g_lora.startReceive();
+    return false;
+  }
+  return true;
+}
