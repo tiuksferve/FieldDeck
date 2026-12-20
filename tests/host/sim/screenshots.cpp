@@ -1,0 +1,632 @@
+// screenshots — desenha o ui.cpp verdadeiro no Linux e grava PNGs dos ecrãs.
+//
+// Uma rede fictícia (nomes e posições inventados) envia pacotes Meshtastic
+// reais, cifrados, ao router do firmware; o ecrã é um sprite LovyanGFX em
+// memória. Uso: make -C tests/host screenshots  →  tests/host/sim/out/*.png
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <zlib.h>
+
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "app/automations.h"
+#include "app/config.h"
+#include "app/messages.h"
+#include "app/metrics.h"
+#include "app/nodedb.h"
+#include "app/platform.h"
+#include "hw/gps.h"
+#include "hw/input.h"
+#include "hw/power.h"
+#include "hw/storage.h"
+#include "mesh/pb.h"
+#include "mesh/router.h"
+#include "ui/display.h"
+#include "ui/ui.h"
+
+using namespace mesh;
+
+// ── relógio e plataforma ────────────────────────────────────────────────────
+uint32_t g_simMs = 1000;
+static const uint32_t EPOCH0 = 1797757200;  // 20/12/2026 09:00 UTC
+static uint32_t g_rng = 0x9E3779B9;
+uint32_t platform::millis32() { return g_simMs; }
+uint32_t platform::epoch() { return EPOCH0 + g_simMs / 1000; }
+uint32_t platform::random32() {
+  g_rng ^= g_rng << 13;
+  g_rng ^= g_rng >> 17;
+  g_rng ^= g_rng << 5;
+  return g_rng;
+}
+int16_t platform::tzOffsetMin() { return config::get().tzMin; }
+static float frand(float a, float b) { return a + (b - a) * float(platform::random32() % 10000) / 10000.f; }
+
+// ── hardware falso ──────────────────────────────────────────────────────────
+static const double MY_LAT = 38.7139, MY_LON = -9.1394;  // centro de Lisboa (fictício)
+static GpsState g_gps;
+const GpsState& gps::state() { return g_gps; }
+int power::percent() { return 78; }
+float power::voltage() { return 3.97f; }
+uint32_t input::lastActivityMs() { return g_simMs; }
+LGFX_TDeck* LGFX_TDeck::instance = nullptr;
+
+// Cartão SD falso: MESHDECK_SD aponta para uma pasta com maps/{z}/{x}/{y}.jpg.
+static std::string g_sdRoot;
+static bool g_sdMaps = true;
+bool storage::exists(const char* path) {
+  if (!g_sdMaps || g_sdRoot.empty()) return false;
+  struct stat st;
+  return stat((g_sdRoot + path).c_str(), &st) == 0;
+}
+size_t storage::readFile(const char* path, uint8_t* out, size_t cap) {
+  if (!g_sdMaps || g_sdRoot.empty()) return 0;
+  FILE* f = fopen((g_sdRoot + path).c_str(), "rb");
+  if (!f) return 0;
+  size_t n = fread(out, 1, cap, f);
+  fclose(f);
+  return n;
+}
+
+static void localInfo(LocalInfo& li) {
+  li.hasPos = true;
+  li.latI = int32_t(lround(g_gps.lat * 1e7));
+  li.lonI = int32_t(lround(g_gps.lon * 1e7));
+  li.hasAlt = true;
+  li.alt = 74;
+  li.sats = g_gps.sats;
+  li.pdop = 110;
+  li.batteryPct = power::percent();
+  li.voltage = power::voltage();
+}
+
+// ── a rede fictícia ─────────────────────────────────────────────────────────
+static const uint32_t ME = 0x7bda3c2e;
+struct Peer {
+  uint32_t num;
+  const char* longName;
+  const char* shortName;
+  uint8_t hw, role;  // role: 0 CLIENT, 2 ROUTER, …
+  double lat, lon;
+  int hops;
+  float snr;
+  int16_t rssi;
+  bool user;  // envia NodeInfo
+  int battery;
+};
+static Peer peers[] = {
+    {0x3a91c7e2, "Monsanto Repetidor", "MONS", 43, 2, 38.7287, -9.1885, 0, 9.5f, -78, true, 101},
+    {0x55e0a1b4, "Base Almada", "ALMD", 9, 0, 38.6790, -9.1569, 0, 4.25f, -96, true, 92},
+    {0xc41f0d77, "Rui Heltec V3", "RUI", 43, 0, 38.7480, -9.1050, 1, 1.75f, -104, true, 64},
+    {0x9b2e6f10, "Ana Carro", "ANA", 50, 0, 38.7010, -9.2600, 1, -2.5f, -109, true, 88},
+    {0x2d7c8e41, "Cascais Norte", "CSC", 25, 0, 38.7300, -9.4200, 0, -6.75f, -118, true, 71},
+    {0x8f03b5a9, "Sintra Serra", "SNT1", 39, 2, 38.7880, -9.3900, 2, 3.0f, -101, true, 100},
+    {0x61aa4d02, "Estacao Meteo Oeiras", "WX01", 43, 6, 38.6920, -9.3100, 1, 0.5f, -107, true, 101},
+    {0xe5c27b38, "Setubal Gateway", "STB", 43, 0, 38.5244, -8.8882, 3, -4.0f, -112, true, 100},
+    {0x14b8e9cd, "Barreiro Solar", "BRS", 39, 2, 38.6630, -9.0720, 1, 2.25f, -103, true, 98},
+    {0xa1b2c3d4, "", "", 0, 0, 0, 0, 2, -1.0f, -110, false, -1},
+};
+static const int NPEERS = sizeof(peers) / sizeof(peers[0]);
+static Peer* peer(uint32_t num) {
+  for (Peer& p : peers)
+    if (p.num == num) return &p;
+  return nullptr;
+}
+
+static NodeDB g_db;
+static MessageStore g_msgs;
+static Metrics g_metrics;
+static autom::Engine g_bot;
+static Mesh* g_mesh;
+static ChannelKey g_keys[MAX_CHANNELS];
+static uint8_t g_hash[MAX_CHANNELS];
+
+struct Pending {
+  uint32_t atMs;
+  std::vector<uint8_t> pkt;
+  float snr;
+  int16_t rssi;
+};
+static std::deque<Pending> g_pending;
+
+static void computeKeys() {
+  const Config& c = config::get();
+  for (int i = 0; i < MAX_CHANNELS; i++) {
+    expandPsk(c.channel[i].psk, c.channel[i].pskLen, g_keys[i]);
+    g_hash[i] = channelHash(g_mesh->channelName(i), g_keys[i]);
+  }
+}
+
+static std::vector<uint8_t> build(uint32_t from, uint32_t to, const Data& d, int hops, int ch, bool wantAck = false,
+                                  uint32_t id = 0, uint8_t hopStart = 3, bool mqtt = false) {
+  Header h;
+  h.from = from;
+  h.to = to;
+  h.id = id ? id : platform::random32();
+  h.hopStart = hopStart;
+  h.hopLimit = uint8_t(hopStart - hops);
+  h.wantAck = wantAck;
+  h.viaMqtt = mqtt;
+  h.channelHash = g_hash[ch];
+  h.relayNode = hops ? uint8_t(peers[0].num & 0xFF) : uint8_t(from & 0xFF);
+  std::vector<uint8_t> out(MAX_PACKET);
+  packHeader(h, out.data());
+  size_t n = encodeData(d, out.data() + HEADER_LEN, MAX_PAYLOAD);
+  cryptPayload(g_keys[ch], from, h.id, out.data() + HEADER_LEN, n);
+  out.resize(HEADER_LEN + n);
+  return out;
+}
+
+static void deliver(const std::vector<uint8_t>& pkt, float snr, int16_t rssi) {
+  g_mesh->onReceive(pkt.data(), pkt.size(), snr, rssi);
+}
+
+static void later(uint32_t inMs, std::vector<uint8_t> pkt, float snr, int16_t rssi) {
+  g_pending.push_back({g_simMs + inMs, std::move(pkt), snr, rssi});
+}
+
+static float jitter(const Peer& p) { return p.snr + frand(-1.5f, 1.5f); }
+
+static void sendFrom(Peer& p, uint32_t to, const Data& d, int ch = 0, bool wantAck = false, uint32_t id = 0,
+                     bool mqtt = false) {
+  deliver(build(p.num, to, d, p.hops, ch, wantAck, id, p.hops > 3 ? p.hops : 3, mqtt), jitter(p),
+          int16_t(p.rssi + int(frand(-3, 3))));
+}
+
+static uint32_t sendText(Peer& p, const char* text, int ch = 0, uint32_t to = BROADCAST, uint32_t replyId = 0) {
+  Data d;
+  d.portnum = PORT_TEXT;
+  d.payloadLen = uint16_t(strlen(text));
+  memcpy(d.payload, text, d.payloadLen);
+  d.replyId = replyId;
+  uint32_t id = platform::random32();
+  sendFrom(p, to, d, ch, to != BROADCAST, id);
+  return id;
+}
+
+static void sendUser(Peer& p) {
+  User u;
+  nodeIdString(p.num, u.id);
+  snprintf(u.longName, sizeof(u.longName), "%s", p.longName);
+  snprintf(u.shortName, sizeof(u.shortName), "%s", p.shortName);
+  u.hwModel = p.hw;
+  u.role = p.role;
+  Data d;
+  d.portnum = PORT_NODEINFO;
+  d.payloadLen = uint16_t(encodeUser(u, d.payload, sizeof(d.payload)));
+  sendFrom(p, BROADCAST, d);
+}
+
+static void sendPos(Peer& p) {
+  Position pos;
+  pos.hasLatLon = true;
+  pos.latI = int32_t(lround(p.lat * 1e7));
+  pos.lonI = int32_t(lround(p.lon * 1e7));
+  pos.hasAltitude = true;
+  pos.altitude = int32_t(20 + (p.num % 300));
+  pos.time = platform::epoch();
+  pos.satsInView = 6 + p.num % 7;
+  pos.precisionBits = 32;
+  Data d;
+  d.portnum = PORT_POSITION;
+  d.payloadLen = uint16_t(encodePosition(pos, d.payload, sizeof(d.payload)));
+  sendFrom(p, BROADCAST, d);
+}
+
+static void sendTelem(Peer& p) {
+  Telemetry t;
+  t.time = platform::epoch();
+  t.kind = Telemetry::DEVICE;
+  t.device.hasBattery = p.battery >= 0;
+  t.device.batteryLevel = uint32_t(p.battery);
+  t.device.hasVoltage = true;
+  t.device.voltage = p.battery == 101 ? 4.95f : 3.5f + 0.007f * float(p.battery);
+  t.device.hasChUtil = t.device.hasAirTx = t.device.hasUptime = true;
+  t.device.channelUtilization = frand(6, 19);
+  t.device.airUtilTx = frand(0.3f, 2.4f);
+  t.device.uptimeSeconds = 3600 * (5 + p.num % 90) + g_simMs / 1000;
+  Data d;
+  d.portnum = PORT_TELEMETRY;
+  d.payloadLen = uint16_t(encodeTelemetry(t, d.payload, sizeof(d.payload)));
+  sendFrom(p, BROADCAST, d);
+  if (p.role == 6 || p.num == peers[0].num) {  // sensores
+    Telemetry e;
+    e.time = platform::epoch();
+    e.kind = Telemetry::ENVIRONMENT;
+    e.env.hasTemp = e.env.hasHum = e.env.hasPress = true;
+    e.env.temperature = frand(12.5f, 14.5f);
+    e.env.humidity = frand(68, 79);
+    e.env.pressure = frand(1017, 1021);
+    d.payloadLen = uint16_t(encodeTelemetry(e, d.payload, sizeof(d.payload)));
+    sendFrom(p, BROADCAST, d);
+  }
+}
+
+static void sendNeighbors(Peer& p, std::initializer_list<std::pair<uint32_t, float>> nb) {
+  Data d;
+  d.portnum = PORT_NEIGHBORINFO;
+  pb::Writer w(d.payload, sizeof(d.payload));
+  w.u32(1, p.num);
+  w.u32(2, p.num);
+  w.u32(3, 900);
+  for (auto& n : nb) {
+    uint8_t sub[32];
+    pb::Writer s(sub, sizeof(sub));
+    s.u32(1, n.first);
+    s.f32(2, n.second);
+    w.bytes(4, sub, s.size());
+  }
+  d.payloadLen = uint16_t(w.size());
+  sendFrom(p, BROADCAST, d);
+}
+
+// O que o T-Deck transmite: a rede responde como responderia no ar.
+struct SimRadio : RadioIface {
+  bool transmit(const uint8_t* buf, size_t len) override {
+    Header h;
+    if (!unpackHeader(buf, len, h) || h.from != ME) return true;
+    int ch = -1;
+    for (int i = 0; i < MAX_CHANNELS; i++)
+      if (config::get().channel[i].enabled && g_hash[i] == h.channelHash) { ch = i; break; }
+    if (ch < 0) return true;
+    std::vector<uint8_t> plain(buf + HEADER_LEN, buf + len);
+    cryptPayload(g_keys[ch], h.from, h.id, plain.data(), plain.size());
+    Data d;
+    if (!decodeData(plain.data(), plain.size(), d)) return true;
+    if (h.to == BROADCAST) {
+      // Monsanto retransmite: eco do nosso próprio pacote = "retransmitida".
+      std::vector<uint8_t> echo(buf, buf + len);
+      Header eh = h;
+      eh.hopLimit = uint8_t(h.hopLimit - 1);
+      eh.relayNode = uint8_t(peers[0].num & 0xFF);
+      packHeader(eh, echo.data());
+      later(1800, echo, 8.75f, -80);
+      return true;
+    }
+    Peer* p = peer(h.to);
+    if (!p || !p->user) return true;
+    if (d.portnum == PORT_TRACEROUTE && d.wantResponse) {
+      RouteDiscovery rd;
+      rd.route[0] = peers[0].num;
+      rd.route[1] = peers[8].num;
+      rd.routeLen = 2;
+      rd.snrTowards[0] = int8_t(9.25f * 4);
+      rd.snrTowards[1] = int8_t(5.5f * 4);
+      rd.snrTowards[2] = int8_t(2.75f * 4);
+      rd.snrTowardsLen = 3;
+      rd.routeBack[0] = peers[8].num;
+      rd.routeBack[1] = peers[0].num;
+      rd.routeBackLen = 2;
+      rd.snrBack[0] = int8_t(3.5f * 4);
+      rd.snrBack[1] = int8_t(6.0f * 4);
+      rd.snrBackLen = 2;
+      Data r;
+      r.portnum = PORT_TRACEROUTE;
+      r.requestId = h.id;
+      r.payloadLen = uint16_t(encodeRouteDiscovery(rd, r.payload, sizeof(r.payload)));
+      later(4200, build(p->num, ME, r, 2, ch), 9.0f, -79);
+    } else if (h.wantAck) {
+      Data r;
+      r.portnum = PORT_ROUTING;
+      r.requestId = h.id;
+      r.payloadLen = uint16_t(encodeRoutingAck(0, r.payload, sizeof(r.payload)));
+      later(2600 + p->hops * 900, build(p->num, ME, r, p->hops, ch), jitter(*p), p->rssi);
+    }
+    return true;
+  }
+};
+static SimRadio g_radio;
+
+static void step(uint32_t ms) {
+  for (uint32_t t = 0; t < ms; t += 50) {
+    g_simMs += 50;
+    while (!g_pending.empty() && g_pending.front().atMs <= g_simMs) {
+      Pending p = g_pending.front();
+      g_pending.pop_front();
+      deliver(p.pkt, p.snr, p.rssi);
+    }
+    g_mesh->loop();
+  }
+}
+
+// Tráfego de fundo: posições, telemetria e NodeInfo a intervalos irregulares.
+static void background(uint32_t ms) {
+  const uint32_t end = g_simMs + ms;
+  while (g_simMs < end) {
+    step(5000);
+    for (Peer& p : peers) {
+      uint32_t r = platform::random32() % 1000;
+      if (r < 6) sendPos(p);
+      else if (r < 11 && p.user) sendTelem(p);
+      else if (r < 12 && p.user) sendUser(p);
+      else if (r < 15 && !p.user) {  // nó sem NodeInfo: só telemetria
+        sendTelem(p);
+      }
+    }
+    // A Ana anda de carro.
+    peers[3].lat += 0.000004;
+    peers[3].lon += 0.000011;
+  }
+}
+
+// ── ecrã → PNG ──────────────────────────────────────────────────────────────
+static void putU32(std::vector<uint8_t>& v, uint32_t x) {
+  for (int i = 3; i >= 0; i--) v.push_back(uint8_t(x >> (8 * i)));
+}
+static void chunk(FILE* f, const char* type, const std::vector<uint8_t>& data) {
+  std::vector<uint8_t> c;
+  putU32(c, uint32_t(data.size()));
+  c.insert(c.end(), type, type + 4);
+  c.insert(c.end(), data.begin(), data.end());
+  uint32_t crc = uint32_t(crc32(0, c.data() + 4, uInt(c.size() - 4)));
+  putU32(c, crc);
+  fwrite(c.data(), 1, c.size(), f);
+}
+
+static int g_shot = 0;
+static void savePng(const char* name, int scale = 2) {
+  LGFX_TDeck* s = LGFX_TDeck::instance;
+  const int w = s->width(), h = s->height();
+  std::vector<uint8_t> rgb(size_t(w) * h * 3);
+  s->readRectRGB(0, 0, w, h, rgb.data());
+  const int W = w * scale, H = h * scale;
+  std::vector<uint8_t> raw;
+  raw.reserve(size_t(H) * (W * 3 + 1));
+  for (int y = 0; y < H; y++) {
+    raw.push_back(0);
+    for (int x = 0; x < W; x++) {
+      const uint8_t* px = &rgb[(size_t(y / scale) * w + x / scale) * 3];
+      raw.insert(raw.end(), px, px + 3);
+    }
+  }
+  uLongf zn = compressBound(uLong(raw.size()));
+  std::vector<uint8_t> z(zn);
+  compress2(z.data(), &zn, raw.data(), uLong(raw.size()), 9);
+  z.resize(zn);
+  char path[128];
+  snprintf(path, sizeof(path), "out/%02d-%s.png", ++g_shot, name);
+  FILE* f = fopen(path, "wb");
+  if (!f) { perror(path); exit(1); }
+  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  fwrite(sig, 1, 8, f);
+  std::vector<uint8_t> ihdr;
+  putU32(ihdr, uint32_t(W));
+  putU32(ihdr, uint32_t(H));
+  ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
+  chunk(f, "IHDR", ihdr);
+  chunk(f, "IDAT", z);
+  chunk(f, "IEND", {});
+  fclose(f);
+  printf("%s\n", path);
+}
+
+static void key(char k) {
+  InputEvent e;
+  e.kind = IN_KEY;
+  e.key = k;
+  ui::handle(e);
+}
+static void press(InputKind k, int times = 1) {
+  for (int i = 0; i < times; i++) {
+    InputEvent e;
+    e.kind = k;
+    ui::handle(e);
+  }
+}
+static void type(const char* s) {
+  for (; *s; s++) key(*s);
+}
+static void draw() {
+  step(1200);
+  ui::loop();
+}
+static void shot(const char* name) {
+  draw();
+  savePng(name);
+}
+
+static bool isFavSim(uint32_t n) { return config::get().isFavorite(n); }
+static void selectNode(uint32_t num) {
+  static uint16_t order[MAX_NODES];
+  size_t n = g_db.sorted(order, MAX_NODES, NodeDB::BY_LAST_HEARD, isFavSim, g_gps.lat, g_gps.lon, true);
+  key('1');
+  key(0x08);
+  press(IN_UP, MAX_NODES);
+  for (size_t i = 0; i < n; i++) {
+    if (g_db.at(order[i]).num == num) break;
+    press(IN_DOWN);
+  }
+}
+static void openDm(uint32_t num) {
+  ConvKey list[32];
+  size_t n = g_msgs.conversations(list, 32, ME);
+  key('2');
+  press(IN_UP, 40);
+  int idx = 2;  // dois canais activos
+  for (size_t i = 0; i < n; i++) {
+    if (!list[i].dm) continue;
+    if (list[i].peer == num) break;
+    idx++;
+  }
+  press(IN_DOWN, idx);
+  press(IN_CLICK);
+}
+
+// ── main ────────────────────────────────────────────────────────────────────
+int main() {
+  mkdir("out", 0755);
+  if (const char* sd = getenv("MESHDECK_SD")) g_sdRoot = sd;
+  config::reset();
+  Config& c = config::get();
+  snprintf(c.longName, sizeof(c.longName), "CT7BRA T-Deck");
+  snprintf(c.shortName, sizeof(c.shortName), "BRA");
+  c.isLicensed = false;
+  // Canal 1 privado de demonstração, com uma chave aleatória.
+  c.channel[1].enabled = true;
+  snprintf(c.channel[1].name, sizeof(c.channel[1].name), "Teste");
+  c.channel[1].pskLen = 16;
+  for (int i = 0; i < 16; i++) c.channel[1].psk[i] = uint8_t(platform::random32());
+  c.channel[1].positionPrecision = 0;
+  c.automations.enabled = true;
+  c.automations.channelMask = 0;
+  c.tzMin = 0;
+  c.favorites[0] = peers[0].num;
+  c.favorites[1] = peers[2].num;
+
+  g_gps.present = g_gps.fix = true;
+  g_gps.lat = MY_LAT;
+  g_gps.lon = MY_LON;
+  g_gps.altM = 74;
+  g_gps.hasAlt = true;
+  g_gps.sats = 11;
+  g_gps.hdop = 1.1f;
+  g_gps.fixAgeMs = 800;
+  g_gps.baud = 38400;
+  g_gps.timeSet = true;
+
+  static Mesh mesh(g_db, g_msgs, g_metrics, g_bot);
+  g_mesh = &mesh;
+  mesh.begin(ME, &g_radio, localInfo);
+  computeKeys();
+
+  ui::Deps deps{};
+  deps.mesh = &mesh;
+  deps.nodes = &g_db;
+  deps.msgs = &g_msgs;
+  deps.metrics = &g_metrics;
+  deps.bot = &g_bot;
+  deps.applyConfig = [] { g_mesh->applyConfig(); computeKeys(); };
+  deps.reboot = [] {};
+  deps.rebootToLauncher = [] { return true; };
+  deps.importChannels = [](char* err, size_t cap) { snprintf(err, cap, "-"); return -1; };
+  deps.radioOk = [] { return true; };
+  deps.sdOk = [] { return true; };
+  ui::begin(deps);
+
+  // Arranque.
+  ui::splash("Configura\xC3\xA7\xC3\xA3o carregada (NVS)");
+  ui::splash("PSRAM 8 MB \xC2\xB7 n\xC3\xB3 !7bda3c2e");
+  ui::splash("Teclado OK \xC2\xB7 trackball OK");
+  ui::splash("Cart\xC3\xA3o SD OK (/meshdeck)");
+  ui::splash("GPS: u-blox a 38400 baud");
+  ui::splash("LoRa SX1262: 869.525 MHz EU_868 LongFast");
+  ui::splash("Pronto.");
+  savePng("arranque");
+
+  // Algumas horas de rede para encher a lista de nós e as métricas.
+  for (Peer& p : peers) {
+    if (p.user) sendUser(p);
+    step(700);
+  }
+  for (int i = 0; i < NPEERS; i++) if (peers[i].lat != 0) sendPos(peers[i]);
+  background(3UL * 3600 * 1000);
+  sendNeighbors(peers[0], {{peers[1].num, 6.5f}, {peers[8].num, 5.5f}, {peers[5].num, 1.25f}, {ME, 8.75f}});
+  sendNeighbors(peers[8], {{peers[0].num, 5.0f}, {peers[7].num, -3.25f}, {peers[1].num, 7.0f}});
+  background(2UL * 3600 * 1000);
+  for (Peer& p : peers) if (p.lat != 0) sendPos(p);
+  for (Peer& p : peers) if (p.user) sendTelem(p);
+
+  // Conversa no LongFast.
+  uint32_t m1 = sendText(peers[0], "Bom dia rede! Repetidor de Monsanto de volta ao ar, bateria nova \xF0\x9F\x93\xA1");
+  step(40000);
+  sendText(peers[3], "Algu\xC3\xA9m me ouve na A5? Estou a passar Miraflores");
+  step(25000);
+  {
+    ConvKey k;
+    g_mesh->sendText(k, "Ou\xC3\xA7o-te bem Ana, SNR -2 aqui no centro", 0);
+  }
+  step(20000);
+  sendText(peers[2], "Teste de alcance a partir do Cristo Rei, 1 salto via MONS");
+  step(30000);
+  sendText(peers[7], "Sauda\xC3\xA7\xC3\xB5" "es de Set\xC3\xBA" "bal \xF0\x9F\x91\x8B gateway MQTT ligado", 0);
+  step(15000);
+  sendText(peers[8], "Obrigado MONS!", 0, BROADCAST, m1);
+  step(60000);
+  // Canal privado.
+  sendText(peers[2], "Canal Teste: amanh\xC3\xA3 \xC3\xA0s 21h fazemos a rede semanal", 1);
+  step(20000);
+  sendText(peers[1], "Confirmado, c\xC3\xA1 estarei", 1);
+  step(30000);
+  // DMs: o Rui escreve-nos, respondemos e chega o ACK.
+  sendText(peers[2], "Viste a minha posi\xC3\xA7\xC3\xA3o? Estou no miradouro com a antena nova", 0, ME);
+  step(20000);
+  {
+    ConvKey k;
+    k.dm = true;
+    k.peer = peers[2].num;
+    g_mesh->sendText(k, "Sim! Est\xC3\xA1s a 4,1 km, SNR 1.8 dB direto");
+  }
+  step(30000);
+  // Alguém testa o bot por DM.
+  sendText(peers[4], "ping", 0, ME);
+  step(30000);
+  sendText(peers[1], "sinal?", 0, ME);
+  step(30000);
+  sendText(peers[3], "Chego em 20 min", 0, ME);
+  step(60000);
+  // Mais umas horas de rede para as métricas.
+  background(25UL * 60 * 1000);
+
+  // ── capturas ──
+  key('1');
+  shot("nos");
+  selectNode(peers[2].num);
+  press(IN_CLICK);
+  shot("no-detalhe");
+  key(0x08);
+
+  // Mensagens: canais primeiro (LongFast, Teste), depois as DMs por actividade.
+  key('2');
+  shot("mensagens");
+  press(IN_CLICK);
+  press(IN_UP);  // selecciona a mais recente (uma resposta ao MONS)
+  shot("canal-longfast");
+  key(0x08);
+  key(0x08);
+  press(IN_DOWN);
+  press(IN_CLICK);
+  type("Rede semanal confirmada");
+  shot("canal-privado-a-escrever");
+  for (int i = 0; i < 40; i++) key(0x08);
+  openDm(peers[2].num);
+  shot("dm-rui");
+  key(0x08);
+  openDm(peers[4].num);
+  shot("dm-bot-ping");
+  key(0x08);
+
+  // Mapa, navegação e traceroute para o Rui (2 saltos via MONS e BRS na simulação).
+  selectNode(peers[2].num);
+  key('n');
+  shot("navegacao");
+  key('3');
+  shot("mapa");
+  g_sdMaps = false;  // sem mosaicos no cartão: radar
+  step(31000);
+  shot("mapa-radar");
+  g_sdMaps = true;
+  selectNode(peers[2].num);
+  key('t');
+  step(6000);
+  shot("traceroute");
+
+  key('6');
+  for (int pg = 0; pg < 8; pg++) {
+    char name[32];
+    snprintf(name, sizeof(name), "metricas-%d", pg + 1);
+    shot(name);
+    press(IN_DOWN);
+  }
+  key('7');
+  shot("automacoes");
+  key('8');
+  shot("sniffer");
+  key('9');
+  shot("configuracao");
+  press(IN_DOWN, 14);
+  shot("configuracao-canais");
+  return 0;
+}

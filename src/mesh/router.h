@@ -150,6 +150,7 @@ class Mesh {
   uint32_t ackTimeoutMs() const;
   void updateLocalNode();
   void addLog(const PacketLog& p);
+  int decrypt(const mesh::Header& h, const uint8_t* buf, size_t len, mesh::Data& d) const;
   void periodic(uint32_t now);
   bool canTransmit(size_t len, uint32_t now);
 

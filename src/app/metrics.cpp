@@ -57,7 +57,7 @@ void Metrics::onRx(uint32_t nowMs, uint32_t airMs, float snr, int16_t rssi, int 
   }
   if (hopLimit == 0) hopExhausted++;
   if (relayNode) relayCount[relayNode]++;
-  if (!decoded) return;
+  if (!decoded || !port) return;  // port 0: eco nosso, não decifrado aqui
   for (int i = 0; i < PORT_SLOTS; i++) {
     if (portCount[i] && portId[i] == port) { portCount[i]++; return; }
   }

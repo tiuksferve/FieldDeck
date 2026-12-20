@@ -31,6 +31,19 @@ void Mesh::begin(uint32_t localNum, RadioIface* radio, LocalInfoFn localInfo) {
   nextPositionMs_ = bootMs_ + 60000;
 }
 
+// Decifra com o primeiro canal cujo hash bate e que dê um Data válido; -1 se nenhum.
+int Mesh::decrypt(const Header& h, const uint8_t* buf, size_t len, Data& d) const {
+  if (len < HEADER_LEN) return -1;
+  uint8_t plain[MAX_PAYLOAD];
+  const size_t plen = len - HEADER_LEN;
+  for (int i = findChannelByHash(h.channelHash, 0); i >= 0; i = findChannelByHash(h.channelHash, i + 1)) {
+    memcpy(plain, buf + HEADER_LEN, plen);
+    cryptPayload(key_[i], h.from, h.id, plain, plen);
+    if (decodeData(plain, plen, d)) return i;
+  }
+  return -1;
+}
+
 void Mesh::applyConfig() {
   const Config& c = config::get();
   region_ = regionByCode(c.region);
@@ -139,6 +152,11 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
     metrics_.onRx(now, air, snr, rssi, hops, h.hopLimit, h.viaMqtt, true, 0, h.relayNode);
     handleOwnEcho(h);
     pl.duplicate = true;
+    {
+      Data d;
+      int ci = decrypt(h, buf, len, d);
+      if (ci >= 0) { pl.port = d.portnum; pl.channel = int8_t(ci); }
+    }
     snprintf(pl.summary, sizeof(pl.summary), "eco nosso (relay %02x)", h.relayNode);
     addLog(pl);
     return;
@@ -153,16 +171,8 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
     return;
   }
 
-  // Decifra com o primeiro canal cujo hash bate e que dê um Data válido.
   Data d;
-  int chIdx = -1;
-  uint8_t plain[MAX_PAYLOAD];
-  const size_t plen = len - HEADER_LEN;
-  for (int i = findChannelByHash(h.channelHash, 0); i >= 0; i = findChannelByHash(h.channelHash, i + 1)) {
-    memcpy(plain, buf + HEADER_LEN, plen);
-    cryptPayload(key_[i], h.from, h.id, plain, plen);
-    if (decodeData(plain, plen, d)) { chIdx = i; break; }
-  }
+  const int chIdx = decrypt(h, buf, len, d);
 
   Node* n = nodes_.touch(h.from, now);
   nodes_.heard(*n, now, platform::epoch(), snr, rssi, hops, h.viaMqtt, chIdx >= 0 ? d.portnum : 0, h.id);
@@ -222,9 +232,15 @@ void Mesh::dispatch(const Header& h, const Data& d, int chIdx, float snr, int16_
       Telemetry t;
       if (decodeTelemetry(d.payload, d.payloadLen, t)) {
         nodes_.setTelemetry(*n, t, now);
-        if (t.kind == Telemetry::DEVICE)
-          snprintf(pl.summary, sizeof(pl.summary), "bat %u%% %.2fV ChU %.1f%%", unsigned(t.device.batteryLevel),
-                   t.device.voltage, t.device.channelUtilization);
+        if (t.kind == Telemetry::DEVICE) {
+          char bat[8] = "-";
+          if (t.device.hasBattery) {
+            if (t.device.batteryLevel > 100) snprintf(bat, sizeof(bat), "USB");
+            else snprintf(bat, sizeof(bat), "%u%%", unsigned(t.device.batteryLevel));
+          }
+          snprintf(pl.summary, sizeof(pl.summary), "bat %s %.2fV ChU %.1f%%", bat, t.device.voltage,
+                   t.device.channelUtilization);
+        }
         else if (t.kind == Telemetry::ENVIRONMENT)
           snprintf(pl.summary, sizeof(pl.summary), "%.1fC %.0f%%", t.env.temperature, t.env.humidity);
       }
@@ -740,6 +756,11 @@ void Mesh::loop() {
   pl.len = next->len;
   pl.tx = true;
   pl.wantAck = h.wantAck;
+  {
+    Data d;
+    int ci = decrypt(h, next->buf, next->len, d);
+    if (ci >= 0) { pl.port = d.portnum; pl.channel = int8_t(ci); }
+  }
   snprintf(pl.summary, sizeof(pl.summary), next->rebroadcast ? "TX retransmiss\xC3\xA3o" : "TX");
   addLog(pl);
 }

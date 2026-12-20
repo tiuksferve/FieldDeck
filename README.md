@@ -14,6 +14,10 @@ com PSK, NodeInfo, posição, telemetria, ACKs, traceroute e mensagens directas.
 
 ---
 
+![Ecrãs do MeshDeck (simulação)](docs/screenshots/galeria.jpg)
+
+*Capturas geradas no Linux com `make -C tests/host screenshots`: o `ui.cpp` verdadeiro desenhado num sprite LovyanGFX, com uma rede fictícia a enviar pacotes Meshtastic reais ao router do firmware.*
+
 ## App solo ou Launcher?
 
 **As duas coisas.** O [Launcher](https://github.com/bmorcelli/Launcher) não é um
@@ -41,7 +45,7 @@ partições do Launcher. Em *Configuração → Voltar ao Launcher* reinicia par
 |---|---|
 | 📋 Nós: cartões, favoritos, SNR, saltos, bateria, frescura | **Nós**: lista ordenável (recentes/SNR/distância/nome), ★ favoritos, menu de acções por nó |
 | 💬 Mensagens: canais 0–7, DMs, respostas `reply_id`, ACK/NAK, "⚠ enviada, não confirmada" | **Mensagens**: o mesmo, incluindo respostas e a confirmação por retransmissão ouvida |
-| 🗺 Mapa Leaflet | **Mapa** radar sem mosaicos: nós à volta da nossa posição, anéis de distância, traceroute e ligações NeighborInfo |
+| 🗺 Mapa Leaflet | **Mapa** com mosaicos offline do cartão SD (zoom automático ou manual); sem mosaicos, um radar com anéis de distância. Ambos mostram traceroute e ligações NeighborInfo |
 | 🧭 Navegação + bússola | **Navegação**: rosa dos ventos (cima = curso GPS em movimento), distância e rumo, nós por distância, estado do GPS |
 | 📡 Traceroute | **Traceroute**: ida e volta com SNR por salto, 30 s entre pedidos |
 | ⚙️ Configuração (21 secções do nó) | **Configuração**: utilizador, LoRa, 8 canais, posição, sistema. **Importa o URL de canais** |
@@ -204,6 +208,34 @@ make -C tests/host test
   e volta com SNR, bot (pong com saltos, intervalo, frase ignorada, favoritos,
   ajuda), canal privado e CLIENT_MUTE.
 
+### Capturas de ecrã
+
+`make -C tests/host screenshots` compila o `ui.cpp` com o LovyanGFX para Linux (sprite em memória, `tests/host/sim/`) e grava os PNG em `tests/host/sim/out/`. Com `MESHDECK_SD=pasta` (onde existe `pasta/maps/…`) o mapa usa mosaicos. Os nós, nomes e posições são inventados.
+
+### Mapa offline (cartão SD)
+
+O separador *Mapa* lê mosaicos de `/maps/{z}/{x}/{y}.jpg` (ou `.png`) no cartão,
+256×256 em Web Mercator, como os do OpenStreetMap. Sem a pasta `/maps`, mostra o radar.
+Os zooms presentes detectam-se sozinhos; ↑↓ muda o zoom e `0` volta ao automático.
+Os mosaicos ficam numa cache de 6 em PSRAM.
+
+`tools/maptiles.py` converte uma pasta de mosaicos para o estilo escuro da interface:
+
+```bash
+python3 tools/maptiles.py origem/ /media/SD/maps   # JPEG escuro; --png, --light
+```
+
+Use uma fonte que permita descarregar mosaicos em lote: a política de uso do
+`tile.openstreetmap.org` proíbe-o. Boas opções são um extracto próprio com
+OpenMapTiles/TileMill, ou um fornecedor com plano para uso offline. Para uma
+cidade, z10–z14 cabe em poucas dezenas de MB.
+
+### Tipos de letra
+
+A interface usa a Inter (SIL Open Font License, `src/ui/fonts/LICENSE-Inter.txt`)
+em 10, 12, 16 e 34 px com anti-aliasing. `tools/mkvlw.py` gera os cabeçalhos VLW a partir
+de um TTF.
+
 ## Limitações e próximos passos
 
 - **DMs PKI (Meshtastic ≥ 2.5)**: o MeshDeck não anuncia chave pública. Os
@@ -211,7 +243,6 @@ make -C tests/host test
   trocadas entre terceiros (aparecem no Sniffer como "PKI"). Próximo passo:
   Curve25519 + AES-CCM com o mbedtls do ESP32.
 - **Administração remota** de outros nós (`ADMIN_APP`): não suportada.
-- **Mapa sem mosaicos**: é um radar. Mosaicos offline do SD (`z/x/y.png`) seria o passo seguinte.
 - **Nós e mensagens não sobrevivem a um reinício** (estão em PSRAM). O histórico
   fica nos CSV do SD. Guardar e recarregar fica para depois.
 - **Sem som e sem touchscreen** (GT911) por agora.

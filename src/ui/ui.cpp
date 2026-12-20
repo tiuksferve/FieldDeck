@@ -11,41 +11,76 @@
 #include <string.h>
 #include <time.h>
 
+#include <functional>
+
 #include "app/config.h"
 #include "app/platform.h"
 #include "hw/gps.h"
 #include "hw/power.h"
+#include "hw/storage.h"
 #include "ui/display.h"
+#include "ui/fonts/inter_10.h"
+#include "ui/fonts/inter_12.h"
+#include "ui/fonts/interb_10.h"
+#include "ui/fonts/interb_12.h"
+#include "ui/fonts/interb_16.h"
+#include "ui/fonts/interb_34.h"
 
 namespace ui {
 
 // ── aparência ───────────────────────────────────────────────────────────────
+// Modo escuro, superfícies em camadas e o verde Meshtastic como destaque.
 static constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
   return uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
-static constexpr uint16_t C_BG = rgb(15, 18, 22);
-static constexpr uint16_t C_PANEL = rgb(28, 33, 41);
-static constexpr uint16_t C_LINE = rgb(48, 56, 68);
-static constexpr uint16_t C_TEXT = rgb(230, 233, 238);
-static constexpr uint16_t C_DIM = rgb(138, 148, 163);
+static constexpr uint16_t C_BG = rgb(13, 16, 21);
+static constexpr uint16_t C_PANEL = rgb(22, 27, 34);    // superfície (cartões, barras)
+static constexpr uint16_t C_PANEL2 = rgb(30, 37, 47);   // superfície elevada (seleção)
+static constexpr uint16_t C_LINE = rgb(41, 49, 61);     // divisórias
+static constexpr uint16_t C_TEXT = rgb(232, 235, 240);
+static constexpr uint16_t C_DIM = rgb(139, 149, 165);
+static constexpr uint16_t C_FAINT = rgb(90, 100, 116);
 static constexpr uint16_t C_ACCENT = rgb(103, 234, 148);  // verde Meshtastic
+static constexpr uint16_t C_ACCENT_D = rgb(31, 59, 43);
 static constexpr uint16_t C_BLUE = rgb(74, 163, 255);
+static constexpr uint16_t C_BLUE_D = rgb(27, 51, 80);
 static constexpr uint16_t C_GOLD = rgb(245, 197, 66);
+static constexpr uint16_t C_GOLD_D = rgb(58, 46, 18);
 static constexpr uint16_t C_RED = rgb(255, 92, 92);
 static constexpr uint16_t C_ORANGE = rgb(255, 169, 77);
 static constexpr uint16_t C_CYAN = rgb(77, 216, 230);
 static constexpr uint16_t C_PURPLE = rgb(180, 140, 255);
-static constexpr uint16_t C_SEL = rgb(36, 64, 52);
-static constexpr uint16_t C_MINE = rgb(30, 58, 92);
+static constexpr uint16_t C_SEL = C_PANEL2;
+static constexpr uint16_t C_MINE = C_BLUE_D;
 
-static const lgfx::IFont* const F_SMALL = &fonts::efontJA_10;
-static const lgfx::IFont* const F_BODY = &fonts::efontJA_12;
-static const lgfx::IFont* const F_TITLE = &fonts::efontJA_16;
-static const lgfx::IFont* const F_BIG = &fonts::FreeSansBold18pt7b;
+// Inter (SIL OFL) em VLW suavizado, gerado por tools/mkvlw.py.
+static lgfx::VLWfont vR10, vR12, vB10, vB12, vB16, vB34;
+static lgfx::PointerWrapper pR10, pR12, pB10, pB12, pB16, pB34;
+static const lgfx::IFont* const F_SMALL = &vR10;
+static const lgfx::IFont* const F_BODY = &vR12;
+static const lgfx::IFont* const F_SMALLB = &vB10;
+static const lgfx::IFont* const F_BOLD = &vB12;
+static const lgfx::IFont* const F_TITLE = &vB16;
+static const lgfx::IFont* const F_BIG = &vB34;
+
+static void loadFonts() {
+  pR10.set(inter_10, sizeof(inter_10));
+  pR12.set(inter_12, sizeof(inter_12));
+  pB10.set(interb_10, sizeof(interb_10));
+  pB12.set(interb_12, sizeof(interb_12));
+  pB16.set(interb_16, sizeof(interb_16));
+  pB34.set(interb_34, sizeof(interb_34));
+  vR10.loadFont(&pR10);
+  vR12.loadFont(&pR12);
+  vB10.loadFont(&pB10);
+  vB12.loadFont(&pB12);
+  vB16.loadFont(&pB16);
+  vB34.loadFont(&pB34);
+}
 
 static constexpr int W = TFT_W, H = TFT_H;
-static constexpr int TOP = 18, BOTTOM = H - 14;  // área útil: TOP … BOTTOM
-static constexpr int ROW = 15;
+static constexpr int TOP = 23, BOTTOM = H - 18;  // área útil: TOP … BOTTOM
+static constexpr int ROW = 16;
 
 #define L(pt, en) (config::get().lang ? (en) : (pt))
 
@@ -88,7 +123,8 @@ static int msgSel = -1;  // -1 = nenhuma; 0 = a mais recente da conversa
 static uint32_t replyTo = 0;
 
 // Mapa
-static float mapKmPerPx = 0;  // 0 = automático
+static float mapKmPerPx = 0;  // radar: 0 = automático
+static int mapZoom = 0;       // mosaicos: 0 = automático
 
 // Métricas
 static int metricsPage = 0;
@@ -101,7 +137,6 @@ static bool editing = false;
 static char editBuf[AUTO_TPL_LEN + 30] = "";
 static int snifSel = 0;
 static bool snifDetail = false;
-static int navSel = 0;
 
 // ── utilidades ──────────────────────────────────────────────────────────────
 
@@ -181,8 +216,12 @@ static void displayText(const char* in, char* out, size_t cap) {
     }
     bool drop = cp >= 0x1F000 || (cp >= 0x2600 && cp <= 0x27BF) || cp == 0xFE0F || cp == 0x200D || cp == '\r';
     if (!drop) {
-      if (cp == '\n' || cp == '\t') out[o++] = ' ';
-      else for (int i = 0; i < n; i++) out[o++] = char(p[i]);
+      const bool space = cp == ' ' || cp == '\n' || cp == '\t';
+      if (space) {
+        if (o && out[o - 1] != ' ') out[o++] = ' ';  // sem espaços duplos (ex.: emoji retirado)
+      } else {
+        for (int i = 0; i < n; i++) out[o++] = char(p[i]);
+      }
     }
     p += n;
   }
@@ -314,59 +353,235 @@ static bool appendKey(char* buf, size_t cap, char c, size_t maxBytes) {
   return true;
 }
 
+// ── ícones desenhados (a fonte não tem estes símbolos) ──────────────────────
+static void icBattery(int x, int y, int pct) {  // 21×10
+  const bool usb = pct > 100;
+  uint16_t c = usb ? C_BLUE : pct <= 15 ? C_RED : pct < 35 ? C_GOLD : C_ACCENT;
+  cv.drawRoundRect(x, y, 19, 10, 2, C_DIM);
+  cv.fillRect(x + 19, y + 3, 2, 4, C_DIM);
+  int w = usb ? 15 : 15 * (pct < 0 ? 0 : pct) / 100;
+  if (w > 0) cv.fillRoundRect(x + 2, y + 2, w, 6, 1, c);
+}
+static void icSignal(int x, int y, float snr, bool mqtt = false) {  // 15×9
+  int lvl = snr > 5 ? 4 : snr > 0 ? 3 : snr > -7 ? 2 : snr > -13 ? 1 : 0;
+  uint16_t on = mqtt ? C_PURPLE : lvl >= 3 ? C_ACCENT : lvl == 2 ? C_GOLD : C_RED;
+  for (int i = 0; i < 4; i++) {
+    int bh = 3 + i * 2;
+    cv.fillRoundRect(x + i * 4, y + 9 - bh, 3, bh, 1, i < lvl ? on : C_LINE);
+  }
+}
+static void icEnvelope(int x, int y, uint16_t c) {  // 14×10
+  cv.drawRoundRect(x, y, 14, 10, 2, c);
+  cv.drawLine(x + 1, y + 1, x + 7, y + 6, c);
+  cv.drawLine(x + 12, y + 1, x + 7, y + 6, c);
+}
+static void icGps(int x, int y, uint16_t c) {  // 12×12, centro em (x+5, y+5)
+  cv.drawCircle(x + 5, y + 5, 4, c);
+  cv.fillCircle(x + 5, y + 5, 1, c);
+  cv.drawFastVLine(x + 5, y - 1, 2, c);
+  cv.drawFastVLine(x + 5, y + 10, 2, c);
+  cv.drawFastHLine(x - 1, y + 5, 2, c);
+  cv.drawFastHLine(x + 10, y + 5, 2, c);
+}
+static void icStar(int x, int y, int r, uint16_t c) {  // centro em (x, y)
+  float px[10], py[10];
+  for (int i = 0; i < 10; i++) {
+    float a = -float(M_PI) / 2 + i * float(M_PI) / 5;
+    float rr = i % 2 ? r * 0.45f : r;
+    px[i] = x + rr * cosf(a);
+    py[i] = y + rr * sinf(a);
+  }
+  for (int i = 0; i < 10; i++)
+    cv.fillTriangle(x, y, int(px[i]), int(py[i]), int(px[(i + 1) % 10]), int(py[(i + 1) % 10]), c);
+}
+static void icCheck(int x, int y, uint16_t c, bool twice = false) {  // 8×7 (12×7 duplo)
+  for (int k = 0; k < (twice ? 2 : 1); k++) {
+    int o = k * 4;
+    cv.drawLine(x + o, y + 4, x + 2 + o, y + 6, c);
+    cv.drawLine(x + 2 + o, y + 6, x + 7 + o, y + 1, c);
+  }
+}
+static void icLock(int x, int y, uint16_t c) {  // 8×10
+  cv.drawCircle(x + 4, y + 3, 3, c);
+  cv.fillRoundRect(x, y + 4, 9, 6, 1, c);
+}
+static void icPin(int x, int y, uint16_t c) {  // ponta em (x, y)
+  cv.fillCircle(x, y - 9, 6, c);
+  cv.fillTriangle(x - 5, y - 6, x + 5, y - 6, x, y, c);
+  cv.fillCircle(x, y - 9, 2, C_BG);
+}
+
+// Cor estável por nó (para o rótulo com o nome curto).
+static uint16_t nodeColor(uint32_t num) {
+  static const uint16_t p[] = {rgb(61, 190, 122), rgb(59, 143, 224), rgb(224, 169, 59), rgb(201, 89, 155),
+                               rgb(140, 108, 230), rgb(47, 179, 194), rgb(224, 112, 59), rgb(111, 158, 58)};
+  return p[(num * 2654435761u) >> 29];
+}
+
+// Rótulo arredondado com o nome curto do nó. w = 0: largura do texto.
+static int badge(int x, int y, const char* text, uint16_t bg, int w = 0, int h = 16, uint16_t fg = C_BG,
+                 const lgfx::IFont* f = F_SMALLB) {
+  char t[24];
+  displayText(text, t, sizeof(t));
+  if (!t[0]) snprintf(t, sizeof(t), "?");
+  int tw = txtW(t, f);
+  if (!w) w = tw + 10;
+  cv.fillRoundRect(x, y, w, h, 4, bg);
+  txt(x + w / 2, y + h / 2 + 1, t, fg, f, textdatum_t::middle_center);
+  return w;
+}
+static const char* shortLabel(uint32_t num) {
+  const Node* n = D.nodes->get(num);
+  if (n && n->shortName[0]) return n->shortName;
+  static char buf[6];
+  snprintf(buf, sizeof(buf), "%04x", unsigned(num & 0xFFFF));
+  return buf;
+}
+static int nodeBadge(int x, int y, uint32_t num, int w = 0, int h = 16, const lgfx::IFont* f = F_SMALLB) {
+  return badge(x, y, shortLabel(num), nodeColor(num), w, h, C_BG, f);
+}
+
+// Pílula de estado (texto colorido sobre fundo escuro da mesma cor).
+static int pill(int x, int y, const char* text, uint16_t fg, uint16_t bg) {
+  int w = txtW(text, F_SMALL) + 12;
+  cv.fillRoundRect(x, y, w, 15, 7, bg);
+  txt(x + w / 2, y + 8, text, fg, F_SMALL, textdatum_t::middle_center);
+  return w;
+}
+
+// Título de secção: texto discreto e uma linha até à margem.
+static void sectionLabel(int x, int y, const char* s, int right = W - 8) {
+  txt(x, y, s, C_DIM, F_SMALLB, textdatum_t::middle_left);
+  int lx = x + txtW(s, F_SMALLB) + 6;
+  if (lx < right) cv.drawFastHLine(lx, y, right - lx, C_LINE);
+}
+
+static const char* hwName(uint8_t hw) {
+  switch (hw) {
+    case 4: return "T-Beam";
+    case 7: return "T-Echo";
+    case 9: return "RAK4631";
+    case 10: return "Heltec V2.1";
+    case 12: return "T-Beam S3";
+    case 16: return "T3-S3";
+    case 25: return "Station G1";
+    case 31: return "Station G2";
+    case 39: return "DIY";
+    case 43: return "Heltec V3";
+    case 44: return "Heltec WSL V3";
+    case 48: return "Wireless Tracker";
+    case 49: return "Wireless Paper";
+    case 50: return "T-Deck";
+    case 51: return "T-Watch S3";
+    case 69: return "Mesh Node T114";
+    case 71: return "T1000-E";
+    case 81: return "XIAO S3";
+    case 84: return "WisMesh Tap";
+    case 89: return "ThinkNode M1";
+    case 255: return "privado";
+    default: return nullptr;
+  }
+}
+static const char* roleName(uint8_t r) {
+  static const char* const n[] = {"CLIENT", "CLIENT_MUTE", "ROUTER", "ROUTER_CLIENT", "REPEATER", "TRACKER", "SENSOR",
+                                  "TAK", "CLIENT_HIDDEN", "LOST_AND_FOUND", "TAK_TRACKER", "ROUTER_LATE", "CLIENT_BASE"};
+  return r < sizeof(n) / sizeof(n[0]) ? n[r] : "?";
+}
+
 // ── moldura ─────────────────────────────────────────────────────────────────
 static void drawTopBar() {
-  cv.fillRect(0, 0, W, TOP, C_PANEL);
+  cv.fillRect(0, 0, W, TOP - 1, C_PANEL);
+  cv.drawFastHLine(0, TOP - 1, W, C_LINE);
   char buf[48];
-  snprintf(buf, sizeof(buf), "\xE2\x97\x80 %s \xE2\x96\xB6", tabName(tab));  // ◀ ▶
-  txt(4, 3, buf, C_ACCENT, F_BODY);
-  int x = W - 4;
+  const char* name = tabName(tab);
+  txt(8, 11, name, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  // pontos: em que separador estamos
+  int x = 8 + txtW(name, F_BOLD) + 8;
+  for (int i = 0; i < T_COUNT; i++) {
+    if (i == tab) cv.fillRoundRect(x, 9, 9, 4, 2, C_ACCENT);
+    else cv.fillCircle(x + 1, 11, 1, C_FAINT);
+    x += i == tab ? 12 : 6;
+  }
+  int r = W - 6;
   // bateria
   int pct = power::percent();
   if (pct > 100) snprintf(buf, sizeof(buf), "USB");
-  else snprintf(buf, sizeof(buf), "%d%%", pct);
-  txt(x, 3, buf, pct <= 15 ? C_RED : C_TEXT, F_BODY, textdatum_t::top_right);
-  x -= txtW(buf) + 8;
+  else snprintf(buf, sizeof(buf), "%d%%", pct < 0 ? 0 : pct);
+  txt(r, 11, buf, pct >= 0 && pct <= 15 ? C_RED : C_TEXT, F_SMALL, textdatum_t::middle_right);
+  r -= txtW(buf, F_SMALL) + 4 + 21;
+  icBattery(r, 6, pct);
+  r -= 8;
   fmtClock(localEpoch(), buf, sizeof(buf));
-  txt(x, 3, buf, C_TEXT, F_BODY, textdatum_t::top_right);
-  x -= txtW(buf) + 8;
+  txt(r, 11, buf, C_TEXT, F_BOLD, textdatum_t::middle_right);
+  r -= txtW(buf, F_BOLD) + 8;
   const GpsState& g = gps::state();
-  snprintf(buf, sizeof(buf), "GPS %u", g.sats);
-  txt(x, 3, buf, g.fix ? C_ACCENT : (g.present ? C_GOLD : C_DIM), F_BODY, textdatum_t::top_right);
-  x -= txtW(buf) + 8;
+  uint16_t gc = g.fix ? C_ACCENT : (g.present ? C_GOLD : C_FAINT);
+  snprintf(buf, sizeof(buf), "%u", g.sats);
+  txt(r, 11, buf, gc, F_SMALL, textdatum_t::middle_right);
+  r -= txtW(buf, F_SMALL) + 14;
+  icGps(r, 6, gc);
+  r -= 8;
   size_t unread = D.msgs->unreadTotal(D.mesh->localNum());
-  if (unread) {
-    snprintf(buf, sizeof(buf), "\xE2\x9C\x89%u", unsigned(unread));  // ✉
-    txt(x, 3, buf, C_GOLD, F_BODY, textdatum_t::top_right);
-    x -= txtW(buf) + 8;
+  if (unread && r > x + 30) {
+    snprintf(buf, sizeof(buf), "%u", unsigned(unread));
+    txt(r, 11, buf, C_GOLD, F_BOLD, textdatum_t::middle_right);
+    r -= txtW(buf, F_BOLD) + 17;
+    icEnvelope(r, 6, C_GOLD);
+    r -= 8;
   }
-  if (!D.radioOk()) txt(x, 3, "LoRa!", C_RED, F_BODY, textdatum_t::top_right);
-  else if (D.mesh->dutyCycleBlocked()) txt(x, 3, "DUTY", C_ORANGE, F_BODY, textdatum_t::top_right);
+  if (!D.radioOk()) badge(r - 36, 3, "LoRa!", C_RED, 36);
+  else if (D.mesh->dutyCycleBlocked()) badge(r - 36, 3, "DUTY", C_ORANGE, 36);
 }
 
+// Barra de teclas: "Tecla|o que faz;Tecla|o que faz;texto solto".
 static void drawHint(const char* s) {
   cv.fillRect(0, BOTTOM, W, H - BOTTOM, C_PANEL);
-  char buf[96];
-  fit(s, W - 8, buf, sizeof(buf), F_SMALL);
-  txt(4, BOTTOM + 2, buf, C_DIM, F_SMALL);
+  cv.drawFastHLine(0, BOTTOM, W, C_LINE);
+  int x = 6;
+  const int y = BOTTOM + 3;
+  char seg[96];
+  while (*s && x < W - 10) {
+    const char* e = strchr(s, ';');
+    size_t n = e ? size_t(e - s) : strlen(s);
+    if (n >= sizeof(seg)) n = sizeof(seg) - 1;
+    memcpy(seg, s, n);
+    seg[n] = 0;
+    s += n + (e ? 1 : 0);
+    char* bar = strchr(seg, '|');
+    const char* label = seg;
+    if (bar) {
+      *bar = 0;
+      label = bar + 1;
+      int kw = txtW(seg, F_SMALL) + 8;
+      if (kw < 14) kw = 14;
+      cv.fillRoundRect(x, y, kw, 13, 3, C_PANEL2);
+      cv.drawRoundRect(x, y, kw, 13, 3, C_LINE);
+      txt(x + kw / 2, y + 7, seg, C_TEXT, F_SMALL, textdatum_t::middle_center);
+      x += kw + 4;
+    }
+    char f[96];
+    fit(label, W - 6 - x, f, sizeof(f), F_SMALL);
+    txt(x, y + 7, f, C_DIM, F_SMALL, textdatum_t::middle_left);
+    x += txtW(f, F_SMALL) + 10;
+  }
 }
 
 static void drawToast() {
   if (!toastText[0] || millis() > toastUntil) return;
-  int w = txtW(toastText) + 16;
-  int x = (W - w) / 2, y = BOTTOM - 26;
-  cv.fillRoundRect(x, y, w, 20, 6, C_LINE);
-  txt(W / 2, y + 4, toastText, C_TEXT, F_BODY, textdatum_t::top_center);
+  int w = txtW(toastText, F_BODY) + 24;
+  int x = (W - w) / 2, y = BOTTOM - 30;
+  cv.fillRoundRect(x, y, w, 22, 11, C_PANEL2);
+  cv.drawRoundRect(x, y, w, 22, 11, C_ACCENT);
+  txt(W / 2, y + 11, toastText, C_TEXT, F_BODY, textdatum_t::middle_center);
 }
 
 static void scrollbar(int top, int visible, int total, int y0, int y1) {
   if (total <= visible) return;
-  int h = y1 - y0;
+  int h = y1 - y0 - 4;
   int bh = h * visible / total;
-  if (bh < 8) bh = 8;
-  int by = y0 + (h - bh) * top / (total - visible);
-  cv.fillRect(W - 3, y0, 3, h, C_PANEL);
-  cv.fillRect(W - 3, by, 3, bh, C_DIM);
+  if (bh < 10) bh = 10;
+  int by = y0 + 2 + (h - bh) * top / (total - visible);
+  cv.fillRoundRect(W - 4, by, 3, bh, 1, C_FAINT);
 }
 
 static void keepVisible(int sel, int& top, int visible) {
@@ -379,9 +594,9 @@ static void keepVisible(int sel, int& top, int visible) {
 static const char* sortName() {
   switch (nodeSort) {
     case NodeDB::BY_SNR: return "SNR";
-    case NodeDB::BY_DISTANCE: return L("dist\xC3\xA2ncia", "distance");
-    case NodeDB::BY_NAME: return L("nome", "name");
-    default: return L("recentes", "recent");
+    case NodeDB::BY_DISTANCE: return L("Dist\xC3\xA2ncia", "Distance");
+    case NodeDB::BY_NAME: return L("Nome", "Name");
+    default: return L("Recentes", "Recent");
   }
 }
 
@@ -396,73 +611,99 @@ static const Node* selectedNode() {
   return &D.nodes->at(nodeOrder[nodeSel]);
 }
 
-static const char* const NODE_MENU_PT[] = {"Mensagem directa", "Traceroute", "Navegar at\xC3\xA9", "Mostrar no mapa",
+static const char* const NODE_MENU_PT[] = {"Mensagem", "Traceroute", "Navegar", "No mapa",
                                           "Pedir posi\xC3\xA7\xC3\xA3o", "Pedir NodeInfo", "Favorito"};
-static const char* const NODE_MENU_EN[] = {"Direct message", "Traceroute", "Navigate to", "Show on map",
+static const char* const NODE_MENU_EN[] = {"Message", "Traceroute", "Navigate", "On map",
                                           "Request position", "Request NodeInfo", "Favourite"};
 static constexpr int NODE_MENU_N = 7;
 
+static void hopsText(const Node& n, char* out, size_t cap) {
+  if (n.viaMqtt) snprintf(out, cap, "MQTT");
+  else if (n.hops == 0) snprintf(out, cap, "%s", L("direto", "direct"));
+  else if (n.hops == 1) snprintf(out, cap, "1 %s", L("salto", "hop"));
+  else if (n.hops > 1) snprintf(out, cap, "%d %s", n.hops, L("saltos", "hops"));
+  else snprintf(out, cap, "?");
+}
+
+static void batteryText(const Node& n, char* out, size_t cap) {
+  if (!n.hasMetrics || !n.metrics.hasBattery) snprintf(out, cap, "-");
+  else if (n.metrics.batteryLevel > 100) snprintf(out, cap, "USB");
+  else snprintf(out, cap, "%u%%", unsigned(n.metrics.batteryLevel));
+}
+
 static void drawNodeDetail(const Node& n) {
   const uint32_t now = millis();
-  char buf[96], a[24];
+  const GpsState& g = gps::state();
+  char buf[96], f[96], a[24];
+  // cartão de cabeçalho
   int y = TOP + 4;
-  snprintf(buf, sizeof(buf), "%s%s", isFav(n.num) ? "\xE2\x98\x85 " : "", n.longName[0] ? n.longName : n.label());
-  char f[96];
-  fit(buf, W - 8, f, sizeof(f), F_TITLE);
-  txt(4, y, f, C_TEXT, F_TITLE);
-  y += 20;
+  cv.fillRoundRect(6, y, W - 12, 56, 8, C_PANEL);
+  nodeBadge(14, y + 8, n.num, 46, 24, F_BOLD);
+  fit(n.longName[0] ? n.longName : n.label(), W - 100, f, sizeof(f), F_TITLE);
+  txt(68, y + 4, f, C_TEXT, F_TITLE);
+  if (isFav(n.num)) icStar(68 + txtW(f, F_TITLE) + 10, y + 13, 6, C_GOLD);
   char id[12];
   mesh::nodeIdString(n.num, id);
+  const char* hw = hwName(n.hwModel);
+  if (n.hasUser) snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s \xC2\xB7 %s", id, hw ? hw : "?", roleName(n.role));
+  else snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s", id, L("sem NodeInfo", "no NodeInfo"));
+  fit(buf, W - 84, f, sizeof(f), F_SMALL);
+  txt(68, y + 23, f, C_DIM, F_SMALL);
+  hopsText(n, a, sizeof(a));
+  int px = 68;
+  px += pill(px, y + 37, a, n.viaMqtt ? C_PURPLE : C_BLUE, n.viaMqtt ? rgb(45, 35, 70) : C_BLUE_D) + 5;
   fmtAge(now - n.lastHeardMs, a, sizeof(a));
-  snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s \xC2\xB7 %s %s", id, n.shortName, L("ouvido", "heard"), a);
-  txt(4, y, buf, C_DIM);
-  y += ROW;
-  if (n.hops >= 0) snprintf(a, sizeof(a), "%d", n.hops);
-  else snprintf(a, sizeof(a), "?");
-  snprintf(buf, sizeof(buf), "SNR %.1f dB \xC2\xB7 RSSI %d dBm \xC2\xB7 %s %s%s", n.snr, n.rssi, L("saltos", "hops"), a,
-           n.viaMqtt ? " \xC2\xB7 MQTT" : "");
-  txt(4, y, buf, snrColor(n.snr));
-  y += ROW;
-  if (n.hasMetrics) {
-    if (n.metrics.batteryLevel > 100) snprintf(a, sizeof(a), "USB");
-    else snprintf(a, sizeof(a), "%u%%", unsigned(n.metrics.batteryLevel));
-    snprintf(buf, sizeof(buf), "%s %s %.2fV \xC2\xB7 ChU %.1f%% \xC2\xB7 TX %.1f%% \xC2\xB7 up %uh", L("Bat", "Bat"), a,
-             n.metrics.voltage, n.metrics.channelUtilization, n.metrics.airUtilTx,
-             unsigned(n.metrics.uptimeSeconds / 3600));
-    txt(4, y, buf, C_TEXT);
-    y += ROW;
-  }
-  if (n.hasPos) {
-    const GpsState& g = gps::state();
-    if (g.fix) {
-      double km = haversineKm(g.lat, g.lon, n.lat(), n.lon());
-      fmtDist(km, a, sizeof(a));
-      snprintf(buf, sizeof(buf), "%.5f, %.5f \xC2\xB7 %s \xC2\xB7 %.0f\xC2\xB0", n.lat(), n.lon(), a,
-               bearingDeg(g.lat, g.lon, n.lat(), n.lon()));
-    } else {
-      snprintf(buf, sizeof(buf), "%.5f, %.5f \xC2\xB7 alt %d m", n.lat(), n.lon(), int(n.alt));
-    }
-    txt(4, y, buf, C_TEXT);
-    y += ROW;
-  }
+  snprintf(buf, sizeof(buf), "%s %s", L("ouvido", "heard"), a);
+  px += pill(px, y + 37, buf, freshColor(now - n.lastHeardMs), C_ACCENT_D) + 5;
   if (n.hasEnv) {
-    snprintf(buf, sizeof(buf), "%.1f\xC2\xB0" "C \xC2\xB7 %.0f%% \xC2\xB7 %.0f hPa", n.env.temperature, n.env.humidity,
-             n.env.pressure);
-    txt(4, y, buf, C_CYAN);
-    y += ROW;
+    snprintf(buf, sizeof(buf), "%.1f\xC2\xB0" "C %.0f%%", n.env.temperature, n.env.humidity);
+    if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, rgb(18, 52, 58));
   }
-  y += 4;
+  // quatro números
+  y += 62;
+  struct Box {
+    const char* k;
+    char v[20];
+    uint16_t c;
+  } bx[4];
+  bx[0].k = "SNR";
+  snprintf(bx[0].v, sizeof(bx[0].v), "%.1f dB", n.snr);
+  bx[0].c = n.viaMqtt ? C_PURPLE : snrColor(n.snr);
+  bx[1].k = "RSSI";
+  snprintf(bx[1].v, sizeof(bx[1].v), "%d", n.rssi);
+  bx[1].c = C_TEXT;
+  bx[2].k = L("Bateria", "Battery");
+  batteryText(n, bx[2].v, sizeof(bx[2].v));
+  bx[2].c = n.hasMetrics && n.metrics.hasBattery && n.metrics.batteryLevel < 20 ? C_RED : C_TEXT;
+  bx[3].k = L("Dist\xC3\xA2ncia", "Distance");
+  if (n.hasPos && g.fix) fmtDist(haversineKm(g.lat, g.lon, n.lat(), n.lon()), bx[3].v, sizeof(bx[3].v));
+  else snprintf(bx[3].v, sizeof(bx[3].v), "%s", n.hasPos ? L("sem GPS", "no GPS") : "-");
+  bx[3].c = C_TEXT;
+  const int bw = (W - 12 - 3 * 5) / 4;
+  for (int i = 0; i < 4; i++) {
+    int x = 6 + i * (bw + 5);
+    cv.fillRoundRect(x, y, bw, 34, 6, C_PANEL);
+    txt(x + 7, y + 4, bx[i].k, C_DIM, F_SMALL);
+    fit(bx[i].v, bw - 10, f, sizeof(f), F_BOLD);
+    txt(x + 7, y + 17, f, bx[i].c, F_BOLD);
+  }
+  // acções em grelha
+  y += 40;
+  static const char keys[NODE_MENU_N] = {'D', 'T', 'N', 'M', 'P', 'I', 'F'};
+  const int aw = (W - 12 - 2 * 5) / 3;
   for (int i = 0; i < NODE_MENU_N; i++) {
+    int x = 6 + (i % 3) * (aw + 5), yy = y + (i / 3) * 25;
     bool sel = i == nodeMenuSel;
-    if (sel) cv.fillRoundRect(2, y - 1, W - 4, ROW, 3, C_SEL);
+    cv.fillRoundRect(x, yy, aw, 21, 6, sel ? C_ACCENT_D : C_PANEL);
+    if (sel) cv.drawRoundRect(x, yy, aw, 21, 6, C_ACCENT);
     const char* label = (config::get().lang ? NODE_MENU_EN : NODE_MENU_PT)[i];
-    if (i == 6) snprintf(buf, sizeof(buf), "%s: %s", label, isFav(n.num) ? L("sim", "yes") : L("n\xC3\xA3o", "no"));
-    else snprintf(buf, sizeof(buf), "%s", label);
-    txt(10, y, buf, sel ? C_ACCENT : C_TEXT);
-    y += ROW;
+    if (i == 6) label = isFav(n.num) ? L("Tirar favorito", "Unfavourite") : L("Favorito", "Favourite");
+    fit(label, aw - 22, f, sizeof(f), F_SMALL);
+    txt(x + 7, yy + 11, f, sel ? C_ACCENT : C_TEXT, F_SMALL, textdatum_t::middle_left);
+    char k[2] = {keys[i], 0};
+    txt(x + aw - 7, yy + 11, k, C_FAINT, F_SMALLB, textdatum_t::middle_right);
   }
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93 escolher \xC2\xB7 clique executar \xC2\xB7 \xE2\x8C\xAB voltar",
-             "\xE2\x86\x91\xE2\x86\x93 choose \xC2\xB7 click run \xC2\xB7 \xE2\x8C\xAB back"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|executar;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|choose;OK|run;Del|back"));
 }
 
 static void drawNodes() {
@@ -471,55 +712,72 @@ static void drawNodes() {
   nodeDetail = false;
   const uint32_t now = millis();
   const GpsState& g = gps::state();
-  char buf[96];
-  // cabeçalho: nó local
-  const Node* me = D.nodes->get(D.mesh->localNum());
-  snprintf(buf, sizeof(buf), "\xE2\x8C\x82 %s \xC2\xB7 %.3f MHz %s \xC2\xB7 %u %s \xC2\xB7 %s", me ? me->label() : "?",
-           D.mesh->frequency(), D.mesh->preset().name, unsigned(nodeOrderN), L("n\xC3\xB3s", "nodes"), sortName());
-  char f[96];
-  fit(buf, W - 8, f, sizeof(f), F_SMALL);
-  txt(4, TOP + 2, f, C_GOLD, F_SMALL);
-  const int y0 = TOP + 16;
-  const int visible = (BOTTOM - y0) / ROW;
+  char buf[96], f[96], a[24];
+  // sub-cabeçalho: contagem, rádio e ordenação
+  int direct = 0;
+  for (size_t i = 0; i < nodeOrderN; i++) {
+    const Node& n = D.nodes->at(nodeOrder[i]);
+    direct += n.hops == 0 && !n.viaMqtt;
+  }
+  snprintf(buf, sizeof(buf), "%u %s", unsigned(nodeOrderN), L("n\xC3\xB3s", "nodes"));
+  txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  int sx = 8 + txtW(buf, F_BOLD) + 6;
+  snprintf(buf, sizeof(buf), "\xC2\xB7 %d %s \xC2\xB7 %.3f MHz", direct, L("diretos", "direct"), D.mesh->frequency());
+  txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+  int pw = txtW(sortName(), F_SMALL) + 12;
+  pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
+  const int y0 = TOP + 20, RH = 29;
+  const int visible = (BOTTOM - y0) / RH;
   keepVisible(nodeSel, nodeTop, visible);
   if (!nodeOrderN) {
     txt(W / 2, 100, L("Ainda n\xC3\xA3o ouvimos ningu\xC3\xA9m.", "No nodes heard yet."), C_DIM, F_BODY,
         textdatum_t::top_center);
-    txt(W / 2, 118, L("A NodeInfo sai 30 s depois de arrancar.", "Our NodeInfo goes out 30 s after boot."), C_DIM,
+    txt(W / 2, 120, L("A NodeInfo sai 30 s depois de arrancar.", "Our NodeInfo goes out 30 s after boot."), C_FAINT,
         F_SMALL, textdatum_t::top_center);
   }
   for (int i = 0; i < visible && nodeTop + i < int(nodeOrderN); i++) {
     const Node& n = D.nodes->at(nodeOrder[nodeTop + i]);
-    const int y = y0 + i * ROW;
+    const int y = y0 + i * RH;
     const bool sel = nodeTop + i == nodeSel;
-    if (sel) cv.fillRect(0, y - 1, W - 4, ROW, C_SEL);
     const uint32_t age = now - n.lastHeardMs;
-    cv.fillCircle(6, y + 6, 3, freshColor(age));
-    snprintf(buf, sizeof(buf), "%s%s", isFav(n.num) ? "\xE2\x98\x85" : "", n.label());
-    fit(buf, 44, f, sizeof(f));
-    txt(13, y, f, n.num == focusNode ? C_CYAN : C_TEXT);
-    fit(n.longName, 92, f, sizeof(f), F_SMALL);
-    txt(60, y + 1, f, C_DIM, F_SMALL);
-    snprintf(buf, sizeof(buf), "%.1f", n.snr);
-    txt(186, y, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_BODY, textdatum_t::top_right);
-    if (n.hops >= 0) snprintf(buf, sizeof(buf), "%dh", n.hops);
-    else snprintf(buf, sizeof(buf), "-");
-    txt(208, y, buf, n.hops == 0 ? C_ACCENT : C_TEXT, F_BODY, textdatum_t::top_right);
-    if (n.hasMetrics && n.metrics.hasBattery) {
-      if (n.metrics.batteryLevel > 100) snprintf(buf, sizeof(buf), "USB");
-      else snprintf(buf, sizeof(buf), "%u%%", unsigned(n.metrics.batteryLevel));
-      txt(242, y, buf, n.metrics.batteryLevel < 20 ? C_RED : C_TEXT, F_BODY, textdatum_t::top_right);
+    if (sel) {
+      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
+    nodeBadge(9, y + 6, n.num, 40, 17);
+    // nome e linha secundária
+    fit(n.longName[0] ? n.longName : n.label(), W - 186, f, sizeof(f), F_BOLD);
+    txt(56, y + 4, f, n.num == focusNode ? C_CYAN : C_TEXT, F_BOLD);
+    if (isFav(n.num)) icStar(56 + txtW(f, F_BOLD) + 8, y + 10, 5, C_GOLD);
+    hopsText(n, a, sizeof(a));
+    snprintf(buf, sizeof(buf), "%s", a);
     if (n.hasPos && g.fix) {
-      fmtDist(haversineKm(g.lat, g.lon, n.lat(), n.lon()), buf, sizeof(buf));
-      txt(286, y + 1, buf, C_DIM, F_SMALL, textdatum_t::top_right);
+      char d[16];
+      fmtDist(haversineKm(g.lat, g.lon, n.lat(), n.lon()), d, sizeof(d));
+      snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", d);
     }
+    const char* hw = hwName(n.hwModel);
+    if (hw) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", hw);
+    fit(buf, W - 186, f, sizeof(f), F_SMALL);
+    txt(56, y + 17, f, C_DIM, F_SMALL);
+    // direita: sinal e idade; bateria por baixo
+    icSignal(W - 124, y + 5, n.snr, n.viaMqtt);
+    snprintf(buf, sizeof(buf), "%.1f dB", n.snr);
+    txt(W - 105, y + 9, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_SMALL, textdatum_t::middle_left);
     fmtAge(age, buf, sizeof(buf));
-    txt(W - 6, y, buf, freshColor(age), F_BODY, textdatum_t::top_right);
+    txt(W - 10, y + 9, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
+    if (n.hasMetrics && n.metrics.hasBattery) {
+      batteryText(n, buf, sizeof(buf));
+      txt(W - 10, y + 21, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      icBattery(W - 10 - txtW(buf, F_SMALL) - 25, y + 16, int(n.metrics.batteryLevel));
+    }
+    const bool nextSel = nodeTop + i + 1 == nodeSel;
+    if (!sel && !nextSel && i + 1 < visible && nodeTop + i + 1 < int(nodeOrderN))
+      cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
   }
   scrollbar(nodeTop, visible, int(nodeOrderN), y0, BOTTOM);
-  drawHint(L("clique a\xC3\xA7\xC3\xB5" "es \xC2\xB7 s ordenar \xC2\xB7 f favorito \xC2\xB7 d DM \xC2\xB7 t trace \xC2\xB7 n navegar",
-             "click actions \xC2\xB7 s sort \xC2\xB7 f fav \xC2\xB7 d DM \xC2\xB7 t trace \xC2\xB7 n navigate"));
+  drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;S|ordenar;F|favorito;D|DM;T|trace",
+             "OK|actions;S|sort;F|fav;D|DM;T|trace;N|navigate"));
 }
 
 static void openChat(const ConvKey& k);
@@ -625,141 +883,238 @@ static void drawConvList() {
   size_t n = buildConvList(list, 40);
   if (convSel >= int(n)) convSel = int(n) - 1;
   if (convSel < 0) convSel = 0;
-  char buf[96], f[96];
-  const int rowH = 30;
-  const int visible = (BOTTOM - TOP - 2) / rowH;
-  int top = 0;
-  keepVisible(convSel, top, visible);
-  for (int i = 0; i < visible && top + i < int(n); i++) {
-    const ConvKey& k = list[top + i];
-    const int y = TOP + 2 + i * rowH;
-    const bool sel = top + i == convSel;
-    if (sel) cv.fillRoundRect(2, y, W - 6, rowH - 2, 4, C_SEL);
-    convTitle(k, buf, sizeof(buf));
-    fit(buf, 230, f, sizeof(f));
-    txt(8, y + 2, f, k.dm ? C_BLUE : C_ACCENT);
-    size_t un = D.msgs->unread(k, D.mesh->localNum());
-    if (un) {
-      snprintf(buf, sizeof(buf), "%u", unsigned(un));
-      int w = txtW(buf) + 10;
-      cv.fillRoundRect(W - 12 - w, y + 2, w, 13, 6, C_GOLD);
-      txt(W - 12 - w / 2, y + 3, buf, C_BG, F_BODY, textdatum_t::top_center);
+  const uint32_t local = D.mesh->localNum();
+  char buf[160], f[160];
+  // posições: títulos de secção (16 px) e linhas (32 px)
+  const int RH = 32, SH = 16, viewTop = TOP + 2, viewH = BOTTOM - viewTop;
+  int pos[40], yy = 0, firstDm = -1;
+  for (size_t i = 0; i < n; i++) {
+    if (i == 0) yy += SH;
+    if (list[i].dm && firstDm < 0) { firstDm = int(i); yy += SH; }
+    pos[i] = yy;
+    yy += RH;
+  }
+  int scroll = 0;
+  if (n && pos[convSel] + RH > viewH) scroll = pos[convSel] + RH - viewH;
+  cv.setClipRect(0, viewTop, W, viewH);
+  if (n) sectionLabel(8, viewTop - scroll + 8, L("Canais", "Channels"));
+  if (firstDm >= 0) sectionLabel(8, viewTop + pos[firstDm] - SH - scroll + 8, L("Diretas", "Direct"));
+  for (size_t i = 0; i < n; i++) {
+    const int y = viewTop + pos[i] - scroll;
+    if (y + RH < viewTop || y > BOTTOM) continue;
+    const ConvKey& k = list[i];
+    const bool sel = int(i) == convSel;
+    if (sel) cv.fillRoundRect(3, y, W - 9, RH - 2, 6, C_PANEL2);
+    // ícone: # do canal (dourado se privado) ou rótulo do nó
+    if (!k.dm) {
+      const ChannelCfg& ch = config::get().channel[k.channel];
+      const bool priv = !(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0;
+      cv.fillRoundRect(9, y + 4, 40, 22, 6, priv ? C_GOLD_D : C_ACCENT_D);
+      txt(29, y + 15, "#", priv ? C_GOLD : C_ACCENT, F_TITLE, textdatum_t::middle_center);
+    } else {
+      nodeBadge(9, y + 7, k.peer, 40, 17);
+    }
+    // título
+    if (k.dm) fit(nodeLong(k.peer), W - 120, f, sizeof(f), F_BOLD);
+    else fit(D.mesh->channelName(k.channel), W - 120, f, sizeof(f), F_BOLD);
+    txt(56, y + 3, f, C_TEXT, F_BOLD);
+    if (!k.dm) {
+      const ChannelCfg& ch = config::get().channel[k.channel];
+      if (!(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0) icLock(56 + txtW(f, F_BOLD) + 6, y + 5, C_GOLD);
     }
     const Message* last = lastOf(k);
     if (last) {
-      snprintf(buf, sizeof(buf), "%s: %s", last->from == D.mesh->localNum() ? L("eu", "me") : nodeLabel(last->from),
-               last->text);
-      fit(buf, W - 60, f, sizeof(f), F_SMALL);
-      txt(8, y + 16, f, C_DIM, F_SMALL);
-      fmtAge(millis() - last->ms, buf, sizeof(buf));
-      txt(W - 10, y + 16, buf, C_DIM, F_SMALL, textdatum_t::top_right);
+      const char* who = last->from == local ? (last->bot ? "bot" : L("eu", "me")) : nodeLabel(last->from);
+      if (k.dm && last->from != local) snprintf(buf, sizeof(buf), "%s", last->text);
+      else snprintf(buf, sizeof(buf), "%s: %s", who, last->text);
+      fit(buf, W - 100, f, sizeof(f), F_SMALL);
+      txt(56, y + 18, f, C_DIM, F_SMALL);
     } else {
-      txt(8, y + 16, L("sem mensagens", "no messages"), C_DIM, F_SMALL);
+      txt(56, y + 18, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
     }
+    size_t un = D.msgs->unread(k, local);
+    if (last) {
+      char clock[16];
+      fmtClock(last->epoch ? last->epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
+      if (!last->epoch) fmtAge(millis() - last->ms, clock, sizeof(clock));
+      txt(W - 12, y + 9, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
+    }
+    if (un) {
+      snprintf(buf, sizeof(buf), "%u", unsigned(un));
+      int w = max(15, txtW(buf, F_SMALLB) + 8);
+      cv.fillRoundRect(W - 12 - w, y + 16, w, 13, 6, C_ACCENT);
+      txt(W - 12 - w / 2, y + 23, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
+    }
+    const bool nextIsRow = i + 1 < n && !(list[i + 1].dm && int(i + 1) == firstDm);
+    if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
   }
-  drawHint(L("clique abrir \xC2\xB7 nos N\xC3\xB3s: d = mensagem directa", "click open \xC2\xB7 in Nodes: d = direct message"));
+  cv.clearClipRect();
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;nos N\xC3\xB3s: D = nova direta",
+             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;in Nodes: D = new DM"));
 }
 
 static const char* statusLabel(const Message& m) {
   switch (m.status) {
     case MSG_QUEUED: return L("na fila", "queued");
-    case MSG_SENT: return m.isDm ? L("enviada", "sent") : L("\xE2\x9A\xA0 enviada, n\xC3\xA3o confirmada", "\xE2\x9A\xA0 sent, not confirmed");
+    case MSG_SENT: return m.isDm ? L("enviada", "sent") : L("enviada, n\xC3\xA3o confirmada", "sent, not confirmed");
     case MSG_RELAYED: return m.isDm ? L("retransmitida", "relayed") : L("confirmada", "confirmed");
-    case MSG_DELIVERED: return L("entregue \xE2\x9C\x93", "delivered \xE2\x9C\x93");
-    case MSG_FAILED: return L("falhou \xE2\x9C\x97", "failed \xE2\x9C\x97");
+    case MSG_DELIVERED: return L("entregue", "delivered");
+    case MSG_FAILED: return L("falhou", "failed");
     default: return "";
   }
+}
+
+static int32_t dayOf(uint32_t epoch) { return epoch ? int32_t((epoch + platform::tzOffsetMin() * 60) / 86400) : -1; }
+
+static void daySeparator(int y, int32_t day) {
+  char d[24];
+  int32_t today = dayOf(platform::epoch());
+  if (day == today) snprintf(d, sizeof(d), "%s", L("Hoje", "Today"));
+  else if (day == today - 1) snprintf(d, sizeof(d), "%s", L("Ontem", "Yesterday"));
+  else {
+    time_t t = time_t(day) * 86400;
+    struct tm tmv;
+    gmtime_r(&t, &tmv);
+    strftime(d, sizeof(d), "%d/%m", &tmv);
+  }
+  int tw = txtW(d, F_SMALL);
+  cv.drawFastHLine(40, y, W / 2 - tw / 2 - 48, C_LINE);
+  cv.drawFastHLine(W / 2 + tw / 2 + 8, y, W / 2 - tw / 2 - 48, C_LINE);
+  txt(W / 2, y, d, C_FAINT, F_SMALL, textdatum_t::middle_center);
 }
 
 static void drawChat() {
   const uint32_t local = D.mesh->localNum();
   char buf[160], f[160];
-  // título
-  convTitle(chatKey, buf, sizeof(buf));
-  fit(buf, W - 8, f, sizeof(f));
-  cv.fillRect(0, TOP, W, 16, C_BG);
-  txt(4, TOP + 1, f, chatKey.dm ? C_BLUE : C_ACCENT);
+  // cabeçalho da conversa
+  const int hy = TOP + 11;
+  if (chatKey.dm) {
+    nodeBadge(8, hy - 8, chatKey.peer, 0, 16);
+    int x = 8 + txtW(shortLabel(chatKey.peer), F_SMALLB) + 10 + 6;
+    fit(nodeLong(chatKey.peer), W - x - 70, f, sizeof(f), F_BOLD);
+    txt(x, hy, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    txt(x + txtW(f, F_BOLD) + 6, hy, L("\xC2\xB7 mensagem direta", "\xC2\xB7 direct message"), C_DIM, F_SMALL,
+        textdatum_t::middle_left);
+  } else {
+    const ChannelCfg& ch = config::get().channel[chatKey.channel];
+    const bool priv = !(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0;
+    cv.fillRoundRect(8, hy - 8, 17, 16, 4, priv ? C_GOLD_D : C_ACCENT_D);
+    txt(16, hy + 1, "#", priv ? C_GOLD : C_ACCENT, F_BOLD, textdatum_t::middle_center);
+    fit(D.mesh->channelName(chatKey.channel), 150, f, sizeof(f), F_BOLD);
+    txt(31, hy, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    snprintf(buf, sizeof(buf), "\xC2\xB7 %s %d", L("canal", "channel"), chatKey.channel);
+    txt(31 + txtW(f, F_BOLD) + 6, hy, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+  }
+  cv.drawFastHLine(0, TOP + 22, W, C_LINE);
   // índices das mensagens desta conversa (mais recente primeiro)
   static uint16_t idx[MAX_MESSAGES];
   int n = 0;
   for (size_t i = D.msgs->count(); i-- > 0;)
     if (D.msgs->keyOf(D.msgs->at(i), local) == chatKey) idx[n++] = uint16_t(i);
   if (msgSel >= n) msgSel = n - 1;
-  // área de escrita
-  const int composeH = replyTo ? 30 : 18;
+  // caixa de escrita
+  const int composeH = replyTo ? 40 : 26;
   const int bottom = BOTTOM - composeH;
-  // de baixo para cima, a partir da seleccionada (ou da mais recente)
-  int y = bottom;
+  const int areaTop = TOP + 23;
+  cv.setClipRect(0, areaTop, W, bottom - areaTop);
+  int y = bottom - 2;
   const int start = msgSel > 0 ? msgSel : 0;
   char lines[8][120];
-  for (int k = start; k < n && y > TOP + 18; k++) {
+  for (int k = start; k < n && y > areaTop; k++) {
     const Message& m = D.msgs->at(idx[k]);
     const bool mine = m.from == local;
-    const int maxW = W - 60;
-    int nl = wrap(m.text, maxW, lines, 8);
+    const int maxW = 214;
+    int nl = wrap(m.text, maxW, lines, 8, F_BODY);
     int bw = 0;
-    cv.setFont(F_BODY);
-    for (int i = 0; i < nl; i++) bw = max(bw, int(cv.textWidth(lines[i])));
-    // linha de metadados
+    for (int i = 0; i < nl; i++) bw = max(bw, txtW(lines[i], F_BODY));
     char meta[96], clock[16];
     fmtClock(m.epoch ? m.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
-    if (mine) snprintf(meta, sizeof(meta), "%s%s \xC2\xB7 %s", m.bot ? "\xE2\x9A\x99 " : "", clock, statusLabel(m));
+    if (mine) snprintf(meta, sizeof(meta), "%s%s \xC2\xB7 %s", m.bot ? "bot \xC2\xB7 " : "", clock, statusLabel(m));
     else {
-      char hops[16] = "";
-      if (m.hops == 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %s", L("directo", "direct"));
-      else if (m.hops > 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %dh", m.hops);
-      snprintf(meta, sizeof(meta), "%s \xC2\xB7 %s \xC2\xB7 %.1f dB%s%s", nodeLabel(m.from), clock, m.snr, hops,
-               m.viaMqtt ? " \xC2\xB7 MQTT" : "");
+      char hops[24] = "";
+      if (m.viaMqtt) snprintf(hops, sizeof(hops), " \xC2\xB7 MQTT");
+      else if (m.hops == 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %s", L("direto", "direct"));
+      else if (m.hops > 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %d %s", m.hops, m.hops == 1 ? L("salto", "hop") : L("saltos", "hops"));
+      snprintf(meta, sizeof(meta), "%s \xC2\xB7 %.1f dB%s", clock, m.snr, hops);
     }
-    int mw = txtW(meta, F_SMALL);
-    bw = max(bw, mw);
-    const int bh = nl * 13 + 14 + (m.replyId ? 11 : 0);
-    y -= bh + 4;
-    if (y < TOP + 18) break;
-    const int bx = mine ? W - bw - 16 : 4;
-    const bool sel = k == msgSel;
-    cv.fillRoundRect(bx, y, bw + 10, bh, 5, mine ? C_MINE : C_PANEL);
-    if (sel) cv.drawRoundRect(bx, y, bw + 10, bh, 5, C_ACCENT);
-    if (m.id == replyTo && replyTo) cv.drawRoundRect(bx - 1, y - 1, bw + 12, bh + 2, 6, C_GOLD);
-    int ty = y + 2;
+    const bool checks = mine && (m.status == MSG_DELIVERED || m.status == MSG_RELAYED);
+    bw = max(bw, txtW(meta, F_SMALL) + (checks ? 16 : 0));
+    char quote[140] = "";
     if (m.replyId) {
       const Message* orig = D.msgs->findById(m.replyId, 0);
-      snprintf(buf, sizeof(buf), "\xE2\x86\xA9 %s", orig ? orig->text : "\xE2\x80\xA6");
-      fit(buf, bw, f, sizeof(f), F_SMALL);
-      txt(bx + 5, ty, f, C_DIM, F_SMALL);
-      ty += 11;
+      if (orig) snprintf(quote, sizeof(quote), "%s: %s", nodeLabel(orig->from), orig->text);
+      else snprintf(quote, sizeof(quote), "\xE2\x80\xA6");
+      bw = max(bw, min(maxW, txtW(quote, F_SMALL) + 8));
     }
-    for (int i = 0; i < nl; i++, ty += 13) txt(bx + 5, ty, lines[i], C_TEXT);
+    bw += 16;
+    const int bh = 6 + (m.replyId ? 17 : 0) + nl * 15 + 15;
+    y -= bh;
+    const int bx = mine ? W - 6 - bw : 44;
+    const bool sel = k == msgSel;
+    if (!mine) nodeBadge(4, y + bh - 17, m.from, 36, 16);
+    cv.fillRoundRect(bx, y, bw, bh, 9, mine ? C_MINE : C_PANEL2);
+    if (sel) cv.drawRoundRect(bx, y, bw, bh, 9, C_ACCENT);
+    if (m.id == replyTo && replyTo) cv.drawRoundRect(bx - 1, y - 1, bw + 2, bh + 2, 10, C_GOLD);
+    int ty = y + 4;
+    if (m.replyId) {
+      cv.fillRoundRect(bx + 7, ty + 1, 2, 13, 1, C_ACCENT);
+      fit(quote, bw - 22, f, sizeof(f), F_SMALL);
+      txt(bx + 13, ty, f, C_DIM, F_SMALL);
+      ty += 17;
+    }
+    for (int i = 0; i < nl; i++, ty += 15) txt(bx + 8, ty, lines[i], C_TEXT, F_BODY);
     uint16_t mc = C_DIM;
     if (mine && m.status == MSG_FAILED) mc = C_RED;
-    else if (mine && (m.status == MSG_DELIVERED || m.status == MSG_RELAYED)) mc = C_ACCENT;
+    else if (checks) mc = C_ACCENT;
     else if (mine && m.status == MSG_SENT && !m.isDm) mc = C_ORANGE;
-    txt(bx + 5, ty, meta, mc, F_SMALL);
+    txt(bx + 8, ty, meta, mc, F_SMALL);
+    if (checks) icCheck(bx + 8 + txtW(meta, F_SMALL) + 4, ty + 3, C_ACCENT, m.status == MSG_DELIVERED);
+    y -= 6;
+    // separador de dia entre esta e a anterior (mais antiga)
+    if (k + 1 < n) {
+      int32_t d0 = dayOf(m.epoch), d1 = dayOf(D.msgs->at(idx[k + 1]).epoch);
+      if (d0 >= 0 && d1 >= 0 && d0 != d1) {
+        daySeparator(y - 6, d0);
+        y -= 16;
+      }
+    } else if (dayOf(m.epoch) >= 0 && y > areaTop + 12) {
+      daySeparator(y - 6, dayOf(m.epoch));
+    }
   }
-  if (!n) txt(W / 2, 100, L("Sem mensagens. Escreve e carrega Enter.", "No messages. Type and press Enter."), C_DIM,
-              F_BODY, textdatum_t::top_center);
+  cv.clearClipRect();
+  if (!n) {
+    txt(W / 2, 96, L("Sem mensagens ainda.", "No messages yet."), C_DIM, F_BODY, textdatum_t::top_center);
+    txt(W / 2, 114, L("Escreve e carrega Enter.", "Type and press Enter."), C_FAINT, F_SMALL, textdatum_t::top_center);
+  }
   // escrita
-  cv.fillRect(0, bottom, W, composeH, C_PANEL);
   int cy = bottom + 2;
   if (replyTo) {
     const Message* orig = D.msgs->findById(replyTo, 0);
-    snprintf(buf, sizeof(buf), "\xE2\x86\xA9 %s: %s", orig ? nodeLabel(orig->from) : "?", orig ? orig->text : "");
-    fit(buf, W - 10, f, sizeof(f), F_SMALL);
-    txt(4, cy, f, C_GOLD, F_SMALL);
-    cy += 12;
+    cv.fillRoundRect(10, cy + 1, 2, 11, 1, C_GOLD);
+    snprintf(buf, sizeof(buf), "%s %s: %s", L("a responder a", "replying to"), orig ? nodeLabel(orig->from) : "?",
+             orig ? orig->text : "");
+    fit(buf, W - 30, f, sizeof(f), F_SMALL);
+    txt(16, cy, f, C_GOLD, F_SMALL);
+    cy += 14;
   }
-  // mostra o fim do texto se for comprido
+  cv.fillRoundRect(6, cy, W - 12, 21, 10, C_PANEL);
+  cv.drawRoundRect(6, cy, W - 12, 21, 10, compose[0] ? C_ACCENT : C_LINE);
   const char* show = compose;
-  while (txtW(show) > W - 60 && *show) {
+  while (txtW(show, F_BODY) > W - 80 && *show) {
     show++;
     while ((uint8_t(*show) & 0xC0) == 0x80) show++;
   }
-  snprintf(buf, sizeof(buf), "> %s_", show);
-  txt(4, cy, buf, C_TEXT);
+  if (compose[0]) {
+    txt(16, cy + 11, show, C_TEXT, F_BODY, textdatum_t::middle_left);
+    cv.fillRect(16 + txtW(show, F_BODY) + 1, cy + 4, 2, 13, C_ACCENT);
+  } else {
+    txt(16, cy + 11, L("Escrever mensagem\xE2\x80\xA6", "Write a message\xE2\x80\xA6"), C_FAINT, F_BODY,
+        textdatum_t::middle_left);
+  }
   snprintf(buf, sizeof(buf), "%u/200", unsigned(strlen(compose)));
-  txt(W - 4, cy + 1, buf, strlen(compose) > 200 ? C_RED : C_DIM, F_SMALL, textdatum_t::top_right);
-  drawHint(L("Enter enviar \xC2\xB7 clique: acento/responder \xC2\xB7 \xE2\x86\x91\xE2\x86\x93 escolher \xC2\xB7 \xE2\x8C\xAB vazio = voltar",
-             "Enter send \xC2\xB7 click: accent/reply \xC2\xB7 \xE2\x86\x91\xE2\x86\x93 select \xC2\xB7 \xE2\x8C\xAB empty = back"));
+  txt(W - 14, cy + 11, buf, strlen(compose) > 200 ? C_RED : C_FAINT, F_SMALL, textdatum_t::middle_right);
+  drawHint(L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|responder/acento;Del|voltar",
+             "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|reply/accent;Del|back"));
 }
 
 static void handleMsgs(const InputEvent& ev) {
@@ -823,60 +1178,186 @@ static void handleMsgs(const InputEvent& ev) {
   D.msgs->markRead(chatKey, local);
 }
 
-// ── Mapa (radar sem mosaicos: nós à volta da nossa posição) ─────────────────
-static void drawMap() {
-  const GpsState& g = gps::state();
+// ── Mapa ────────────────────────────────────────────────────────────────────
+// Com mosaicos no cartão (/maps/{z}/{x}/{y}.jpg, ver tools/maptiles.py) desenha
+// o mapa; sem eles, um radar à volta da nossa posição.
+static constexpr int MAP_TOP = TOP, MAP_BOTTOM = BOTTOM;
+static uint32_t mapZoomsMask = 0;  // bit z = existe /maps/z
+static uint32_t mapZoomsCheckedMs = 0;
+static bool mapZoomsChecked = false;
+
+struct TileSlot {
+  int8_t z = -1;
+  uint32_t x = 0, y = 0;
+  bool ok = false;
+  uint32_t used = 0;
+  LGFX_Sprite* spr = nullptr;
+};
+static TileSlot tileCache[6];
+static uint8_t* tileBuf = nullptr;
+static constexpr size_t TILE_BUF = 96 * 1024;
+
+static void checkMapZooms() {
   const uint32_t now = millis();
-  const int cx = W / 2, cy = (TOP + BOTTOM) / 2;
-  const int radiusPx = (BOTTOM - TOP) / 2 - 6;
-  double clat = 0, clon = 0;
-  bool center = false;
-  if (g.fix) { clat = g.lat; clon = g.lon; center = true; }
-  else if (const Node* f = D.nodes->get(focusNode)) {
-    if (f->hasPos) { clat = f->lat(); clon = f->lon(); center = true; }
+  if (mapZoomsChecked && now - mapZoomsCheckedMs < 30000) return;
+  mapZoomsChecked = true;
+  mapZoomsCheckedMs = now;
+  mapZoomsMask = 0;
+  if (!D.sdOk()) return;
+  char p[16];
+  for (int z = 1; z <= 18; z++) {
+    snprintf(p, sizeof(p), "/maps/%d", z);
+    if (storage::exists(p)) mapZoomsMask |= 1UL << z;
   }
-  if (!center) {
-    int k = 0;
-    for (size_t i = 0; i < D.nodes->count(); i++) {
-      const Node& n = D.nodes->at(i);
-      if (n.hasPos) { clat += n.lat(); clon += n.lon(); k++; }
-    }
-    if (k) { clat /= k; clon /= k; center = true; }
+}
+
+static TileSlot* tile(int z, uint32_t x, uint32_t y) {
+  const uint32_t now = millis();
+  TileSlot* victim = &tileCache[0];
+  for (TileSlot& t : tileCache) {
+    if (t.z == z && t.x == x && t.y == y) { t.used = now; return &t; }
+    if (t.used < victim->used) victim = &t;
   }
-  if (!center) {
-    txt(W / 2, 100, L("Nenhum n\xC3\xB3 com posi\xC3\xA7\xC3\xA3o.", "No node has a position."), C_DIM, F_BODY,
-        textdatum_t::top_center);
-    txt(W / 2, 118, L("Espera pelo GPS ou por posi\xC3\xA7\xC3\xB5" "es da rede.", "Wait for GPS or mesh positions."), C_DIM,
-        F_SMALL, textdatum_t::top_center);
-    drawHint(L("\xE2\x86\x91\xE2\x86\x93 zoom \xC2\xB7 clique pr\xC3\xB3ximo n\xC3\xB3", "\xE2\x86\x91\xE2\x86\x93 zoom \xC2\xB7 click next node"));
-    return;
+  TileSlot& t = *victim;
+  t.z = int8_t(z);
+  t.x = x;
+  t.y = y;
+  t.used = now;
+  t.ok = false;
+  if (!tileBuf) tileBuf = (uint8_t*)malloc(TILE_BUF);
+  if (!tileBuf) return &t;
+  char p[48];
+  snprintf(p, sizeof(p), "/maps/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
+  size_t n = storage::readFile(p, tileBuf, TILE_BUF);
+  bool png = false;
+  if (!n) {
+    snprintf(p, sizeof(p), "/maps/%d/%u/%u.png", z, unsigned(x), unsigned(y));
+    n = storage::readFile(p, tileBuf, TILE_BUF);
+    png = n > 0;
   }
-  const double kx = 111.32 * cos(clat * M_PI / 180.0), ky = 110.57;
-  // escala automática: o nó mais distante (até 80 km) fica na borda
-  double maxKm = 0.5;
+  if (!n) return &t;
+  if (!t.spr) {
+    t.spr = new LGFX_Sprite(&cv);
+    t.spr->setColorDepth(16);
+    t.spr->setPsram(true);
+    if (!t.spr->createSprite(256, 256)) { delete t.spr; t.spr = nullptr; return &t; }
+  }
+  t.spr->fillScreen(C_BG);
+  t.ok = png ? t.spr->drawPng(tileBuf, n, 0, 0) : t.spr->drawJpg(tileBuf, n, 0, 0);
+  return &t;
+}
+
+static void mercator(double lat, double lon, int z, double& px, double& py) {
+  const double n = 256.0 * double(1UL << z);
+  if (lat > 85) lat = 85;
+  if (lat < -85) lat = -85;
+  px = (lon + 180.0) / 360.0 * n;
+  const double sn = sin(lat * M_PI / 180.0);
+  py = (0.5 - log((1 + sn) / (1 - sn)) / (4 * M_PI)) * n;
+}
+
+// Centro do mapa: a nossa posição; com um nó escolhido, o meio entre os dois.
+static bool mapCenter(double& lat, double& lon, bool& haveMe) {
+  const GpsState& g = gps::state();
+  haveMe = g.fix;
+  const Node* f = D.nodes->get(focusNode);
+  if (g.fix && f && f->hasPos) {
+    lat = (g.lat + f->lat()) / 2;
+    lon = (g.lon + f->lon()) / 2;
+    return true;
+  }
+  if (g.fix) { lat = g.lat; lon = g.lon; return true; }
+  if (f && f->hasPos) { lat = f->lat(); lon = f->lon(); return true; }
+  int k = 0;
+  lat = lon = 0;
   for (size_t i = 0; i < D.nodes->count(); i++) {
     const Node& n = D.nodes->at(i);
-    if (!n.hasPos) continue;
-    double km = haversineKm(clat, clon, n.lat(), n.lon());
-    if (km < 80 && km > maxKm) maxKm = km;
+    if (n.hasPos) { lat += n.lat(); lon += n.lon(); k++; }
   }
-  float kmpp = mapKmPerPx > 0 ? mapKmPerPx : float(maxKm * 1.1 / radiusPx);
-  // anéis de distância
-  for (int r = 1; r <= 3; r++) {
-    int rp = radiusPx * r / 3;
-    cv.drawCircle(cx, cy, rp, C_LINE);
-    char buf[16];
-    fmtDist(rp * kmpp, buf, sizeof(buf));
-    txt(cx + 3, cy - rp + 1, buf, C_DIM, F_SMALL);
+  if (!k) return false;
+  lat /= k;
+  lon /= k;
+  return true;
+}
+
+static int autoZoom(double clat, double clon) {
+  const GpsState& g = gps::state();
+  const Node* f = D.nodes->get(focusNode);
+  int best = -1;
+  for (int z = 18; z >= 1; z--) {
+    if (!(mapZoomsMask & (1UL << z))) continue;
+    if (best < 0) best = z;
+    double cx, cy;
+    mercator(clat, clon, z, cx, cy);
+    auto inside = [&](double la, double lo) {
+      double x, y;
+      mercator(la, lo, z, x, y);
+      return fabs(x - cx) < W / 2 - 24 && fabs(y - cy) < (MAP_BOTTOM - MAP_TOP) / 2 - 30;
+    };
+    bool fits = true;
+    if (f && f->hasPos) fits = inside(f->lat(), f->lon()) && (!g.fix || inside(g.lat, g.lon));
+    else {
+      // sem nó escolhido: que caibam os nós a menos de 15 km
+      for (size_t i = 0; i < D.nodes->count() && fits; i++) {
+        const Node& n = D.nodes->at(i);
+        if (!n.hasPos || haversineKm(clat, clon, n.lat(), n.lon()) > 15) continue;
+        fits = inside(n.lat(), n.lon());
+      }
+    }
+    if (fits) return z;
+    best = z;
   }
-  cv.drawFastHLine(cx - radiusPx, cy, radiusPx * 2, C_PANEL);
-  cv.drawFastVLine(cx, cy - radiusPx, radiusPx * 2, C_PANEL);
-  txt(cx, TOP + 1, "N", C_RED, F_SMALL, textdatum_t::top_center);
-  auto proj = [&](double lat, double lon, int& x, int& y) {
-    x = cx + int((lon - clon) * kx / kmpp);
-    y = cy - int((lat - clat) * ky / kmpp);
-  };
-  // ligações NeighborInfo
+  return best;
+}
+
+static void scaleBar(int right, int y, double mPerPx) {
+  static const float steps[] = {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000};
+  float m = steps[0];
+  for (float s : steps)
+    if (s / mPerPx <= 60) m = s;
+  int px = int(m / mPerPx);
+  char lab[16];
+  if (m >= 1000) snprintf(lab, sizeof(lab), "%.0f km", m / 1000);
+  else snprintf(lab, sizeof(lab), "%.0f m", m);
+  int w = px + txtW(lab, F_SMALL) + 18;
+  cv.fillRoundRect(right - w, y, w, 16, 4, C_PANEL);
+  int x0 = right - w + 6;
+  cv.drawFastHLine(x0, y + 10, px, C_TEXT);
+  cv.drawFastVLine(x0, y + 7, 4, C_TEXT);
+  cv.drawFastVLine(x0 + px, y + 7, 4, C_TEXT);
+  txt(x0 + px + 5, y + 8, lab, C_TEXT, F_SMALL, textdatum_t::middle_left);
+}
+
+// Cartão do nó escolhido, no canto superior esquerdo.
+static void focusCard() {
+  const Node* f = D.nodes->get(focusNode);
+  if (!f) return;
+  const GpsState& g = gps::state();
+  char buf[96], fl[64], a[16];
+  const int y = MAP_TOP + 5;
+  fit(f->longName[0] ? f->longName : f->label(), 120, fl, sizeof(fl), F_BOLD);
+  buf[0] = 0;
+  if (f->hasPos && g.fix) {
+    static const char* cp[] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
+    static const char* cpEn[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    double brg = bearingDeg(g.lat, g.lon, f->lat(), f->lon());
+    fmtDist(haversineKm(g.lat, g.lon, f->lat(), f->lon()), a, sizeof(a));
+    snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s %.0f\xC2\xB0 \xC2\xB7 ", a, (config::get().lang ? cpEn : cp)[int((brg + 22.5) / 45) % 8], brg);
+  }
+  fmtAge(millis() - f->lastHeardMs, a, sizeof(a));
+  snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "%s", a);
+  int w = max(txtW(fl, F_BOLD), txtW(buf, F_SMALL)) + 58;
+  cv.fillRoundRect(5, y, w, 30, 7, C_PANEL);
+  cv.drawRoundRect(5, y, w, 30, 7, C_LINE);
+  nodeBadge(10, y + 7, f->num, 38, 16);
+  txt(53, y + 3, fl, C_TEXT, F_BOLD);
+  txt(53, y + 17, buf, C_DIM, F_SMALL);
+}
+
+static void drawMapPins(const std::function<bool(double, double, int&, int&)>& proj, int& offscreen, bool dots) {
+  const uint32_t now = millis();
+  offscreen = 0;
+  // ligações NeighborInfo e último traceroute
   const Metrics& mt = *D.metrics;
   for (uint8_t i = 0; i < mt.linkCount; i++) {
     const Node* a = D.nodes->get(mt.links[i].a);
@@ -885,9 +1366,8 @@ static void drawMap() {
     int x1, y1, x2, y2;
     proj(a->lat(), a->lon(), x1, y1);
     proj(b->lat(), b->lon(), x2, y2);
-    cv.drawLine(x1, y1, x2, y2, C_LINE);
+    cv.drawLine(x1, y1, x2, y2, C_FAINT);
   }
-  // último traceroute
   const TraceState& tr = D.mesh->trace();
   if (tr.phase == TraceState::DONE) {
     uint32_t path[mesh::MAX_ROUTE + 2];
@@ -895,46 +1375,202 @@ static void drawMap() {
     path[pn++] = D.mesh->localNum();
     for (int i = 0; i < tr.rd.routeLen; i++) path[pn++] = tr.rd.route[i];
     path[pn++] = tr.target;
+    const GpsState& g = gps::state();
     for (int i = 0; i + 1 < pn; i++) {
       const Node* a = D.nodes->get(path[i]);
       const Node* b = D.nodes->get(path[i + 1]);
-      if (!a || !b || !a->hasPos || !b->hasPos) continue;
+      double la1, lo1, la2, lo2;
+      if (path[i] == D.mesh->localNum() && g.fix) { la1 = g.lat; lo1 = g.lon; }
+      else if (a && a->hasPos) { la1 = a->lat(); lo1 = a->lon(); }
+      else continue;
+      if (b && b->hasPos) { la2 = b->lat(); lo2 = b->lon(); }
+      else continue;
       int x1, y1, x2, y2;
-      proj(a->lat(), a->lon(), x1, y1);
-      proj(b->lat(), b->lon(), x2, y2);
+      proj(la1, lo1, x1, y1);
+      proj(la2, lo2, x2, y2);
       cv.drawLine(x1, y1, x2, y2, C_CYAN);
+      cv.drawLine(x1 + 1, y1, x2 + 1, y2, C_CYAN);
     }
   }
-  // nós
-  for (size_t i = 0; i < D.nodes->count(); i++) {
-    const Node& n = D.nodes->at(i);
-    if (!n.hasPos || n.num == D.mesh->localNum()) continue;
-    int x, y;
-    proj(n.lat(), n.lon(), x, y);
-    if (x < -20 || x > W + 20 || y < TOP || y > BOTTOM) continue;
-    char lab[16];
-    displayText(n.label(), lab, sizeof(lab));
-    int w = txtW(lab, F_SMALL) + 6;
-    uint16_t col = n.viaMqtt ? C_PURPLE : freshColor(now - n.lastHeardMs);
-    if (now - n.lastHeardMs < 5000) col = C_CYAN;  // pacote acabado de chegar
-    cv.fillRoundRect(x - w / 2, y - 6, w, 12, 3, n.num == focusNode ? C_TEXT : col);
-    txt(x, y - 5, lab, C_BG, F_SMALL, textdatum_t::top_center);
+  // linha tracejada até ao nó escolhido
+  const GpsState& g = gps::state();
+  const Node* f = D.nodes->get(focusNode);
+  if (f && f->hasPos && g.fix) {
+    int x1, y1, x2, y2;
+    proj(g.lat, g.lon, x1, y1);
+    proj(f->lat(), f->lon(), x2, y2);
+    const int steps = max(abs(x2 - x1), abs(y2 - y1)) / 3 + 1;
+    for (int k = 0; k < steps; k += 2) {
+      float t0 = float(k) / steps, t1 = float(k + 1) / steps;
+      cv.drawLine(x1 + int((x2 - x1) * t0), y1 + int((y2 - y1) * t0), x1 + int((x2 - x1) * t1),
+                  y1 + int((y2 - y1) * t1), C_ACCENT);
+    }
   }
-  // nós local
+  // nós: primeiro os marcadores, depois os rótulos (o escolhido primeiro);
+  // um rótulo que ficaria por cima de outro é omitido e fica só o marcador.
+  auto color = [&](const Node& n) -> uint16_t {
+    if (n.num == focusNode) return C_ACCENT;
+    if (now - n.lastHeardMs < 5000) return C_CYAN;  // pacote acabado de chegar
+    return n.viaMqtt ? C_PURPLE : nodeColor(n.num);
+  };
+  for (int pass = 0; pass < 2; pass++)
+    for (size_t i = 0; i < D.nodes->count(); i++) {
+      const Node& n = D.nodes->at(i);
+      if (!n.hasPos || n.num == D.mesh->localNum() || (pass == 1) != (n.num == focusNode)) continue;
+      int x, y;
+      if (!proj(n.lat(), n.lon(), x, y)) { offscreen++; continue; }
+      if (dots) {
+        cv.fillCircle(x, y, 5, C_BG);
+        cv.fillCircle(x, y, 4, color(n));
+      } else {
+        icPin(x, y, color(n));
+      }
+    }
+  struct Box { int16_t x0, y0, x1, y1; };
+  Box boxes[32];
+  int nb = 0;
+  for (int pass = 0; pass < 2; pass++)
+    for (size_t i = 0; i < D.nodes->count(); i++) {
+      const Node& n = D.nodes->at(i);
+      const bool focus = n.num == focusNode;
+      if (!n.hasPos || n.num == D.mesh->localNum() || (pass == 0) != focus) continue;
+      int x, y;
+      if (!proj(n.lat(), n.lon(), x, y)) continue;
+      char lab[12];
+      displayText(shortLabel(n.num), lab, sizeof(lab));
+      const int w = txtW(lab, F_SMALLB) + 10;
+      Box b = dots ? Box{int16_t(x + 7), int16_t(y - 7), int16_t(x + 7 + w), int16_t(y + 8)}
+                   : Box{int16_t(x - w / 2), int16_t(y - 31), int16_t(x + w / 2), int16_t(y - 16)};
+      bool hit = false;
+      for (int k = 0; k < nb && !hit; k++)
+        hit = b.x0 < boxes[k].x1 && b.x1 > boxes[k].x0 && b.y0 < boxes[k].y1 && b.y1 > boxes[k].y0;
+      if (hit && !focus) continue;
+      if (nb < 32) boxes[nb++] = b;
+      const uint16_t c = color(n);
+      cv.fillRoundRect(b.x0, b.y0, w, 15, 4, focus ? C_ACCENT : C_BG);
+      cv.drawRoundRect(b.x0, b.y0, w, 15, 4, c);
+      txt(b.x0 + w / 2, b.y0 + 8, lab, focus ? C_BG : C_TEXT, F_SMALLB, textdatum_t::middle_center);
+    }
+  // nós local: ponto azul com halo
   if (g.fix) {
     int x, y;
-    proj(g.lat, g.lon, x, y);
-    cv.fillRoundRect(x - 9, y - 6, 18, 12, 3, C_GOLD);
-    txt(x, y - 5, "\xE2\x8C\x82", C_BG, F_SMALL, textdatum_t::top_center);
+    if (proj(g.lat, g.lon, x, y)) {
+      cv.fillCircle(x, y, 10, C_BLUE_D);
+      cv.fillCircle(x, y, 6, C_TEXT);
+      cv.fillCircle(x, y, 4, C_BLUE);
+    }
   }
-  if (const Node* f = D.nodes->get(focusNode)) {
-    char buf[96], d[16] = "";
-    if (f->hasPos && g.fix) fmtDist(haversineKm(g.lat, g.lon, f->lat(), f->lon()), d, sizeof(d));
-    snprintf(buf, sizeof(buf), "%s %s", f->longName[0] ? f->longName : f->label(), d);
-    txt(4, TOP + 2, buf, C_TEXT, F_SMALL);
+}
+
+static void drawRadar(double clat, double clon) {
+  const int cx = W / 2, cy = (MAP_TOP + MAP_BOTTOM) / 2 + 4;
+  const int radiusPx = (MAP_BOTTOM - MAP_TOP) / 2 - 8;
+  const double kx = 111.32 * cos(clat * M_PI / 180.0), ky = 110.57;
+  double maxKm = 0.5;
+  for (size_t i = 0; i < D.nodes->count(); i++) {
+    const Node& n = D.nodes->at(i);
+    if (!n.hasPos) continue;
+    double km = haversineKm(clat, clon, n.lat(), n.lon());
+    if (km < 80 && km > maxKm) maxKm = km;
   }
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93 zoom \xC2\xB7 0 autom\xC3\xA1tico \xC2\xB7 clique pr\xC3\xB3ximo n\xC3\xB3 \xC2\xB7 Enter detalhes",
-             "\xE2\x86\x91\xE2\x86\x93 zoom \xC2\xB7 0 auto \xC2\xB7 click next node \xC2\xB7 Enter details"));
+  float kmpp = mapKmPerPx > 0 ? mapKmPerPx : float(maxKm * 1.15 / radiusPx);
+  cv.fillCircle(cx, cy, radiusPx, C_PANEL);
+  for (int r = 1; r <= 3; r++) {
+    int rp = radiusPx * r / 3;
+    cv.drawCircle(cx, cy, rp, C_LINE);
+    char buf[16];
+    fmtDist(rp * kmpp, buf, sizeof(buf));
+    txt(cx + 4, cy - rp + 2, buf, C_FAINT, F_SMALL);
+  }
+  cv.drawFastHLine(cx - radiusPx, cy, radiusPx * 2, C_LINE);
+  cv.drawFastVLine(cx, cy - radiusPx, radiusPx * 2, C_LINE);
+  txt(cx, cy - radiusPx - 1, "N", C_RED, F_SMALLB, textdatum_t::bottom_center);
+  int off = 0;
+  drawMapPins(
+      [&](double lat, double lon, int& x, int& y) {
+        x = cx + int((lon - clon) * kx / kmpp);
+        y = cy - int((lat - clat) * ky / kmpp);
+        return x > -10 && x < W + 10 && y > MAP_TOP + 10 && y < MAP_BOTTOM + 10;
+      },
+      off, true);
+  if (off) {
+    char b[24];
+    snprintf(b, sizeof(b), "+%d %s", off, L("fora", "outside"));
+    pill(W - 8 - txtW(b, F_SMALL) - 12, MAP_BOTTOM - 21, b, C_DIM, C_PANEL);
+  }
+  pill(8, MAP_BOTTOM - 21, L("radar \xC2\xB7 sem mapa no SD", "radar \xC2\xB7 no SD map"), C_DIM, C_PANEL);
+}
+
+static void drawMap() {
+  checkMapZooms();
+  double clat, clon;
+  bool haveMe;
+  if (!mapCenter(clat, clon, haveMe)) {
+    txt(W / 2, 96, L("Nenhum n\xC3\xB3 com posi\xC3\xA7\xC3\xA3o.", "No node has a position."), C_DIM, F_BODY,
+        textdatum_t::top_center);
+    txt(W / 2, 116, L("Espera pelo GPS ou por posi\xC3\xA7\xC3\xB5" "es da rede.", "Wait for GPS or mesh positions."), C_FAINT,
+        F_SMALL, textdatum_t::top_center);
+    drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;OK|pr\xC3\xB3ximo n\xC3\xB3", "\xE2\x86\x91\xE2\x86\x93|zoom;OK|next node"));
+    return;
+  }
+  int z = 0;
+  if (mapZoomsMask) {
+    z = mapZoom && (mapZoomsMask & (1UL << mapZoom)) ? mapZoom : autoZoom(clat, clon);
+    if (mapZoom && !(mapZoomsMask & (1UL << mapZoom))) mapZoom = 0;
+  }
+  bool drewTiles = false;
+  if (z > 0) {
+    double cx, cy;
+    mercator(clat, clon, z, cx, cy);
+    const double ox = cx - W / 2.0, oy = cy - (MAP_TOP + MAP_BOTTOM) / 2.0;
+    cv.setClipRect(0, MAP_TOP, W, MAP_BOTTOM - MAP_TOP);
+    const uint32_t maxT = (1UL << z) - 1;
+    for (int64_t ty = int64_t(floor((oy + MAP_TOP) / 256)); ty * 256 < oy + MAP_BOTTOM; ty++)
+      for (int64_t tx = int64_t(floor(ox / 256)); tx * 256 < ox + W; tx++) {
+        if (tx < 0 || ty < 0 || tx > int64_t(maxT) || ty > int64_t(maxT)) continue;
+        TileSlot* t = tile(z, uint32_t(tx), uint32_t(ty));
+        const int x = int(tx * 256 - ox), y = int(ty * 256 - oy);
+        if (t && t->ok && t->spr) {
+          t->spr->pushSprite(&cv, x, y);
+          drewTiles = true;
+        } else {
+          for (int gx = 0; gx < 256; gx += 32) cv.drawFastVLine(x + gx, y, 256, C_PANEL);
+          for (int gy = 0; gy < 256; gy += 32) cv.drawFastHLine(x, y + gy, 256, C_PANEL);
+        }
+      }
+    if (drewTiles) {
+      int off = 0;
+      drawMapPins(
+          [&](double lat, double lon, int& x, int& y) {
+            double px, py;
+            mercator(lat, lon, z, px, py);
+            x = int(px - ox);
+            y = int(py - oy);
+            return x > -10 && x < W + 10 && y > MAP_TOP + 10 && y < MAP_BOTTOM + 12;
+          },
+          off, false);
+      cv.clearClipRect();
+      const double mPerPx = 156543.03392 * cos(clat * M_PI / 180.0) / double(1UL << z);
+      scaleBar(W - 6, MAP_TOP + 5, mPerPx);
+      if (off) {
+        char b[24];
+        snprintf(b, sizeof(b), "+%d %s", off, L("fora", "outside"));
+        pill(W - 6 - txtW(b, F_SMALL) - 12, MAP_TOP + 25, b, C_DIM, C_PANEL);
+      }
+      char zb[16];
+      snprintf(zb, sizeof(zb), "zoom %d%s", z, mapZoom ? "" : " auto");
+      pill(6, MAP_BOTTOM - 20, zb, C_DIM, C_PANEL);
+      txt(W - 4, MAP_BOTTOM - 2, "\xC2\xA9 OpenStreetMap", C_FAINT, F_SMALL, textdatum_t::bottom_right);
+    }
+    cv.clearClipRect();
+  }
+  if (!drewTiles) {
+    cv.fillRect(0, MAP_TOP, W, MAP_BOTTOM - MAP_TOP, C_BG);
+    drawRadar(clat, clon);
+  }
+  focusCard();
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|pr\xC3\xB3ximo n\xC3\xB3;Enter|detalhes",
+             "\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|next node;Enter|details"));
 }
 
 static void focusNextWithPos() {
@@ -950,12 +1586,24 @@ static void focusNextWithPos() {
 }
 
 static void handleMap(const InputEvent& ev) {
-  const int radiusPx = (BOTTOM - TOP) / 2 - 6;
+  checkMapZooms();
+  if (mapZoomsMask && (ev.kind == IN_UP || ev.kind == IN_DOWN)) {
+    // mosaicos: passa ao zoom seguinte que exista no cartão
+    double clat, clon;
+    bool haveMe;
+    int z = mapZoom;
+    if (!z && mapCenter(clat, clon, haveMe)) z = autoZoom(clat, clon);
+    const int d = ev.kind == IN_UP ? 1 : -1;
+    for (int k = z + d; k >= 1 && k <= 18; k += d)
+      if (mapZoomsMask & (1UL << k)) { mapZoom = k; break; }
+    return;
+  }
+  const int radiusPx = (BOTTOM - TOP) / 2 - 8;
   if (mapKmPerPx <= 0 && (ev.kind == IN_UP || ev.kind == IN_DOWN)) mapKmPerPx = 10.0f / radiusPx;
   if (ev.kind == IN_UP) mapKmPerPx /= 1.5f;
   else if (ev.kind == IN_DOWN) mapKmPerPx *= 1.5f;
   else if (ev.kind == IN_CLICK) focusNextWithPos();
-  else if (ev.kind == IN_KEY && ev.key == '0') mapKmPerPx = 0;
+  else if (ev.kind == IN_KEY && ev.key == '0') { mapKmPerPx = 0; mapZoom = 0; }
   else if (ev.kind == IN_KEY && ev.key == '\r' && focusNode) {
     refreshNodeOrder();
     for (size_t i = 0; i < nodeOrderN; i++)
@@ -965,187 +1613,216 @@ static void handleMap(const InputEvent& ev) {
 }
 
 // ── Navegação ───────────────────────────────────────────────────────────────
+// Nós com posição, do mais perto para o mais longe.
+static size_t navList(uint16_t* out) {
+  const GpsState& g = gps::state();
+  uint16_t order[MAX_NODES];
+  size_t n = D.nodes->sorted(order, MAX_NODES, NodeDB::BY_DISTANCE, nullptr, g.lat, g.lon, g.fix), k = 0;
+  for (size_t i = 0; i < n; i++) {
+    const Node& nd = D.nodes->at(order[i]);
+    if (nd.hasPos && nd.num != D.mesh->localNum()) out[k++] = order[i];
+  }
+  return k;
+}
+
 static void drawNav() {
   const GpsState& g = gps::state();
-  char buf[96];
-  const int cx = 78, cy = TOP + 82, r = 64;
-  // rumo para cima: o curso GPS quando nos mexemos, senão o norte
+  char buf[96], f[64];
+  // bússola: cima = curso GPS quando nos mexemos, senão o norte
+  const int cx = 82, cy = TOP + 95, R = 70;
   const bool moving = g.fix && g.speedKmh > 3;
   const float up = moving ? g.courseDeg : 0;
-  cv.drawCircle(cx, cy, r, C_LINE);
-  cv.drawCircle(cx, cy, r - 1, C_LINE);
+  cv.fillCircle(cx, cy, R, C_PANEL);
+  cv.drawCircle(cx, cy, R, C_LINE);
+  cv.drawCircle(cx, cy, R - 15, C_LINE);
+  for (int d = 0; d < 360; d += 15) {
+    float a = (d - up) * float(M_PI) / 180.0f;
+    int l = d % 90 == 0 ? 8 : d % 45 == 0 ? 5 : 3;
+    cv.drawLine(cx + int(sinf(a) * (R - 2)), cy - int(cosf(a) * (R - 2)), cx + int(sinf(a) * (R - 2 - l)),
+                cy - int(cosf(a) * (R - 2 - l)), d % 90 == 0 ? C_TEXT : C_FAINT);
+  }
   static const char* pts[] = {"N", "E", "S", "O"};
   static const char* ptsEn[] = {"N", "E", "S", "W"};
   for (int i = 0; i < 4; i++) {
-    float a = (i * 90 - up) * M_PI / 180.0f;
-    int x = cx + int(sinf(a) * (r - 10)), y = cy - int(cosf(a) * (r - 10));
-    txt(x, y - 6, (config::get().lang ? ptsEn : pts)[i], i == 0 ? C_RED : C_DIM, F_BODY, textdatum_t::top_center);
-  }
-  for (int d = 0; d < 360; d += 30) {
-    float a = (d - up) * M_PI / 180.0f;
-    cv.drawLine(cx + int(sinf(a) * (r - 4)), cy - int(cosf(a) * (r - 4)), cx + int(sinf(a) * r), cy - int(cosf(a) * r),
-                C_DIM);
+    float a = (i * 90 - up) * float(M_PI) / 180.0f;
+    int x = cx + int(sinf(a) * (R - 22)), y = cy - int(cosf(a) * (R - 22));
+    txt(x, y + 1, (config::get().lang ? ptsEn : pts)[i], i == 0 ? C_RED : C_DIM, i == 0 ? F_BOLD : F_SMALL,
+        textdatum_t::middle_center);
   }
   const Node* t = D.nodes->get(focusNode);
-  int y = TOP + 4;
-  const int rx = 160;
+  const int x0 = 166;
+  int y = TOP + 6;
+  if (t) {
+    nodeBadge(x0, y, t->num, 0, 16);
+    int bx = x0 + txtW(shortLabel(t->num), F_SMALLB) + 16;
+    fit(t->longName[0] ? t->longName : t->label(), W - bx - 6, f, sizeof(f), F_BOLD);
+    txt(bx, y + 8, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  }
+  y += 22;
   if (t && t->hasPos && g.fix) {
     double km = haversineKm(g.lat, g.lon, t->lat(), t->lon());
     double brg = bearingDeg(g.lat, g.lon, t->lat(), t->lon());
     float rel = float(brg) - up;
-    float a = rel * M_PI / 180.0f;
+    float a = rel * float(M_PI) / 180.0f;
     bool ahead = fabsf(fmodf(rel + 540.0f, 360.0f) - 180.0f) < 15;
-    uint16_t col = ahead ? C_ACCENT : C_GOLD;
-    int tx = cx + int(sinf(a) * (r - 18)), ty = cy - int(cosf(a) * (r - 18));
-    int lx = cx + int(sinf(a + 2.6f) * 14), ly = cy - int(cosf(a + 2.6f) * 14);
-    int rx2 = cx + int(sinf(a - 2.6f) * 14), ry2 = cy - int(cosf(a - 2.6f) * 14);
-    cv.fillTriangle(tx, ty, lx, ly, rx2, ry2, col);
-    cv.fillCircle(cx, cy, 3, C_TEXT);
-    char f[64];
-    fit(t->longName[0] ? t->longName : t->label(), W - rx - 4, f, sizeof(f), F_TITLE);
-    txt(rx, y, f, C_TEXT, F_TITLE);
-    y += 22;
-    fmtDist(km, buf, sizeof(buf));
-    txt(rx, y, buf, col, F_BIG);
-    y += 30;
+    uint16_t col = ahead || !moving ? C_ACCENT : C_GOLD;
+    // agulha
+    int tx = cx + int(sinf(a) * (R - 24)), ty = cy - int(cosf(a) * (R - 24));
+    int lx = cx + int(cosf(a) * 9), ly = cy + int(sinf(a) * 9);
+    int rx = cx - int(cosf(a) * 9), ry = cy - int(sinf(a) * 9);
+    int bx = cx - int(sinf(a) * (R - 42)), by = cy + int(cosf(a) * (R - 42));
+    cv.fillTriangle(bx, by, lx, ly, rx, ry, C_LINE);
+    cv.fillTriangle(tx, ty, lx, ly, rx, ry, col);
+    cv.fillCircle(cx, cy, 5, C_TEXT);
+    cv.fillCircle(cx, cy, 2, C_BG);
+    // distância grande
+    char num[16], unit[8];
+    if (km < 1) { snprintf(num, sizeof(num), "%.0f", km * 1000); snprintf(unit, sizeof(unit), "m"); }
+    else if (km < 100) { snprintf(num, sizeof(num), "%.1f", km); snprintf(unit, sizeof(unit), "km"); }
+    else { snprintf(num, sizeof(num), "%.0f", km); snprintf(unit, sizeof(unit), "km"); }
+    txt(x0, y, num, C_TEXT, F_BIG);
+    txt(x0 + txtW(num, F_BIG) + 4, y + 18, unit, C_DIM, F_TITLE);
+    y += 42;
     static const char* cp[] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
     static const char* cpEn[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-    snprintf(buf, sizeof(buf), "%s %.0f\xC2\xB0 %s", L("rumo", "bearing"), brg,
-             (config::get().lang ? cpEn : cp)[int((brg + 22.5) / 45) % 8]);
-    txt(rx, y, buf, C_TEXT);
-    y += ROW;
+    snprintf(buf, sizeof(buf), "%s %.0f\xC2\xB0 %s", L("Rumo", "Bearing"), brg, (config::get().lang ? cpEn : cp)[int((brg + 22.5) / 45) % 8]);
+    txt(x0, y, buf, col, F_BOLD);
+    y += 17;
     char age[16];
     fmtAge(millis() - t->posMs, age, sizeof(age));
-    snprintf(buf, sizeof(buf), "%s %s \xC2\xB7 SNR %.1f", L("posi\xC3\xA7\xC3\xA3o", "position"), age, t->snr);
-    txt(rx, y, buf, C_DIM, F_SMALL);
-    y += 12;
-    txt(rx, y, moving ? L("cima = curso GPS", "up = GPS course") : L("cima = norte", "up = north"), C_DIM, F_SMALL);
-  } else {
-    txt(rx, y, t ? t->label() : L("Nenhum n\xC3\xB3 escolhido", "No node chosen"), C_TEXT, F_TITLE);
-    y += 22;
-    const char* why = !g.fix ? L("\xC3\x80 espera de posi\xC3\xA7\xC3\xA3o GPS", "Waiting for GPS fix")
-                             : L("O n\xC3\xB3 n\xC3\xA3o tem posi\xC3\xA7\xC3\xA3o", "Node has no position");
-    txt(rx, y, t ? why : L("Escolhe na lista em baixo", "Pick one below"), C_DIM);
-  }
-  // GPS
-  y = TOP + 152;
-  cv.drawFastHLine(0, y - 3, W, C_LINE);
-  if (g.fix) {
-    snprintf(buf, sizeof(buf), "%.5f, %.5f \xC2\xB7 %.0f m \xC2\xB7 %u sat \xC2\xB7 HDOP %.1f \xC2\xB7 %.0f km/h", g.lat, g.lon,
-             g.altM, g.sats, g.hdop, g.speedKmh);
-    txt(4, y, buf, C_ACCENT, F_SMALL);
-  } else if (g.present) {
-    snprintf(buf, sizeof(buf), "GPS: %s \xC2\xB7 %u sat \xC2\xB7 %u baud", L("sem fix", "no fix"), g.sats, unsigned(g.baud));
-    txt(4, y, buf, C_GOLD, F_SMALL);
-  } else {
-    snprintf(buf, sizeof(buf), "GPS: %s (%u baud)", L("sem dados", "no data"), unsigned(g.baud));
-    txt(4, y, buf, C_RED, F_SMALL);
-  }
-  y += 13;
-  // nós com GPS por distância
-  uint16_t order[MAX_NODES];
-  size_t n = D.nodes->sorted(order, MAX_NODES, NodeDB::BY_DISTANCE, nullptr, g.lat, g.lon, g.fix);
-  int shown = 0;
-  int count = 0;
-  for (size_t i = 0; i < n; i++) count += D.nodes->at(order[i]).hasPos;
-  if (navSel >= count) navSel = count - 1;
-  if (navSel < 0) navSel = 0;
-  int k = 0;
-  const int rows = (BOTTOM - y) / 13;
-  int top = navSel >= rows ? navSel - rows + 1 : 0;
-  for (size_t i = 0; i < n && shown < rows; i++) {
-    const Node& nd = D.nodes->at(order[i]);
-    if (!nd.hasPos) continue;
-    if (k++ < top) continue;
-    bool sel = k - 1 == navSel;
-    if (sel) cv.fillRect(0, y - 1, W, 13, C_SEL);
-    char d[16] = "-";
-    if (g.fix) fmtDist(haversineKm(g.lat, g.lon, nd.lat(), nd.lon()), d, sizeof(d));
-    snprintf(buf, sizeof(buf), "%s", nd.label());
-    txt(6, y, buf, nd.num == focusNode ? C_CYAN : C_TEXT, F_SMALL);
-    txt(120, y, d, C_TEXT, F_SMALL, textdatum_t::top_right);
-    if (g.fix) {
-      snprintf(buf, sizeof(buf), "%.0f\xC2\xB0", bearingDeg(g.lat, g.lon, nd.lat(), nd.lon()));
-      txt(160, y, buf, C_DIM, F_SMALL, textdatum_t::top_right);
-    }
-    fmtAge(millis() - nd.lastHeardMs, buf, sizeof(buf));
-    txt(200, y, buf, freshColor(millis() - nd.lastHeardMs), F_SMALL, textdatum_t::top_right);
+    snprintf(buf, sizeof(buf), "%s %s", L("posi\xC3\xA7\xC3\xA3o de h\xC3\xA1", "position"), age);
+    txt(x0, y, buf, C_DIM, F_SMALL);
     y += 13;
-    shown++;
+    char hops[16];
+    hopsText(*t, hops, sizeof(hops));
+    snprintf(buf, sizeof(buf), "SNR %.1f dB \xC2\xB7 %s", t->snr, hops);
+    txt(x0, y, buf, C_DIM, F_SMALL);
+    y += 13;
+    txt(x0, y, moving ? L("cima = curso GPS", "up = GPS course") : L("cima = norte", "up = north"), C_FAINT, F_SMALL);
+  } else {
+    cv.fillCircle(cx, cy, 5, C_TEXT);
+    txt(x0, y + 4, t ? (!g.fix ? L("\xC3\x80 espera de GPS", "Waiting for GPS fix") : L("Sem posi\xC3\xA7\xC3\xA3o", "No position"))
+                     : L("Nenhum n\xC3\xB3 escolhido", "No node chosen"),
+        C_DIM, F_BODY);
+    txt(x0, y + 22, L("\xE2\x86\x91\xE2\x86\x93 escolhe um n\xC3\xB3", "\xE2\x86\x91\xE2\x86\x93 to pick a node"), C_FAINT, F_SMALL);
   }
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93 escolher \xC2\xB7 clique navegar at\xC3\xA9 este n\xC3\xB3", "\xE2\x86\x91\xE2\x86\x93 choose \xC2\xB7 click navigate to node"));
+  // o nosso GPS
+  const int gy = BOTTOM - 50;
+  cv.fillRoundRect(x0 - 4, gy, W - x0 - 2, 45, 7, C_PANEL);
+  uint16_t gc = g.fix ? C_ACCENT : g.present ? C_GOLD : C_RED;
+  icGps(x0 + 3, gy + 6, gc);
+  if (g.fix) snprintf(buf, sizeof(buf), "GPS \xC2\xB7 %u sat \xC2\xB7 HDOP %.1f", g.sats, g.hdop);
+  else if (g.present) snprintf(buf, sizeof(buf), "GPS %s \xC2\xB7 %u sat", L("sem fix", "no fix"), g.sats);
+  else snprintf(buf, sizeof(buf), "GPS %s", L("sem dados", "no data"));
+  txt(x0 + 18, gy + 11, buf, gc, F_SMALL, textdatum_t::middle_left);
+  if (g.fix) {
+    snprintf(buf, sizeof(buf), "%.5f  %.5f", g.lat, g.lon);
+    txt(x0 + 3, gy + 20, buf, C_DIM, F_SMALL);
+    snprintf(buf, sizeof(buf), "%.0f m \xC2\xB7 %.0f km/h", g.altM, g.speedKmh);
+    txt(x0 + 3, gy + 32, buf, C_DIM, F_SMALL);
+  } else {
+    snprintf(buf, sizeof(buf), "%u baud", unsigned(g.baud));
+    txt(x0 + 3, gy + 24, buf, C_FAINT, F_SMALL);
+  }
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro n\xC3\xB3;M|ver no mapa;OK|detalhes", "\xE2\x86\x91\xE2\x86\x93|other node;M|on map;OK|details"));
 }
 
 static void handleNav(const InputEvent& ev) {
-  const GpsState& g = gps::state();
-  if (ev.kind == IN_UP && navSel > 0) navSel--;
-  else if (ev.kind == IN_DOWN) navSel++;
-  else if (ev.kind == IN_CLICK) {
-    uint16_t order[MAX_NODES];
-    size_t n = D.nodes->sorted(order, MAX_NODES, NodeDB::BY_DISTANCE, nullptr, g.lat, g.lon, g.fix);
-    int k = 0;
-    for (size_t i = 0; i < n; i++) {
-      const Node& nd = D.nodes->at(order[i]);
-      if (!nd.hasPos) continue;
-      if (k++ == navSel) { focusNode = nd.num; break; }
-    }
+  uint16_t list[MAX_NODES];
+  size_t n = navList(list);
+  if (!n) return;
+  int cur = -1;
+  for (size_t i = 0; i < n; i++)
+    if (D.nodes->at(list[i]).num == focusNode) cur = int(i);
+  if (ev.kind == IN_UP) focusNode = D.nodes->at(list[cur <= 0 ? n - 1 : cur - 1]).num;
+  else if (ev.kind == IN_DOWN) focusNode = D.nodes->at(list[cur < 0 || cur + 1 >= int(n) ? 0 : cur + 1]).num;
+  else if (ev.kind == IN_KEY && (ev.key == 'm' || ev.key == 'M')) tab = T_MAP;
+  else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && focusNode) {
+    refreshNodeOrder();
+    for (size_t i = 0; i < nodeOrderN; i++)
+      if (D.nodes->at(nodeOrder[i]).num == focusNode) { nodeSel = int(i); nodeDetail = true; nodeMenuSel = 0; tab = T_NODES; }
   }
 }
 
 // ── Traceroute ──────────────────────────────────────────────────────────────
 static void drawTrace() {
   const TraceState& tr = D.mesh->trace();
-  char buf[120];
+  char buf[120], f[96];
+  // cabeçalho: destino e estado
   int y = TOP + 4;
-  const Node* f = D.nodes->get(focusNode);
-  snprintf(buf, sizeof(buf), "%s: %s", L("Destino", "Target"), f ? nodeLong(f->num) : L("(escolhe nos N\xC3\xB3s)", "(pick in Nodes)"));
-  txt(4, y, buf, C_TEXT, F_BODY);
-  y += 18;
+  cv.fillRoundRect(6, y, W - 12, 30, 7, C_PANEL);
+  const uint32_t target = tr.phase != TraceState::IDLE ? tr.target : focusNode;
+  if (target) {
+    nodeBadge(12, y + 7, target, 40, 16);
+    fit(nodeLong(target), 150, f, sizeof(f), F_BOLD);
+    txt(58, y + 15, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  } else {
+    txt(14, y + 15, L("Escolhe um n\xC3\xB3 nos N\xC3\xB3s (tecla T)", "Pick a node in Nodes (key T)"), C_DIM, F_BODY,
+        textdatum_t::middle_left);
+  }
   switch (tr.phase) {
-    case TraceState::IDLE:
-      txt(4, y, L("Nenhum traceroute ainda.", "No traceroute yet."), C_DIM);
-      break;
     case TraceState::WAITING:
-      snprintf(buf, sizeof(buf), "%s %s\xE2\x80\xA6 %us", L("\xC3\x80 espera de", "Waiting for"), nodeLabel(tr.target),
-               unsigned((millis() - tr.startedMs) / 1000));
-      txt(4, y, buf, C_GOLD);
+      snprintf(buf, sizeof(buf), "%s %us", L("\xC3\xA0 espera", "waiting"), unsigned((millis() - tr.startedMs) / 1000));
+      pill(W - 12 - txtW(buf, F_SMALL) - 12, y + 8, buf, C_GOLD, C_GOLD_D);
       break;
     case TraceState::TIMEOUT:
-      snprintf(buf, sizeof(buf), "%s %s", L("Sem resposta de", "No reply from"), nodeLabel(tr.target));
-      txt(4, y, buf, C_RED);
+      snprintf(buf, sizeof(buf), "%s", L("sem resposta", "no reply"));
+      pill(W - 12 - txtW(buf, F_SMALL) - 12, y + 8, buf, C_RED, rgb(64, 24, 24));
       break;
-    case TraceState::DONE: {
-      snprintf(buf, sizeof(buf), "%s \xE2\x86\x92 %s  (%.1fs)", L("Ida", "Forward"), nodeLabel(tr.target),
-               (tr.doneMs - tr.startedMs) / 1000.0f);
-      txt(4, y, buf, C_ACCENT, F_TITLE);
-      y += 20;
-      // ida: nós, rota…, destino; SNR de cada salto
-      auto drawHop = [&](uint32_t num, int8_t snrQ, bool hasSnr, int yy, bool first) {
-        char s[64];
-        if (first) snprintf(s, sizeof(s), "\xE2\x8C\x82 %s", nodeLabel(num));
-        else if (hasSnr) snprintf(s, sizeof(s), "\xE2\x86\x92 %s  %.1f dB", num == 0xFFFFFFFF ? "?" : nodeLabel(num), snrQ / 4.0f);
-        else snprintf(s, sizeof(s), "\xE2\x86\x92 %s", nodeLabel(num));
-        txt(12, yy, s, first ? C_GOLD : (hasSnr ? snrColor(snrQ / 4.0f) : C_TEXT));
-      };
-      drawHop(D.mesh->localNum(), 0, false, y, true);
-      y += ROW;
-      for (int i = 0; i < tr.rd.routeLen; i++, y += ROW)
-        drawHop(tr.rd.route[i], tr.rd.snrTowards[i], i < tr.rd.snrTowardsLen, y, false);
-      drawHop(tr.target, tr.rd.snrTowardsLen ? tr.rd.snrTowards[tr.rd.snrTowardsLen - 1] : 0,
-              tr.rd.snrTowardsLen > tr.rd.routeLen, y, false);
-      y += ROW + 4;
-      txt(4, y, L("Volta", "Back"), C_ACCENT, F_TITLE);
-      y += 20;
-      drawHop(tr.target, 0, false, y, true);
-      y += ROW;
-      for (int i = 0; i < tr.rd.routeBackLen && y < BOTTOM - ROW; i++, y += ROW)
-        drawHop(tr.rd.routeBack[i], tr.rd.snrBack[i], i < tr.rd.snrBackLen, y, false);
-      drawHop(D.mesh->localNum(), int8_t(lroundf(tr.snrBackLocal * 4)), true, y, false);
+    case TraceState::DONE:
+      snprintf(buf, sizeof(buf), "%.1f s", (tr.doneMs - tr.startedMs) / 1000.0f);
+      pill(W - 12 - txtW(buf, F_SMALL) - 12, y + 8, buf, C_ACCENT, C_ACCENT_D);
       break;
-    }
+    default:
+      break;
   }
-  drawHint(L("clique: traceroute ao destino (30 s entre cada) \xC2\xB7 escolhe nos N\xC3\xB3s com t",
-             "click: trace the target (30 s apart) \xC2\xB7 pick in Nodes with t"));
+  y += 38;
+  if (tr.phase != TraceState::DONE) {
+    const char* msg = tr.phase == TraceState::IDLE ? L("Nenhum traceroute ainda.", "No traceroute yet.")
+                    : tr.phase == TraceState::WAITING ? L("A rota aparece quando o destino responder.", "The route shows when the target replies.")
+                                                      : L("O destino n\xC3\xA3o respondeu a tempo.", "The target did not answer in time.");
+    txt(W / 2, y + 40, msg, C_DIM, F_BODY, textdatum_t::top_center);
+    drawHint(L("OK|traceroute ao destino;30 s entre cada", "OK|trace the target;30 s apart"));
+    return;
+  }
+  // duas colunas: ida e volta, cada salto com o SNR com que foi ouvido
+  auto column = [&](int x, const char* title, const uint32_t* route, int rlen, const int8_t* snr, int slen,
+                    uint32_t from, uint32_t to, float lastSnr, bool lastFromLocal) {
+    int yy = y;
+    sectionLabel(x, yy + 6, title, x + 144);
+    yy += 16;
+    uint32_t hops[mesh::MAX_ROUTE + 2];
+    int n = 0;
+    hops[n++] = from;
+    for (int i = 0; i < rlen; i++) hops[n++] = route[i];
+    hops[n++] = to;
+    const int step = min(22, (BOTTOM - yy - 4) / n);
+    for (int i = 0; i < n; i++) {
+      const int ry = yy + i * step;
+      if (i + 1 < n) cv.drawFastVLine(x + 20, ry + 16, step - 16, C_LINE);
+      if (hops[i] == 0xFFFFFFFF) badge(x, ry, "?", C_LINE, 40, 16, C_TEXT);
+      else nodeBadge(x, ry, hops[i], 40, 16);
+      if (i == 0) {
+        txt(x + 48, ry + 8, L("origem", "origin"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+        continue;
+      }
+      bool has = (i - 1) < slen;
+      float v = has ? snr[i - 1] / 4.0f : 0;
+      if (i == n - 1 && lastFromLocal) { has = true; v = lastSnr; }
+      if (has) {
+        icSignal(x + 48, ry + 3, v);
+        snprintf(buf, sizeof(buf), "%.1f dB", v);
+        txt(x + 68, ry + 8, buf, snrColor(v), F_SMALL, textdatum_t::middle_left);
+      } else {
+        txt(x + 48, ry + 8, "?", C_FAINT, F_SMALL, textdatum_t::middle_left);
+      }
+    }
+  };
+  column(8, L("Ida", "Forward"), tr.rd.route, tr.rd.routeLen, tr.rd.snrTowards, tr.rd.snrTowardsLen,
+         D.mesh->localNum(), tr.target, 0, false);
+  column(166, L("Volta", "Back"), tr.rd.routeBack, tr.rd.routeBackLen, tr.rd.snrBack, tr.rd.snrBackLen, tr.target,
+         D.mesh->localNum(), tr.snrBackLocal, true);
+  drawHint(L("OK|repetir;30 s entre cada;nos N\xC3\xB3s: T", "OK|again;30 s apart;in Nodes: T"));
 }
 
 static void handleTrace(const InputEvent& ev) {
@@ -1157,68 +1834,103 @@ static void handleTrace(const InputEvent& ev) {
 }
 
 // ── Métricas ────────────────────────────────────────────────────────────────
-static void bars(int x, int y, int w, int h, const float* v, int n, float maxV, uint16_t color, float limit = -1) {
-  cv.drawRect(x, y, w, h, C_LINE);
+// Gráfico de barras num cartão: título em cima, barras arredondadas.
+static void chartCard(int x, int y, int w, int h, const char* title, const char* right, const float* v, int n,
+                      float maxV, uint16_t color, float limit = -1) {
+  cv.fillRoundRect(x, y, w, h, 7, C_PANEL);
+  txt(x + 8, y + 5, title, C_DIM, F_SMALL);
+  if (right) txt(x + w - 8, y + 5, right, C_FAINT, F_SMALL, textdatum_t::top_right);
+  const int gx = x + 8, gy = y + 20, gw = w - 16, gh = h - 26;
   if (maxV <= 0) maxV = 1;
-  const float bw = float(w - 2) / n;
+  const float bw = float(gw) / n;
   for (int i = 0; i < n; i++) {
-    int bh = int((h - 2) * (v[i] > maxV ? 1.0f : v[i] / maxV));
-    if (bh > 0) cv.fillRect(x + 1 + int(i * bw), y + h - 1 - bh, max(1, int(bw) - 1), bh, color);
+    float f = v[i] > maxV ? 1.0f : v[i] / maxV;
+    int bh = int(gh * f);
+    int bx = gx + int(i * bw), bwi = max(1, int(bw) - (bw >= 4 ? 2 : 0));
+    if (bh < 2) cv.fillRect(bx, gy + gh - 2, bwi, 2, C_LINE);
+    else cv.fillRoundRect(bx, gy + gh - bh, bwi, bh, bwi >= 4 ? 2 : 0, color);
   }
   if (limit >= 0 && limit <= maxV) {
-    int ly = y + h - 1 - int((h - 2) * limit / maxV);
-    for (int xx = x; xx < x + w; xx += 4) cv.drawFastHLine(xx, ly, 2, C_RED);
+    int ly = gy + gh - int(gh * limit / maxV);
+    for (int xx = gx; xx < gx + gw; xx += 5) cv.drawFastHLine(xx, ly, 3, C_RED);
   }
 }
 
-static void kv(int x, int y, const char* k, const char* v, uint16_t vc = C_TEXT) {
-  txt(x, y, k, C_DIM, F_SMALL);
-  txt(x + 100, y - 1, v, vc, F_BODY);
+// Linha chave → valor dentro de um cartão, com divisória.
+static void kvRow(int x, int y, int w, const char* k, const char* v, uint16_t vc = C_TEXT, bool line = true) {
+  txt(x + 8, y + 10, k, C_DIM, F_SMALL, textdatum_t::middle_left);
+  char f[64];
+  fit(v, w - 16 - txtW(k, F_SMALL) - 10, f, sizeof(f), F_BOLD);
+  txt(x + w - 8, y + 10, f, vc, F_BOLD, textdatum_t::middle_right);
+  if (line) cv.drawFastHLine(x + 8, y + 20, w - 16, C_LINE);
+}
+
+// Cartão com um número grande.
+static void kpi(int x, int y, int w, int h, const char* k, const char* v, const char* sub, uint16_t accent) {
+  cv.fillRoundRect(x, y, w, h, 7, C_PANEL);
+  cv.fillRoundRect(x, y + 8, 3, h - 16, 1, accent);
+  char f[40];
+  fit(k, w - 14, f, sizeof(f), F_SMALL);
+  txt(x + 9, y + 5, f, C_DIM, F_SMALL);
+  fit(v, w - 14, f, sizeof(f), F_TITLE);
+  txt(x + 9, y + 17, f, C_TEXT, F_TITLE);
+  fit(sub, w - 14, f, sizeof(f), F_SMALL);
+  txt(x + 9, y + 35, f, C_FAINT, F_SMALL);
 }
 
 static void drawMetrics() {
   const Metrics& m = *D.metrics;
   const uint32_t now = millis();
-  char buf[96], v[48];
+  char buf[96], v[48], sub[48];
   static const char* titlesPt[] = {"Vis\xC3\xA3o geral", "N\xC3\xB3 local", "Canal e airtime", "Qualidade RF",
                                    "Tr\xC3\xA1" "fego", "Fiabilidade e lat\xC3\xAAncia", "Vizinhan\xC3\xA7" "a e alcance",
                                    "N\xC3\xB3s e bateria"};
   static const char* titlesEn[] = {"Overview", "Local node", "Channel & airtime", "RF quality",
                                    "Traffic", "Reliability & latency", "Neighbourhood & range", "Nodes & battery"};
-  snprintf(buf, sizeof(buf), "%d/%d  %s", metricsPage + 1, METRICS_PAGES,
-           (config::get().lang ? titlesEn : titlesPt)[metricsPage]);
-  txt(4, TOP + 2, buf, C_ACCENT, F_TITLE);
-  int y = TOP + 24;
-  const int x2 = 162;
+  txt(8, TOP + 10, (config::get().lang ? titlesEn : titlesPt)[metricsPage], C_TEXT, F_BOLD, textdatum_t::middle_left);
+  int px = W - 8 - (METRICS_PAGES - 1) * 6 - 12;
+  for (int i = 0; i < METRICS_PAGES; i++) {
+    if (i == metricsPage) cv.fillRoundRect(px, TOP + 8, 9, 4, 2, C_ACCENT);
+    else cv.fillCircle(px + 1, TOP + 10, 1, C_FAINT);
+    px += i == metricsPage ? 12 : 6;
+  }
+  int y = TOP + 22;
+  const int CW = W - 16;
   switch (metricsPage) {
     case 0: {
+      const int gw = (CW - 2 * 6) / 3, gh = 50;
+      uint32_t lastHour = 0;
+      if (const HourBucket* b = m.hour(now, 0)) lastHour = b->rx;
       snprintf(v, sizeof(v), "%u", unsigned(m.rxTotal));
-      kv(4, y, L("pacotes rx", "packets rx"), v);
-      snprintf(v, sizeof(v), "%u", unsigned(m.txTotal));
-      kv(x2, y, L("pacotes tx", "packets tx"), v);
-      y += 16;
-      snprintf(v, sizeof(v), "%u / %u", unsigned(D.nodes->heardWithin(now, 3600000)),
-               unsigned(D.nodes->heardWithin(now, 86400000)));
-      kv(4, y, L("n\xC3\xB3s 1h / 24h", "nodes 1h / 24h"), v);
+      snprintf(sub, sizeof(sub), "+%u %s", unsigned(lastHour), L("esta hora", "this hour"));
+      kpi(8, y, gw, gh, L("Pacotes RX", "Packets RX"), v, sub, C_BLUE);
+      int direct = 0;
+      for (size_t i = 0; i < D.nodes->count(); i++) {
+        const Node& n = D.nodes->at(i);
+        direct += n.hops == 0 && !n.viaMqtt && n.num != D.mesh->localNum() && now - n.lastHeardMs < 3600000;
+      }
+      snprintf(v, sizeof(v), "%u", unsigned(D.nodes->heardWithin(now, 3600000)));
+      snprintf(sub, sizeof(sub), "%d %s \xC2\xB7 %u/24h", direct, L("diretos", "direct"), unsigned(D.nodes->heardWithin(now, 86400000)));
+      kpi(8 + gw + 6, y, gw, gh, L("N\xC3\xB3s (1 h)", "Nodes (1 h)"), v, sub, C_ACCENT);
       snprintf(v, sizeof(v), "%.1f dB", m.avgSnr());
-      kv(x2, y, L("SNR m\xC3\xA9" "dio", "avg SNR"), v, snrColor(m.avgSnr()));
-      y += 16;
-      snprintf(v, sizeof(v), "%.2f", m.avgHops());
-      kv(4, y, L("saltos m\xC3\xA9" "dios", "avg hops"), v);
-      if (m.dmSent) snprintf(v, sizeof(v), "%u%% (%u/%u)", unsigned(m.dmAcked * 100 / m.dmSent), unsigned(m.dmAcked), unsigned(m.dmSent));
-      else snprintf(v, sizeof(v), "-");
-      kv(x2, y, L("DMs entregues", "DMs delivered"), v);
-      y += 16;
+      kpi(8 + 2 * (gw + 6), y, gw, gh, L("SNR m\xC3\xA9" "dio", "Avg SNR"), m.snrN ? v : "-",
+          m.avgSnr() < -10 ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
+      y += gh + 6;
       snprintf(v, sizeof(v), "%.1f%%", m.channelUtilization(now));
-      kv(4, y, "ChU", v);
-      snprintf(v, sizeof(v), "%.2f%%", m.airUtilTx(now));
-      kv(x2, y, L("TX \xC3\xBAltima hora", "TX last hour"), v, m.airUtilTx(now) > 8 ? C_RED : C_TEXT);
-      y += 16;
-      snprintf(v, sizeof(v), "%u / %u", unsigned(m.rxDecoded), unsigned(m.rxUndecodable));
-      kv(4, y, L("decifrados / n\xC3\xA3o", "decoded / not"), v);
-      snprintf(v, sizeof(v), "%u", unsigned(m.rxDup));
-      kv(x2, y, L("duplicados", "duplicates"), v);
-      y += 22;
+      snprintf(sub, sizeof(sub), "TX %.2f%% / %.0f%%", m.airUtilTx(now), D.mesh->region().dutyCycle);
+      kpi(8, y, gw, gh, L("Canal (ChU)", "Channel (ChU)"), v, sub, m.airUtilTx(now) > 8 ? C_RED : C_CYAN);
+      if (m.dmSent) {
+        snprintf(v, sizeof(v), "%u%%", unsigned(m.dmAcked * 100 / m.dmSent));
+        snprintf(sub, sizeof(sub), "%u %s %u", unsigned(m.dmAcked), L("de", "of"), unsigned(m.dmSent));
+      } else {
+        snprintf(v, sizeof(v), "-");
+        snprintf(sub, sizeof(sub), "%s", L("nenhuma enviada", "none sent"));
+      }
+      kpi(8 + gw + 6, y, gw, gh, L("DMs entregues", "DMs delivered"), v, sub, C_ACCENT);
+      snprintf(v, sizeof(v), "%.2f", m.avgHops());
+      snprintf(sub, sizeof(sub), "hop limit %u", config::get().hopLimit);
+      kpi(8 + 2 * (gw + 6), y, gw, gh, L("Saltos m\xC3\xA9" "dios", "Avg hops"), v, sub, C_PURPLE);
+      y += gh + 6;
       float hrs[HOURS];
       float mx = 1;
       for (int i = 0; i < HOURS; i++) {
@@ -1226,41 +1938,41 @@ static void drawMetrics() {
         hrs[i] = b ? b->rx : 0;
         mx = max(mx, hrs[i]);
       }
-      txt(4, y, L("pacotes por hora (24 h)", "packets per hour (24 h)"), C_DIM, F_SMALL);
-      bars(4, y + 12, W - 8, BOTTOM - y - 16, hrs, HOURS, mx, C_BLUE);
+      chartCard(8, y, CW, BOTTOM - 5 - y, L("Pacotes por hora", "Packets per hour"), "24 h", hrs, HOURS, mx, C_BLUE);
       break;
     }
     case 1: {
-      const Node* me = D.nodes->get(D.mesh->localNum());
+      cv.fillRoundRect(8, y, CW, 8 * 21 + 4, 7, C_PANEL);
+      y += 2;
       char id[12];
       mesh::nodeIdString(D.mesh->localNum(), id);
-      snprintf(v, sizeof(v), "%s %s", me ? me->label() : "", id);
-      kv(4, y, L("n\xC3\xB3", "node"), v, C_GOLD);
-      y += 16;
+      snprintf(v, sizeof(v), "%s %s", shortLabel(D.mesh->localNum()), id);
+      kvRow(8, y, CW, L("N\xC3\xB3", "Node"), v, C_GOLD);
+      y += 21;
       snprintf(v, sizeof(v), "%.3f MHz %s %s", D.mesh->frequency(), D.mesh->region().name, D.mesh->preset().name);
-      kv(4, y, L("r\xC3\xA1" "dio", "radio"), v);
-      y += 16;
+      kvRow(8, y, CW, L("R\xC3\xA1" "dio", "Radio"), v);
+      y += 21;
       snprintf(v, sizeof(v), "%.2f V (%d%%)", power::voltage(), min(power::percent(), 100));
-      kv(4, y, L("bateria", "battery"), v);
-      y += 16;
+      kvRow(8, y, CW, L("Bateria", "Battery"), v);
+      y += 21;
       uint32_t up = D.mesh->uptimeS();
       snprintf(v, sizeof(v), "%ud %02uh %02um", unsigned(up / 86400), unsigned(up % 86400 / 3600), unsigned(up % 3600 / 60));
-      kv(4, y, "uptime", v);
-      y += 16;
-      snprintf(v, sizeof(v), "%u KB / PSRAM %u KB", unsigned(ESP.getFreeHeap() / 1024), unsigned(ESP.getFreePsram() / 1024));
-      kv(4, y, L("mem\xC3\xB3ria livre", "free memory"), v);
-      y += 16;
-      snprintf(v, sizeof(v), "%s", D.sdOk() ? L("presente", "present") : L("ausente", "absent"));
-      kv(4, y, L("cart\xC3\xA3o SD", "SD card"), v, D.sdOk() ? C_ACCENT : C_DIM);
-      y += 16;
+      kvRow(8, y, CW, "Uptime", v);
+      y += 21;
+      snprintf(v, sizeof(v), "%u KB \xC2\xB7 PSRAM %u KB", unsigned(ESP.getFreeHeap() / 1024), unsigned(ESP.getFreePsram() / 1024));
+      kvRow(8, y, CW, L("Mem\xC3\xB3ria livre", "Free memory"), v);
+      y += 21;
+      kvRow(8, y, CW, L("Cart\xC3\xA3o SD", "SD card"), D.sdOk() ? L("presente", "present") : L("ausente", "absent"),
+            D.sdOk() ? C_ACCENT : C_DIM);
+      y += 21;
       snprintf(v, sizeof(v), "%u", unsigned(D.mesh->queueLength()));
-      kv(4, y, L("fila TX", "TX queue"), v);
-      y += 16;
+      kvRow(8, y, CW, L("Fila TX", "TX queue"), v);
+      y += 21;
       size_t mine = 0, total = D.msgs->count();
       for (size_t i = 0; i < total; i++) mine += D.msgs->at(i).from == D.mesh->localNum();
-      snprintf(v, sizeof(v), "%u %s \xC2\xB7 %u %s", unsigned(total - mine), L("recebidas", "received"),
-               unsigned(mine), L("enviadas", "sent"));
-      kv(4, y, L("mensagens", "messages"), v);
+      snprintf(v, sizeof(v), "%u %s \xC2\xB7 %u %s", unsigned(total - mine), L("recebidas", "received"), unsigned(mine),
+               L("enviadas", "sent"));
+      kvRow(8, y, CW, L("Mensagens", "Messages"), v, C_TEXT, false);
       break;
     }
     case 2: {
@@ -1271,22 +1983,25 @@ static void drawMetrics() {
         s[i] = m.chutil[(m.chutilHead + CHUTIL_SAMPLES - n + i) % CHUTIL_SAMPLES];
         mx = max(mx, s[i]);
       }
-      snprintf(buf, sizeof(buf), "ChU %s %.1f%% \xC2\xB7 %s", L("agora", "now"), m.channelUtilization(now),
-               L("amostra a cada 10 min", "sample every 10 min"));
-      txt(4, y, buf, C_DIM, F_SMALL);
-      if (n) bars(4, y + 12, W - 8, 70, s, n, mx, C_CYAN);
-      else txt(W / 2, y + 40, L("primeira amostra aos 10 min", "first sample at 10 min"), C_DIM, F_SMALL, textdatum_t::top_center);
-      y += 90;
+      snprintf(buf, sizeof(buf), "ChU %.1f%% %s", m.channelUtilization(now), L("agora", "now"));
+      const int h1 = 92;
+      if (n) chartCard(8, y, CW, h1, buf, L("a cada 10 min", "every 10 min"), s, n, mx, C_CYAN);
+      else {
+        cv.fillRoundRect(8, y, CW, h1, 7, C_PANEL);
+        txt(16, y + 5, buf, C_DIM, F_SMALL);
+        txt(W / 2, y + 46, L("primeira amostra aos 10 min", "first sample at 10 min"), C_FAINT, F_SMALL, textdatum_t::top_center);
+      }
+      y += h1 + 6;
       float duty[HOURS];
       for (int i = 0; i < HOURS; i++) {
         const HourBucket* b = m.hour(now, HOURS - 1 - i);
         duty[i] = b ? b->txAirMs / 36000.0f : 0;  // % da hora
       }
       const float limit = D.mesh->region().dutyCycle;
-      snprintf(buf, sizeof(buf), "%s (%s %.0f%%)", L("duty cycle TX por hora", "TX duty cycle per hour"),
-               L("limite", "limit"), limit);
-      txt(4, y, buf, C_DIM, F_SMALL);
-      bars(4, y + 12, W - 8, BOTTOM - y - 16, duty, HOURS, limit < 100 ? limit * 1.2f : 10, C_ORANGE, limit < 100 ? limit : -1);
+      snprintf(buf, sizeof(buf), "%s", L("Duty cycle TX por hora", "TX duty cycle per hour"));
+      snprintf(v, sizeof(v), "%s %.0f%%", L("limite", "limit"), limit);
+      chartCard(8, y, CW, BOTTOM - 5 - y, buf, limit < 100 ? v : nullptr, duty, HOURS, limit < 100 ? limit * 1.2f : 10,
+                C_ORANGE, limit < 100 ? limit : -1);
       break;
     }
     case 3: {
@@ -1295,110 +2010,120 @@ static void drawMetrics() {
       for (int i = 0; i < SNR_BINS; i++) ms = max(ms, s[i] = float(m.snrHist[i]));
       for (int i = 0; i < RSSI_BINS; i++) mr = max(mr, r[i] = float(m.rssiHist[i]));
       for (int i = 0; i < 8; i++) mh = max(mh, h[i] = float(m.hopsHist[i]));
-      txt(4, y, "SNR (-20 \xE2\x80\xA6 +12 dB)", C_DIM, F_SMALL);
-      bars(4, y + 12, 150, 60, s, SNR_BINS, ms, C_ACCENT);
-      txt(x2, y, "RSSI (-130 \xE2\x80\xA6 -30 dBm)", C_DIM, F_SMALL);
-      bars(x2, y + 12, 154, 60, r, RSSI_BINS, mr, C_BLUE);
-      y += 80;
-      txt(4, y, L("saltos (0 \xE2\x80\xA6 7)", "hops (0 \xE2\x80\xA6 7)"), C_DIM, F_SMALL);
-      bars(4, y + 12, 150, 50, h, 8, mh, C_GOLD);
+      const int hw = (CW - 6) / 2;
+      chartCard(8, y, hw, 92, "SNR", "-20 \xE2\x80\xA6 +12 dB", s, SNR_BINS, ms, C_ACCENT);
+      chartCard(8 + hw + 6, y, hw, 92, "RSSI", "-130 \xE2\x80\xA6 -30", r, RSSI_BINS, mr, C_BLUE);
+      y += 98;
+      chartCard(8, y, hw, BOTTOM - 5 - y, L("Saltos", "Hops"), "0 \xE2\x80\xA6 7", h, 8, mh, C_GOLD);
+      const int kx = 8 + hw + 6;
+      cv.fillRoundRect(kx, y, hw, BOTTOM - 5 - y, 7, C_PANEL);
       snprintf(v, sizeof(v), "%u", unsigned(m.hopExhausted));
-      kv(x2, y + 12, L("hop limit esgotado", "hop limit exhausted"), v, m.hopExhausted ? C_ORANGE : C_TEXT);
-      snprintf(v, sizeof(v), "%u / %u", unsigned(m.rxDirect), unsigned(m.rxRelayed));
-      kv(x2, y + 30, L("directos / relay", "direct / relayed"), v);
-      const char* hint = m.avgSnr() < -10 ? L("sinal fraco: antena/posi\xC3\xA7\xC3\xA3o", "weak signal: antenna/position")
-                                          : L("sinal razo\xC3\xA1vel", "signal looks fine");
-      if (m.snrN) txt(x2, y + 50, hint, C_DIM, F_SMALL);
+      kvRow(kx, y + 2, hw, L("hop limit esgotado", "hop limit hit"), v, m.hopExhausted ? C_ORANGE : C_TEXT);
+      snprintf(v, sizeof(v), "%u/%u", unsigned(m.rxDirect), unsigned(m.rxRelayed));
+      kvRow(kx, y + 23, hw, L("diretos/relay", "direct/relayed"), v);
+      if (m.snrN)
+        txt(kx + 8, y + 54, m.avgSnr() < -10 ? L("sinal fraco: antena?", "weak: check antenna") : L("sinal razo\xC3\xA1vel", "signal fine"),
+            m.avgSnr() < -10 ? C_ORANGE : C_ACCENT, F_SMALL);
       break;
     }
     case 4: {
-      float p[PORT_SLOTS];
+      const int ch = BOTTOM - 5 - y - 48;
+      cv.fillRoundRect(8, y, CW, ch, 7, C_PANEL);
       float mx = 1;
       int n = 0;
-      for (int i = 0; i < PORT_SLOTS; i++) {
+      for (int i = 0; i < PORT_SLOTS; i++) mx = max(mx, float(m.portCount[i]));
+      for (int i = 0; i < PORT_SLOTS && 6 + n * 15 < ch - 12; i++) {
         if (!m.portCount[i]) continue;
-        p[n] = float(m.portCount[i]);
-        mx = max(mx, p[n]);
-        snprintf(buf, sizeof(buf), "%s", mesh::portName(m.portId[i]));
-        txt(4, y + n * 13, buf, C_TEXT, F_SMALL);
-        int bw = int(150 * p[n] / mx);
-        n++;
-        (void)bw;
-      }
-      for (int i = 0, k = 0; i < PORT_SLOTS; i++) {
-        if (!m.portCount[i]) continue;
-        int bw = int(140 * m.portCount[i] / mx);
-        cv.fillRect(84, y + k * 13 + 2, max(1, bw), 9, C_BLUE);
+        const int ry = y + 6 + n * 15;
+        txt(16, ry + 6, mesh::portName(m.portId[i]), C_TEXT, F_SMALL, textdatum_t::middle_left);
+        int bw = max(3, int(150 * m.portCount[i] / mx));
+        cv.fillRoundRect(110, ry + 1, bw, 10, 3, C_BLUE);
         snprintf(buf, sizeof(buf), "%u", unsigned(m.portCount[i]));
-        txt(88 + bw, y + k * 13, buf, C_DIM, F_SMALL);
-        k++;
+        txt(116 + bw, ry + 6, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+        n++;
       }
-      if (!n) txt(4, y, L("ainda sem tr\xC3\xA1" "fego decifrado", "no decoded traffic yet"), C_DIM);
+      if (!n) txt(W / 2, y + ch / 2 - 6, L("ainda sem tr\xC3\xA1" "fego decifrado", "no decoded traffic yet"), C_FAINT, F_SMALL, textdatum_t::top_center);
+      y += ch + 6;
+      const int hw = (CW - 6) / 2;
+      cv.fillRoundRect(8, y, hw, 42, 7, C_PANEL);
+      cv.fillRoundRect(8 + hw + 6, y, hw, 42, 7, C_PANEL);
       snprintf(v, sizeof(v), "%u / %u", unsigned(m.rxTotal - m.rxMqtt), unsigned(m.rxMqtt));
-      kv(4, BOTTOM - 30, "RF / MQTT", v);
-      snprintf(v, sizeof(v), "%u", unsigned(m.txRebroadcast));
-      kv(x2, BOTTOM - 30, L("retransmitidos", "rebroadcast"), v);
+      kvRow(8, y + 1, hw, "RF / MQTT", v);
       snprintf(v, sizeof(v), "%u", unsigned(m.rxUndecodable));
-      kv(4, BOTTOM - 14, L("n\xC3\xA3o decifrados", "undecoded"), v);
+      kvRow(8, y + 21, hw, L("n\xC3\xA3o decifrados", "undecoded"), v, C_TEXT, false);
+      snprintf(v, sizeof(v), "%u", unsigned(m.txRebroadcast));
+      kvRow(8 + hw + 6, y + 1, hw, L("retransmitidos", "rebroadcast"), v);
+      snprintf(v, sizeof(v), "%u", unsigned(m.rxDup));
+      kvRow(8 + hw + 6, y + 21, hw, L("duplicados", "duplicates"), v, C_TEXT, false);
       break;
     }
     case 5: {
+      sectionLabel(10, y + 5, L("Entregas", "Delivery"));
+      y += 12;
+      cv.fillRoundRect(8, y, CW, 4 * 21 + 2, 7, C_PANEL);
       if (m.dmSent) snprintf(v, sizeof(v), "%u/%u (%u%%)", unsigned(m.dmAcked), unsigned(m.dmSent), unsigned(m.dmAcked * 100 / m.dmSent));
       else snprintf(v, sizeof(v), "-");
-      kv(4, y, L("DMs com ACK", "DMs ACKed"), v);
-      y += 16;
+      kvRow(8, y + 1, CW, L("DMs com ACK", "DMs ACKed"), v, C_ACCENT);
       snprintf(v, sizeof(v), "%u", unsigned(m.dmFailed));
-      kv(4, y, L("DMs falhadas", "DMs failed"), v, m.dmFailed ? C_RED : C_TEXT);
-      y += 16;
+      kvRow(8, y + 22, CW, L("DMs falhadas", "DMs failed"), v, m.dmFailed ? C_RED : C_TEXT);
       if (m.chSent) snprintf(v, sizeof(v), "%u/%u", unsigned(m.chConfirmed), unsigned(m.chSent));
       else snprintf(v, sizeof(v), "-");
-      kv(4, y, L("canal confirmadas", "channel confirmed"), v);
-      y += 16;
+      kvRow(8, y + 43, CW, L("Canal confirmadas", "Channel confirmed"), v);
       snprintf(v, sizeof(v), "%u", unsigned(m.rxDup));
-      kv(4, y, L("duplicados ouvidos", "duplicates heard"), v);
-      y += 24;
+      kvRow(8, y + 64, CW, L("Duplicados ouvidos", "Duplicates heard"), v, C_TEXT, false);
+      y += 4 * 21 + 10;
+      sectionLabel(10, y + 5, L("Lat\xC3\xAAncia envio \xE2\x86\x92 ACK", "Send \xE2\x86\x92 ACK latency"));
+      y += 12;
       uint32_t avg, med, p90;
-      txt(4, y, L("Lat\xC3\xAAncia envio \xE2\x86\x92 ACK", "Send \xE2\x86\x92 ACK latency"), C_ACCENT, F_BODY);
-      y += 18;
+      const int gw = (CW - 12) / 3;
       if (m.latency(avg, med, p90)) {
-        snprintf(v, sizeof(v), "%.1f s", avg / 1000.0f);
-        kv(4, y, L("m\xC3\xA9" "dia", "average"), v);
-        y += 16;
-        snprintf(v, sizeof(v), "%.1f s", med / 1000.0f);
-        kv(4, y, L("mediana", "median"), v);
-        y += 16;
-        snprintf(v, sizeof(v), "%.1f s", p90 / 1000.0f);
-        kv(4, y, "P90", v);
+        const char* ks[] = {L("m\xC3\xA9" "dia", "average"), L("mediana", "median"), "P90"};
+        uint32_t vs[] = {avg, med, p90};
+        for (int i = 0; i < 3; i++) {
+          snprintf(v, sizeof(v), "%.1f s", vs[i] / 1000.0f);
+          kpi(8 + i * (gw + 6), y, gw, BOTTOM - 5 - y, ks[i], v, "", C_CYAN);
+        }
       } else {
-        txt(4, y, L("sem DMs com ACK ainda", "no ACKed DMs yet"), C_DIM, F_SMALL);
+        cv.fillRoundRect(8, y, CW, BOTTOM - 5 - y, 7, C_PANEL);
+        txt(W / 2, y + 14, L("sem DMs com ACK ainda", "no ACKed DMs yet"), C_FAINT, F_SMALL, textdatum_t::top_center);
       }
       break;
     }
     case 6: {
+      const int hw = (CW - 6) / 2, h = BOTTOM - 5 - y;
       // quem retransmite mais (byte relay_node → nó com esse último byte)
-      txt(4, y, L("Quem retransmite mais", "Top relayers"), C_ACCENT, F_BODY);
-      y += 16;
-      uint8_t top[5] = {0};
-      uint32_t cnt[5] = {0};
+      cv.fillRoundRect(8, y, hw, h, 7, C_PANEL);
+      txt(16, y + 5, L("Quem retransmite", "Top relayers"), C_DIM, F_SMALL);
+      uint8_t top[6] = {0};
+      uint32_t cnt[6] = {0};
       for (int b = 1; b < 256; b++) {
         uint32_t c = m.relayCount[b];
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; k < 6; k++) {
           if (c > cnt[k]) {
-            for (int j = 4; j > k; j--) { cnt[j] = cnt[j - 1]; top[j] = top[j - 1]; }
+            for (int j = 5; j > k; j--) { cnt[j] = cnt[j - 1]; top[j] = top[j - 1]; }
             cnt[k] = c;
             top[k] = uint8_t(b);
             break;
           }
         }
       }
-      for (int k = 0; k < 5 && cnt[k]; k++, y += 13) {
-        const char* who = "?";
+      uint32_t cmax = cnt[0] ? cnt[0] : 1;
+      for (int k = 0; k < 6 && cnt[k]; k++) {
+        const int ry = y + 20 + k * 21;
+        uint32_t who = 0;
         for (size_t i = 0; i < D.nodes->count(); i++)
-          if ((D.nodes->at(i).num & 0xFF) == top[k] && D.nodes->at(i).num != D.mesh->localNum()) { who = D.nodes->at(i).label(); break; }
-        snprintf(buf, sizeof(buf), "%02x  %s  %u", top[k], who, unsigned(cnt[k]));
-        txt(8, y, buf, C_TEXT, F_SMALL);
+          if ((D.nodes->at(i).num & 0xFF) == top[k] && D.nodes->at(i).num != D.mesh->localNum()) { who = D.nodes->at(i).num; break; }
+        if (who) nodeBadge(14, ry, who, 40, 16);
+        else { snprintf(buf, sizeof(buf), "%02x", top[k]); badge(14, ry, buf, C_LINE, 40, 16, C_TEXT); }
+        int bw = max(3, int((hw - 96) * cnt[k] / cmax));
+        cv.fillRoundRect(60, ry + 4, bw, 8, 3, C_ACCENT);
+        snprintf(buf, sizeof(buf), "%u", unsigned(cnt[k]));
+        txt(8 + hw - 8, ry + 8, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
       }
-      // alcance directo
+      // alcance directo e ligações
+      const int rx = 8 + hw + 6;
+      cv.fillRoundRect(rx, y, hw, h, 7, C_PANEL);
+      txt(rx + 8, y + 5, L("Alcance direto", "Direct range"), C_DIM, F_SMALL);
       const GpsState& g = gps::state();
       const Node* far = nullptr;
       double farKm = 0;
@@ -1409,49 +2134,57 @@ static void drawMetrics() {
           double km = haversineKm(g.lat, g.lon, n.lat(), n.lon());
           if (km > farKm) { farKm = km; far = &n; }
         }
-      int yr = TOP + 40;
-      txt(x2, TOP + 24, L("Alcance directo", "Direct range"), C_ACCENT, F_BODY);
+      int yr = y + 19;
       if (far) {
         fmtDist(farKm, v, sizeof(v));
-        snprintf(buf, sizeof(buf), "%s %s (%.1f dB)", v, far->label(), far->snr);
-        txt(x2, yr, buf, C_TEXT, F_SMALL);
+        txt(rx + 8, yr, v, C_TEXT, F_TITLE);
+        int bx = rx + 8 + txtW(v, F_TITLE) + 6;
+        nodeBadge(bx, yr + 1, far->num, 0, 16);
       } else {
-        txt(x2, yr, L("precisa de GPS e n\xC3\xB3s directos", "needs GPS and direct nodes"), C_DIM, F_SMALL);
+        txt(rx + 8, yr + 2, L("precisa de GPS", "needs GPS"), C_FAINT, F_SMALL);
       }
-      yr += 20;
-      txt(x2, yr, L("Liga\xC3\xA7\xC3\xB5" "es NeighborInfo", "NeighborInfo links"), C_ACCENT, F_BODY);
-      yr += 16;
-      for (uint8_t i = 0; i < m.linkCount && yr < BOTTOM - 12; i++, yr += 12) {
-        snprintf(buf, sizeof(buf), "%s\xE2\x86\x94%s %.1f dB", nodeLabel(m.links[i].a), nodeLabel(m.links[i].b), m.links[i].snr);
-        txt(x2, yr, buf, snrColor(m.links[i].snr), F_SMALL);
+      yr += 26;
+      txt(rx + 8, yr, L("Liga\xC3\xA7\xC3\xB5" "es NeighborInfo", "NeighborInfo links"), C_DIM, F_SMALL);
+      yr += 15;
+      for (uint8_t i = 0; i < m.linkCount && yr < y + h - 16; i++, yr += 19) {
+        int bx = rx + 8;
+        bx += nodeBadge(bx, yr, m.links[i].a, 0, 15) + 3;
+        txt(bx, yr + 8, "\xE2\x86\x94", C_FAINT, F_SMALL, textdatum_t::middle_left);
+        bx += txtW("\xE2\x86\x94", F_SMALL) + 3;
+        bx += nodeBadge(bx, yr, m.links[i].b, 0, 15) + 4;
+        snprintf(buf, sizeof(buf), "%.1f", m.links[i].snr);
+        txt(rx + hw - 8, yr + 8, buf, snrColor(m.links[i].snr), F_SMALL, textdatum_t::middle_right);
       }
-      if (!m.linkCount) txt(x2, yr, L("nenhuma ouvida", "none heard"), C_DIM, F_SMALL);
+      if (!m.linkCount) txt(rx + 8, yr, L("nenhuma ouvida", "none heard"), C_FAINT, F_SMALL);
       break;
     }
     case 7: {
-      // bateria e hardware dos nós com telemetria
       int rows = 0;
-      for (size_t i = 0; i < D.nodes->count() && y < BOTTOM - 12; i++) {
+      cv.fillRoundRect(8, y, CW, BOTTOM - 5 - y, 7, C_PANEL);
+      y += 5;
+      for (size_t i = 0; i < D.nodes->count() && y < BOTTOM - 24; i++) {
         const Node& n = D.nodes->at(i);
         if (!n.hasMetrics || n.num == D.mesh->localNum()) continue;
-        snprintf(buf, sizeof(buf), "%s", n.label());
-        txt(4, y, buf, C_TEXT, F_SMALL);
-        float pct = n.metrics.batteryLevel > 100 ? 100 : float(n.metrics.batteryLevel);
-        cv.drawRect(60, y + 1, 80, 9, C_LINE);
-        cv.fillRect(61, y + 2, int(78 * pct / 100), 7, n.metrics.batteryLevel > 100 ? C_BLUE : (pct < 20 ? C_RED : C_ACCENT));
-        if (n.metrics.batteryLevel > 100) snprintf(buf, sizeof(buf), "USB %.2fV", n.metrics.voltage);
-        else snprintf(buf, sizeof(buf), "%u%% %.2fV", unsigned(n.metrics.batteryLevel), n.metrics.voltage);
-        txt(146, y, buf, C_DIM, F_SMALL);
+        nodeBadge(14, y, n.num, 40, 15);
+        cv.fillRoundRect(62, y + 3, 90, 9, 4, C_LINE);
+        if (n.metrics.hasBattery) {
+          float pct = n.metrics.batteryLevel > 100 ? 100 : float(n.metrics.batteryLevel);
+          uint16_t c = n.metrics.batteryLevel > 100 ? C_BLUE : (pct < 20 ? C_RED : pct < 40 ? C_GOLD : C_ACCENT);
+          cv.fillRoundRect(62, y + 3, max(4, int(90 * pct / 100)), 9, 4, c);
+        }
+        batteryText(n, buf, sizeof(buf));
+        if (n.metrics.hasVoltage) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %.2f V", n.metrics.voltage);
+        txt(160, y + 8, buf, C_TEXT, F_SMALL, textdatum_t::middle_left);
         snprintf(buf, sizeof(buf), "up %uh", unsigned(n.metrics.uptimeSeconds / 3600));
-        txt(W - 6, y, buf, C_DIM, F_SMALL, textdatum_t::top_right);
-        y += 13;
+        txt(W - 16, y + 8, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
+        y += 19;
         rows++;
       }
-      if (!rows) txt(4, y, L("nenhum n\xC3\xB3 enviou telemetria ainda", "no node sent telemetry yet"), C_DIM);
+      if (!rows) txt(W / 2, y + 20, L("nenhum n\xC3\xB3 enviou telemetria ainda", "no node sent telemetry yet"), C_FAINT, F_SMALL, textdatum_t::top_center);
       break;
     }
   }
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93 sec\xC3\xA7\xC3\xA3o", "\xE2\x86\x91\xE2\x86\x93 section"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|p\xC3\xA1gina;\xE2\x86\x90\xE2\x86\x92|separador", "\xE2\x86\x91\xE2\x86\x93|page;\xE2\x86\x90\xE2\x86\x92|tab"));
 }
 
 static void handleMetrics(const InputEvent& ev) {
@@ -1465,42 +2198,86 @@ struct FieldView {
   FieldType type;
   char label[40];
   char value[AUTO_TPL_LEN + 30];
+  int8_t on = -1;    // ponto ligado/desligado antes do nome (-1 = sem ponto)
+  bool fav = false;  // estrela depois do nome
 };
 
+// Lista de campos em cartões agrupados por secção, como nas definições de um telemóvel.
 static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldView&), int bottom) {
-  const int visible = (bottom - TOP - 2) / ROW;
+  const int RH = 22, y0 = TOP + 3;
+  const int visible = (bottom - y0) / RH;
   keepVisible(sel, top, visible);
-  FieldView fv;
-  char f[160];
+  FieldView fv, nb;
+  char f[200];
   for (int i = 0; i < visible && top + i < count; i++) {
     const int idx = top + i;
+    fv = FieldView();
     get(idx, fv);
-    const int y = TOP + 2 + i * ROW;
+    const int y = y0 + i * RH;
     const bool s = idx == sel;
     if (fv.type == FT_HEADER) {
-      txt(4, y + 1, fv.label, C_ACCENT, F_BODY);
-      cv.drawFastHLine(4 + txtW(fv.label) + 6, y + 7, W - txtW(fv.label) - 20, C_LINE);
+      char h[48];
+      fit(fv.label, W - 30, h, sizeof(h), F_SMALLB);
+      sectionLabel(10, y + 13, h);
       continue;
     }
-    if (s) cv.fillRect(0, y - 1, W - 4, ROW, editing ? C_MINE : C_SEL);
-    txt(8, y, fv.label, fv.type == FT_ACTION ? C_GOLD : C_TEXT);
-    const char* val = (s && editing && fv.type == FT_TEXT) ? editBuf : fv.value;
-    char shown[200];
-    snprintf(shown, sizeof(shown), "%s%s", val, (s && editing && fv.type == FT_TEXT) ? "_" : "");
-    uint16_t vc = C_DIM;
-    if (fv.type == FT_BOOL) vc = strcmp(fv.value, L("sim", "on")) == 0 ? C_ACCENT : C_DIM;
-    if (s && editing) vc = C_TEXT;
+    // fundo do grupo: cantos arredondados no primeiro e no último
+    bool first = idx == 0, last = idx + 1 >= count;
+    if (!first) { nb = FieldView(); get(idx - 1, nb); first = nb.type == FT_HEADER; }
+    if (!last) { nb = FieldView(); get(idx + 1, nb); last = nb.type == FT_HEADER; }
+    const int x = 6, w = W - 14;
+    cv.fillRoundRect(x, y, w, RH, (first || last) ? 7 : 0, C_PANEL);
+    if (first && !last) cv.fillRect(x, y + RH / 2, w, RH - RH / 2, C_PANEL);
+    if (last && !first) cv.fillRect(x, y, w, RH / 2, C_PANEL);
+    if (!last && !s) cv.drawFastHLine(x + 10, y + RH - 1, w - 20, C_LINE);
+    if (s) {
+      cv.fillRoundRect(x, y, w, RH, 7, editing ? C_BLUE_D : C_PANEL2);
+      cv.drawRoundRect(x, y, w, RH, 7, editing ? C_BLUE : C_ACCENT);
+    }
+    // nome (com recuo para as linhas que começam por dois espaços)
+    const char* label = fv.label;
+    int lx = x + 10;
+    if (label[0] == ' ' && label[1] == ' ') { label += 2; lx += 14; }
+    if (fv.on >= 0) {
+      if (fv.on) cv.fillCircle(lx + 3, y + RH / 2, 3, C_ACCENT);
+      else cv.drawCircle(lx + 3, y + RH / 2, 3, C_FAINT);
+      lx += 11;
+    }
+    fit(label, 170, f, sizeof(f), F_BODY);
+    txt(lx, y + RH / 2, f, fv.type == FT_ACTION ? C_GOLD : C_TEXT, F_BODY, textdatum_t::middle_left);
+    int labelEnd = lx + txtW(f, F_BODY);
+    if (fv.fav) { icStar(labelEnd + 8, y + RH / 2, 4, C_GOLD); labelEnd += 14; }
+    // valor
+    const int vr = x + w - 10;
+    const int maxV = vr - labelEnd - 14;
+    if (fv.type == FT_BOOL && !(s && editing)) {
+      const bool on = strcmp(fv.value, L("sim", "on")) == 0;
+      const int sx = vr - 26;
+      cv.fillRoundRect(sx, y + 4, 26, 14, 7, on ? C_ACCENT : C_LINE);
+      cv.fillCircle(on ? sx + 19 : sx + 7, y + 11, 5, on ? C_BG : C_DIM);
+      continue;
+    }
     if (s && editing && fv.type == FT_TEXT) {
-      // mostra o fim enquanto se escreve
-      const char* p = shown;
-      while (txtW(p) > 180 && *p) { p++; while ((uint8_t(*p) & 0xC0) == 0x80) p++; }
-      txt(W - 8, y, p, vc, F_BODY, textdatum_t::top_right);
+      const char* p = editBuf;
+      while (txtW(p, F_BODY) > maxV - 4 && *p) { p++; while ((uint8_t(*p) & 0xC0) == 0x80) p++; }
+      int tw = txtW(p, F_BODY);
+      txt(vr - 4, y + RH / 2, p, C_TEXT, F_BODY, textdatum_t::middle_right);
+      cv.fillRect(vr - 2, y + 5, 2, RH - 10, C_ACCENT);
+      (void)tw;
+      continue;
+    }
+    const bool arrows = fv.type == FT_NUM || fv.type == FT_ENUM;
+    fit(fv.value, maxV - (arrows ? 18 : 0), f, sizeof(f), F_BODY);
+    uint16_t vc = arrows ? C_ACCENT : C_DIM;
+    if (s && editing) vc = C_TEXT;
+    if (arrows) {
+      txt(vr, y + RH / 2, "\xE2\x86\x94", C_FAINT, F_SMALL, textdatum_t::middle_right);
+      txt(vr - 17, y + RH / 2, f, vc, F_BODY, textdatum_t::middle_right);
     } else {
-      fit(shown, 180, f, sizeof(f));
-      txt(W - 8, y, f, vc, F_BODY, textdatum_t::top_right);
+      txt(vr, y + RH / 2, f, vc, F_BODY, textdatum_t::middle_right);
     }
   }
-  scrollbar(top, visible, count, TOP, bottom);
+  scrollbar(top, visible, count, y0, bottom);
 }
 
 // ── Automações ──────────────────────────────────────────────────────────────
@@ -1524,7 +2301,10 @@ static void botGet(int i, FieldView& fv) {
   else if (i == B_DM) { snprintf(fv.label, sizeof(fv.label), "%s", L("Responder a DMs", "Answer DMs")); yes(a.dm); }
   else if (i < B_COOLDOWN) {
     int ch = i - B_CH;
-    snprintf(fv.label, sizeof(fv.label), "%s %d (%s)", L("Canal", "Channel"), ch, D.mesh->channelName(ch));
+    if (config::get().channel[ch].enabled)
+      snprintf(fv.label, sizeof(fv.label), "%s %d (%s)", L("Canal", "Channel"), ch, D.mesh->channelName(ch));
+    else
+      snprintf(fv.label, sizeof(fv.label), "%s %d (%s)", L("Canal", "Channel"), ch, L("desligado", "disabled"));
     yes(a.channelMask & (1 << ch));
   } else if (i == B_COOLDOWN) {
     fv.type = FT_NUM;
@@ -1539,14 +2319,17 @@ static void botGet(int i, FieldView& fv) {
   else if (isCmdRow(i)) {
     int k = i - B_CMD;
     fv.type = FT_TEXT;
-    snprintf(fv.label, sizeof(fv.label), "%s %s%s", a.cmd[k].enabled ? "\xE2\x97\x8F" : "\xE2\x97\x8B",
-             autom::builtinLabel(k, config::get().lang), a.cmd[k].who == WHO_FAVORITES ? " \xE2\x98\x85" : "");
+    fv.on = a.cmd[k].enabled;
+    fv.fav = a.cmd[k].who == WHO_FAVORITES;
+    snprintf(fv.label, sizeof(fv.label), "%s", autom::builtinLabel(k, config::get().lang));
     snprintf(fv.value, sizeof(fv.value), "%s", a.cmd[k].tpl[0] ? a.cmd[k].tpl : autom::defaultTemplate(k, config::get().lang));
   } else if (i == B_H_CUSTOM) { fv.type = FT_HEADER; snprintf(fv.label, sizeof(fv.label), "%s", L("Personalizados: palavra=resposta", "Custom: word=reply")); }
   else if (isCustomRow(i)) {
     int k = i - B_CUSTOM;
     fv.type = FT_TEXT;
-    snprintf(fv.label, sizeof(fv.label), "%s #%d", a.custom[k].enabled ? "\xE2\x97\x8F" : "\xE2\x97\x8B", k + 1);
+    fv.on = a.custom[k].enabled;
+    fv.fav = a.custom[k].who == WHO_FAVORITES;
+    snprintf(fv.label, sizeof(fv.label), "%s %d", L("Resposta", "Reply"), k + 1);
     if (a.custom[k].word[0]) snprintf(fv.value, sizeof(fv.value), "%s=%s", a.custom[k].word, a.custom[k].reply);
   } else if (i == B_H_LOG) { fv.type = FT_HEADER; snprintf(fv.label, sizeof(fv.label), "%s", L("Registo", "Log")); }
   else {
@@ -1562,7 +2345,7 @@ static void botGet(int i, FieldView& fv) {
 static int botCount() { return BOT_FIXED + int(D.bot->logCount()); }
 
 static void drawBot() {
-  const int previewH = isCmdRow(botSel) ? 28 : 0;
+  const int previewH = isCmdRow(botSel) ? 44 : 0;
   drawFieldList(botCount(), botSel, botTop, botGet, BOTTOM - previewH);
   if (previewH) {
     // pré-visualização com dados reais, como no MeshDeckWeb
@@ -1588,17 +2371,21 @@ static void drawBot() {
     char out[220], f[220];
     D.bot->preview(k, tpl, v, out, sizeof(out));
     char buf[240];
-    snprintf(buf, sizeof(buf), "%s (%uB): %s", L("pr\xC3\xA9via", "preview"), unsigned(strlen(out)), out);
-    cv.fillRect(0, BOTTOM - previewH, W, previewH, C_PANEL);
+    snprintf(buf, sizeof(buf), "%s", out);
+    const int py = BOTTOM - previewH;
+    cv.fillRoundRect(6, py + 1, W - 12, previewH - 4, 7, C_PANEL);
+    cv.fillRoundRect(6, py + 6, 3, previewH - 14, 1, C_CYAN);
+    char head[32];
+    snprintf(head, sizeof(head), "%s \xC2\xB7 %u bytes", L("Pr\xC3\xA9via", "Preview"), unsigned(strlen(out)));
+    txt(14, py + 4, head, C_DIM, F_SMALL);
     char lines[2][120];
-    int nl = wrap(buf, W - 8, lines, 2, F_SMALL);
-    for (int i = 0; i < nl; i++) txt(4, BOTTOM - previewH + 2 + i * 12, lines[i], C_CYAN, F_SMALL);
+    int nl = wrap(buf, W - 30, lines, 2, F_SMALL);
+    for (int i = 0; i < nl; i++) txt(14, py + 17 + i * 12, lines[i], C_CYAN, F_SMALL);
     (void)f;
   }
-  drawHint(editing ? L("Enter guardar \xC2\xB7 \xE2\x8C\xAB apagar \xC2\xB7 clique acento \xC2\xB7 vazio = modelo por defeito",
-                       "Enter save \xC2\xB7 \xE2\x8C\xAB delete \xC2\xB7 click accent \xC2\xB7 empty = default template")
-                   : L("clique alterar \xC2\xB7 espa\xC3\xA7o liga/desliga \xC2\xB7 w todos/favoritos \xC2\xB7 \xE2\x86\x90\xE2\x86\x92 n\xC3\xBAmeros",
-                       "click change \xC2\xB7 space on/off \xC2\xB7 w all/favourites \xC2\xB7 \xE2\x86\x90\xE2\x86\x92 numbers"));
+  drawHint(editing ? L("Enter|guardar;Del|apagar;OK|acento;vazio = modelo", "Enter|save;Del|delete;OK|accent;empty = default")
+                   : L("OK|alterar;Espa\xC3\xA7o|liga/desliga;W|quem;\xE2\x86\x90\xE2\x86\x92|n\xC3\xBAmeros",
+                       "OK|change;Space|on/off;W|who;\xE2\x86\x90\xE2\x86\x92|numbers"));
 }
 
 static void botCommitEdit() {
@@ -1942,9 +2729,9 @@ static void handleConfig(const InputEvent& ev) {
 
 static void drawConfig() {
   drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
-  drawHint(editing ? L("Enter confirmar \xC2\xB7 \xE2\x8C\xAB apagar \xC2\xB7 clique acento", "Enter confirm \xC2\xB7 \xE2\x8C\xAB delete \xC2\xB7 click accent")
-                   : L("\xE2\x86\x90\xE2\x86\x92 mudar \xC2\xB7 clique editar \xC2\xB7 no fim: Guardar e aplicar",
-                       "\xE2\x86\x90\xE2\x86\x92 change \xC2\xB7 click edit \xC2\xB7 then Save & apply"));
+  drawHint(editing ? L("Enter|confirmar;Del|apagar;OK|acento", "Enter|confirm;Del|delete;OK|accent")
+                   : L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|editar;no fim: Guardar e aplicar",
+                       "\xE2\x86\x90\xE2\x86\x92|change;OK|edit;then Save & apply"));
 }
 
 // ── Sniffer ─────────────────────────────────────────────────────────────────
@@ -1956,68 +2743,69 @@ static void drawSniffer() {
   if (snifDetail && n) {
     const PacketLog& p = m.log(snifSel);
     int y = TOP + 4;
+    // cabeçalho: direcção, de → para
+    cv.fillRoundRect(6, y, W - 12, 30, 7, C_PANEL);
+    badge(12, y + 7, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 28, 16);
+    int x = 46;
+    x += nodeBadge(x, y + 7, p.from, 0, 16) + 4;
+    txt(x, y + 15, "\xE2\x86\x92", C_FAINT, F_BODY, textdatum_t::middle_left);
+    x += txtW("\xE2\x86\x92", F_BODY) + 4;
+    if (p.to == mesh::BROADCAST) badge(x, y + 7, L("todos", "all"), C_LINE, 0, 16, C_TEXT);
+    else nodeBadge(x, y + 7, p.to, 0, 16);
+    const char* port = p.port == 0xFFFF ? L("cifrado", "encrypted") : mesh::portName(p.port);
+    txt(W - 14, y + 15, port, p.port == 0xFFFF ? C_FAINT : C_ACCENT, F_BOLD, textdatum_t::middle_right);
+    y += 36;
+    cv.fillRoundRect(6, y, W - 12, 6 * 21 + 2, 7, C_PANEL);
     char a[12], b[12];
     mesh::nodeIdString(p.from, a);
     if (p.to == mesh::BROADCAST) snprintf(b, sizeof(b), "^all");
     else mesh::nodeIdString(p.to, b);
-    snprintf(buf, sizeof(buf), "%s %s \xE2\x86\x92 %s", p.tx ? "TX" : "RX", a, b);
-    txt(4, y, buf, C_ACCENT, F_TITLE);
-    y += 22;
-    snprintf(buf, sizeof(buf), "%s %s \xC2\xB7 %s %s", L("de", "from"), nodeLong(p.from), L("para", "to"),
-             p.to == mesh::BROADCAST ? L("todos", "all") : nodeLong(p.to));
-    fit(buf, W - 8, f, sizeof(f));
-    txt(4, y, f, C_TEXT);
-    y += ROW;
-    snprintf(buf, sizeof(buf), "id %08x \xC2\xB7 %u bytes \xC2\xB7 %s %s", unsigned(p.id), p.len,
-             L("porta", "port"), p.port == 0xFFFF ? L("cifrado", "encrypted") : mesh::portName(p.port));
-    txt(4, y, buf, C_TEXT);
-    y += ROW;
-    snprintf(buf, sizeof(buf), "hop_limit %u \xC2\xB7 hop_start %u \xC2\xB7 %s %d \xC2\xB7 relay %02x", p.hopLimit, p.hopStart,
-             L("saltos", "hops"), p.hops, p.relayNode);
-    txt(4, y, buf, C_TEXT);
-    y += ROW;
-    if (!p.tx) {
-      snprintf(buf, sizeof(buf), "SNR %.2f dB \xC2\xB7 RSSI %d dBm \xC2\xB7 %s %d", p.snr, p.rssi, L("canal", "channel"), p.channel);
-      txt(4, y, buf, snrColor(p.snr));
-      y += ROW;
-    }
-    snprintf(buf, sizeof(buf), "want_ack %d \xC2\xB7 mqtt %d \xC2\xB7 %s %d", p.wantAck, p.viaMqtt, L("duplicado", "duplicate"), p.duplicate);
-    txt(4, y, buf, C_DIM);
-    y += ROW + 4;
-    char lines[4][120];
-    int nl = wrap(p.summary, W - 8, lines, 4);
-    for (int i = 0; i < nl; i++, y += 14) txt(4, y, lines[i], C_CYAN);
-    drawHint(L("\xE2\x8C\xAB voltar", "\xE2\x8C\xAB back"));
+    snprintf(buf, sizeof(buf), "%s \xE2\x86\x92 %s", a, b);
+    kvRow(6, y + 1, W - 12, L("De / para", "From / to"), buf);
+    snprintf(buf, sizeof(buf), "%08x \xC2\xB7 %u bytes", unsigned(p.id), p.len);
+    kvRow(6, y + 22, W - 12, "ID", buf);
+    snprintf(buf, sizeof(buf), "%u / %u \xC2\xB7 %s %d \xC2\xB7 relay %02x", p.hopLimit, p.hopStart, L("saltos", "hops"), p.hops, p.relayNode);
+    kvRow(6, y + 43, W - 12, "Hop limit / start", buf);
+    if (!p.tx) snprintf(buf, sizeof(buf), "%.2f dB \xC2\xB7 %d dBm \xC2\xB7 %s %d", p.snr, p.rssi, L("canal", "ch"), p.channel);
+    else snprintf(buf, sizeof(buf), "%s %d", L("canal", "channel"), p.channel);
+    kvRow(6, y + 64, W - 12, p.tx ? L("Canal", "Channel") : "SNR / RSSI", buf, p.tx ? C_TEXT : snrColor(p.snr));
+    snprintf(buf, sizeof(buf), "ack %d \xC2\xB7 mqtt %d \xC2\xB7 dup %d", p.wantAck, p.viaMqtt, p.duplicate);
+    kvRow(6, y + 85, W - 12, "Flags", buf);
+    fit(p.summary[0] ? p.summary : "-", W - 120, f, sizeof(f), F_BODY);
+    kvRow(6, y + 106, W - 12, L("Conte\xC3\xBA" "do", "Content"), f, C_CYAN, false);
+    drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro pacote;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|other packet;Del|back"));
     return;
   }
-  const int visible = (BOTTOM - TOP - 2) / 13;
+  const int RH = 17, y0 = TOP + 2;
+  const int visible = (BOTTOM - y0) / RH;
   int top = 0;
   keepVisible(snifSel, top, visible);
   for (int i = 0; i < visible && top + i < int(n); i++) {
     const PacketLog& p = m.log(top + i);
-    const int y = TOP + 2 + i * 13;
-    if (top + i == snifSel) cv.fillRect(0, y - 1, W - 4, 13, C_SEL);
+    const int y = y0 + i * RH;
+    if (top + i == snifSel) cv.fillRoundRect(3, y, W - 9, RH, 5, C_PANEL2);
+    else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
-    txt(4, y, clock, C_DIM, F_SMALL);
-    txt(34, y, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, F_SMALL);
-    snprintf(buf, sizeof(buf), "%s", p.tx ? nodeLabel(p.to == mesh::BROADCAST ? D.mesh->localNum() : p.to) : nodeLabel(p.from));
-    fit(buf, 40, f, sizeof(f), F_SMALL);
-    txt(50, y, f, C_TEXT, F_SMALL);
-    const char* port = p.port == 0xFFFF ? "\xF0\x9F\x94\x92" : mesh::portName(p.port);
-    txt(94, y, p.port == 0xFFFF ? L("cifrado", "crypt") : port, p.duplicate ? C_DIM : C_TEXT, F_SMALL);
+    txt(8, y + 9, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
+    badge(40, y + 2, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 22, 13, C_BG, F_SMALLB);
+    const uint32_t who = p.tx ? (p.to == mesh::BROADCAST ? D.mesh->localNum() : p.to) : p.from;
+    nodeBadge(66, y + 2, who, 38, 13);
+    const char* port = p.port == 0xFFFF ? L("cifrado", "crypt") : mesh::portName(p.port);
+    fit(port, 70, f, sizeof(f), F_SMALL);
+    txt(110, y + 9, f, p.port == 0xFFFF || p.duplicate ? C_FAINT : C_TEXT, F_SMALL, textdatum_t::middle_left);
     if (!p.tx) {
-      snprintf(buf, sizeof(buf), "%.1f/%d", p.snr, p.rssi);
-      txt(196, y, buf, snrColor(p.snr), F_SMALL, textdatum_t::top_right);
-      snprintf(buf, sizeof(buf), "%dh", p.hops);
-      txt(214, y, buf, C_DIM, F_SMALL, textdatum_t::top_right);
+      snprintf(buf, sizeof(buf), "%.1f", p.snr);
+      txt(206, y + 9, buf, snrColor(p.snr), F_SMALL, textdatum_t::middle_right);
+      snprintf(buf, sizeof(buf), "%d", p.hops);
+      txt(218, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
     }
-    fit(p.summary, W - 224, f, sizeof(f), F_SMALL);
-    txt(220, y, f, C_DIM, F_SMALL);
+    fit(p.summary, W - 232, f, sizeof(f), F_SMALL);
+    txt(224, y + 9, f, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
-  scrollbar(top, visible, int(n), TOP, BOTTOM);
-  drawHint(L("clique detalhes \xC2\xB7 tudo vai tamb\xC3\xA9m para /meshdeck/packets.csv", "click details \xC2\xB7 also logged to /meshdeck/packets.csv"));
+  scrollbar(top, visible, int(n), y0, BOTTOM);
+  drawHint(L("OK|detalhes;tamb\xC3\xA9m em /meshdeck/packets.csv", "OK|details;also in /meshdeck/packets.csv"));
 }
 
 static void handleSniffer(const InputEvent& ev) {
@@ -2134,19 +2922,22 @@ void loop() {
 }
 
 void splash(const char* line) {
-  static int y = 70;
-  if (y == 70) {
+  static int y = 92;
+  if (y == 92) {
     cv.fillScreen(C_BG);
-    txt(W / 2, 24, "MeshDeck", C_ACCENT, F_BIG, textdatum_t::top_center);
-    txt(W / 2, 54, "T-Deck \xC2\xB7 Meshtastic standalone", C_DIM, F_BODY, textdatum_t::top_center);
+    txt(W / 2, 22, "MeshDeck", C_ACCENT, F_BIG, textdatum_t::top_center);
+    txt(W / 2, 64, "T-Deck \xC2\xB7 Meshtastic standalone", C_DIM, F_BODY, textdatum_t::top_center);
+    cv.drawFastHLine(W / 2 - 60, 84, 120, C_LINE);
   }
-  txt(20, y, line, C_TEXT, F_BODY);
-  y += 15;
+  cv.fillCircle(28, y + 7, 3, C_ACCENT);
+  txt(38, y + 7, line, C_TEXT, F_BODY, textdatum_t::middle_left);
+  y += 18;
   cv.pushSprite(0, 0);
 }
 
 void begin(const Deps& deps) {
   D = deps;
+  loadFonts();
   tft.init();
   tft.setRotation(1);
   tft.fillScreen(C_BG);

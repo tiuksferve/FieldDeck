@@ -84,3 +84,14 @@ bool storage::readText(const char* path, char* out, size_t cap) {
   f.close();
   return true;
 }
+
+bool storage::exists(const char* path) { return g_ok && SD.exists(path); }
+
+size_t storage::readFile(const char* path, uint8_t* out, size_t cap) {
+  if (!g_ok) return 0;
+  File f = SD.open(path, FILE_READ);
+  if (!f) return 0;
+  size_t n = f.size() <= cap ? f.read(out, f.size()) : 0;  // maior do que o buffer: ignora
+  f.close();
+  return n;
+}

@@ -4,3 +4,6 @@ tests/host/meshtool
 tests/host/unit_tests
 __pycache__/
 .idea/
+tests/host/sim/out/
+tests/host/sim/screenshots
+tests/host/sim/lgfx_c.a
