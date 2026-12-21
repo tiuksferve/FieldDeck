@@ -28,6 +28,10 @@ class LoRaRadio {
   bool transmit(const uint8_t* buf, size_t len);  // bloqueia até sair
   bool channelBusy();                             // cabeçalho LoRa a meio
   uint32_t airtimeMs(size_t len);
+  // Espectro: fixa o filtro e mede o RSSI instantâneo (dBm) em qualquer
+  // frequência. Depois, reconfigure() devolve o rádio a uma rede.
+  bool scanBegin(float bwKHz);
+  float rssiAt(float mhz);
   uint32_t rxCount() const { return rx_; }
   uint32_t crcErrors() const { return crc_; }
 

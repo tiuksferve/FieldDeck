@@ -23,8 +23,26 @@ void Engine::activate(uint8_t net, uint32_t nowMs) {
   if (onSwitch) onSwitch(net);
 }
 
+void Engine::pause(bool on, uint32_t nowMs) {
+  if (on == paused_) return;
+  paused_ = on;
+  if (on) {
+    if (probing_) {
+      ports_[active_]->cancelProbe();
+      probing_ = false;
+    }
+  } else {
+    activate(active_, nowMs);  // o rádio volta à rede (e o que ficou para trás não conta)
+  }
+}
+
 void Engine::setMode(uint8_t mode, uint32_t nowMs) {
   settings.mode = mode;
+  if (paused_) {  // fica escolhida; o rádio muda ao retomar
+    if (mode == MODE_MT) active_ = NET_MT;
+    else if (mode == MODE_MC) active_ = NET_MC;
+    return;
+  }
   if (mode == MODE_MT && active_ != NET_MT) activate(NET_MT, nowMs);
   else if (mode == MODE_MC && active_ != NET_MC) activate(NET_MC, nowMs);
   else if (mode == MODE_ALT) switchedMs_ = nowMs;
@@ -55,6 +73,7 @@ void Engine::record(Sample& s, uint32_t nowMs) {
 }
 
 void Engine::loop(uint32_t nowMs) {
+  if (paused_) return;
   NetPort& p = *ports_[active_];
   p.loop();
 

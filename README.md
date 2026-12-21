@@ -244,7 +244,8 @@ src/
     cov.*             amostras, anel, CSV e KML, relógio das sondas (portátil)
     net.h             NetPort: o que o motor pede a cada rede
     net_mt.*, net_mc.*  Meshtastic (router + traceroute) e MeshCore (Node + trace)
-    engine.*          escolhe a rede, junta o GPS, sonda, alterna
+    engine.*          escolhe a rede, junta o GPS, sonda, alterna, pausa
+    spectrum.*        espectro: varrimento, máximos, fundo, cascata, modo fixo
     map_main.cpp      arranque com as duas pilhas e um rádio só
     ui_map.cpp        os 4 separadores da Cobertura
 lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
@@ -283,8 +284,9 @@ make -C tests/host test
   Monsanto (vizinho) e Sintra (não). Verifica as amostras ouvidas (e quem
   transmitiu de facto), o traceroute ao C com o SNR de ida e de volta, uma sonda
   sem resposta, o trace ao Monsanto com os dois SNR, o trace a Sintra a falhar,
-  que a rede inactiva não entra, o alternar, sem GPS não há amostras, o CSV,
-  o KML e o relógio das sondas.
+  que a rede inactiva não entra, o alternar, sem GPS não há amostras, a pausa
+  do espectro, o CSV, o KML e o relógio das sondas. No espectro, com sinais
+  inventados: as faixas, o fundo, os máximos, a cascata e o modo fixo.
 - **`test_phoneapi.py`** liga a biblioteca oficial `meshtastic` (TCPInterface)
   ao `phone_sim`: configuração inicial, nós, canais, DM com ACK do destino e
   resposta, canal com ACK implícito, texto escrito no T-Deck a chegar à app,
@@ -349,6 +351,7 @@ não responde fica no mapa como uma cruz vermelha.
 | Mapa | amostras coloridas pelo SNR (5+, 0, −10, abaixo); círculo = Meshtastic, quadrado = MeshCore, anel = sonda. **F** filtra por rede |
 | Medição | as duas redes lado a lado: último ouvido, última sonda, respostas |
 | Amostras | lista; OK mostra a amostra no mapa |
+| Espectro | analisador de espectro (ver abaixo) |
 | Configuração | rede, alternar, alvos, distância/tempo das sondas, som, KML, apagar |
 
 Ficheiros em `/meshdeck/mapper/`: `samples.csv` (uma linha por amostra,
@@ -363,6 +366,34 @@ pilha só transmite com o rádio na sua frequência.
 
 Consola série: `info`, `mode mt|mc|alt`, `probe`, `export`, `touch`, `beep`,
 `reboot`, `launcher`.
+
+### Espectro
+
+O SX1262 mede o RSSI instantâneo numa frequência de cada vez. O separador
+percorre a faixa e desenha:
+
+- **gráfico:** o último varrimento (barras), os máximos (amarelo) e o ruído de
+  fundo (cinzento). As linhas MT e MC marcam as frequências das duas redes; na
+  UE, as sub-bandas 868,0–868,6 (1%) e 869,4–869,65 MHz (10%) ficam sombreadas;
+- **cascata:** uma linha por varrimento, a mais recente em cima, com a cor pelos
+  dB acima do fundo.
+
+Faixas (↑↓): 863–870 MHz em passos de 100 kHz (filtro de 125 kHz), ou
+868–870 MHz em passos de 25 kHz (filtro de 62,5 kHz). Fora da UE as faixas
+centram-se nas frequências das redes.
+
+| Tecla | |
+|---|---|
+| OK | começa ou pára o varrimento |
+| ←→ | cursor (frequência); toque no gráfico também |
+| M / C | cursor na frequência Meshtastic / MeshCore |
+| F | modo **fixo**: mede só a frequência do cursor, com o histórico dos últimos 12 s |
+| S | som no modo fixo: tiques mais rápidos quanto mais acima do fundo (para procurar uma fonte ou apontar uma antena) |
+| X | limpa os máximos |
+
+Enquanto varre, as duas redes ficam paradas e nenhuma transmite (o rádio está a
+medir). Ao sair do separador, o rádio volta à rede onde estava. Cada varrimento
+completo leva cerca de 0,2 s (71 frequências × ~2 ms).
 
 ## MeshDeck MeshCore
 

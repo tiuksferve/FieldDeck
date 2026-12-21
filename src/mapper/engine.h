@@ -29,6 +29,10 @@ class Engine {
   void loop(uint32_t nowMs);
   void setMode(uint8_t mode, uint32_t nowMs);    // muda de rede já, se for preciso
   void probeNow() { forceProbe_ = true; }
+  // Parado (o rádio está noutra coisa, p. ex. o espectro): as redes não correm.
+  // Ao retomar, a rede activa volta ao rádio.
+  void pause(bool on, uint32_t nowMs);
+  bool paused() const { return paused_; }
 
   uint8_t active() const { return active_; }
   NetPort& port(uint8_t net) { return *ports_[net]; }
@@ -56,7 +60,7 @@ class Engine {
   NetPort* ports_[NET_COUNT];
   uint8_t active_ = NET_MT;
   uint32_t switchedMs_ = 0;
-  bool fix_ = false, probing_ = false, forceProbe_ = false;
+  bool fix_ = false, probing_ = false, forceProbe_ = false, paused_ = false;
   double lat_ = 0, lon_ = 0;
   uint32_t epoch_ = 0, probeStarted_ = 0;
   ProbeClock clocks_[NET_COUNT];

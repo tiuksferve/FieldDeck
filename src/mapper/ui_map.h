@@ -5,6 +5,7 @@
 
 #include "hw/input.h"
 #include "mapper/engine.h"
+#include "mapper/spectrum.h"
 
 namespace ui {
 
@@ -21,6 +22,11 @@ struct MapDeps {
   bool (*touchEnabled)();
   void (*setTouch)(bool on);
   void (*radioInfo)(uint8_t net, char* out, size_t cap);  // "869,525 MHz · LongFast"
+  // Espectro: os dados, e ligar/desligar o varrimento (pára as redes e prepara
+  // o rádio; ao desligar, a rede volta). Devolve se está a varrer.
+  spec::Spectrum* spectrum;
+  bool (*scan)(bool on);
+  float (*netFreq)(uint8_t net);
 };
 
 void begin(const MapDeps& deps);

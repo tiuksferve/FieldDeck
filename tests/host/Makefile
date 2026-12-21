@@ -85,7 +85,7 @@ gesture_tests: gesture_tests.cpp ../../src/ui/gesture.h
 	$(CXX) -std=gnu++17 -O1 -g -Wall -fsanitize=address,undefined -I../../src -o $@ gesture_tests.cpp
 
 # Cobertura: as duas pilhas (Meshtastic e MeshCore) no mesmo programa, como no T-Deck.
-MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
+MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/mapper/spectrum.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
 MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
 mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) mc_c.a
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MAPDEFS) $(MCINC) -o $@ mapper_tests.cpp \

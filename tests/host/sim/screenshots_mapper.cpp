@@ -27,6 +27,7 @@
 #include "hw/storage.h"
 #include "mapper/net_mc.h"
 #include "mapper/net_mt.h"
+#include "mapper/spectrum.h"
 #include "mesh/router.h"
 #include "ui/display.h"
 
@@ -132,9 +133,28 @@ static cov::Sample g_buf[2000];
 static cov::Store store(g_buf, 2000);
 static cov::Engine* eng;
 
+// ── espectro inventado ──
+static spec::Spectrum g_spec;
+static bool g_scanning = false;
+static float fakeRssi(float mhz) {
+  const uint32_t t = g_simMs;
+  float v = -121.5f + float(int(platform::random32() % 41) - 20) / 10.0f;
+  auto on = [&](float f, float halfKHz) { return fabsf(mhz - f) * 1000 < halfKHz; };
+  auto add = [&](float x) { if (x > v) v = x; };
+  if (on(865.2f, 70)) add(-104.5f + float(platform::random32() % 10) / 10.0f);  // portadora (alarme?)
+  if (on(869.525f, 150) && t % 2700 < 420) add(-84);                            // Meshtastic LongFast
+  if (on(869.525f, 260) && t % 2700 < 420) add(-97);                            //   abas do filtro
+  if (on(869.618f, 50) && (t + 900) % 3100 < 160) add(-91);                     // MeshCore
+  if (on(868.1f, 80) && (t + 300) % 1300 < 90) add(-99);                        // LoRaWAN
+  if (on(868.3f, 80) && (t + 700) % 1900 < 90) add(-103);
+  if (on(868.5f, 80) && (t + 100) % 2300 < 70) add(-106);
+  return v;
+}
+
 static void step(uint32_t ms) {
   for (uint32_t t = 0; t < ms; t += 10) {
     g_simMs += 10;
+    if (g_scanning) g_spec.tick(fakeRssi, 12, g_simMs);
     air.step();
     if (g_active != cov::NET_MC) envM.radio.inbox.clear();
     MONS->loop();
@@ -316,6 +336,13 @@ int main() {
   deps.radioInfo = [](uint8_t net, char* out, size_t cap) {
     snprintf(out, cap, "%s", net == cov::NET_MT ? "869,525 MHz \xC2\xB7 LongFast" : "869,618 MHz \xC2\xB7 SF8 \xC2\xB7 62.5 kHz");
   };
+  deps.spectrum = &g_spec;
+  deps.scan = [](bool on) {
+    eng->pause(on, g_simMs);
+    g_scanning = on;
+    return on;
+  };
+  deps.netFreq = [](uint8_t net) { return net == cov::NET_MT ? 869.525f : 869.618f; };
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es Meshtastic (md-meshtastic)");
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es MeshCore (md-meshcore)");
@@ -364,6 +391,36 @@ int main() {
   shot("medicao");
   ui::tab = ui::T_LIST;
   shot("amostras");
+  // Espectro
+  ui::tab = ui::T_SPECTRUM;
+  shot("espectro-inicio");
+  check(!engine.paused(), "entrar no separador n\xC3\xA3o p\xC3\xA1ra as redes");
+  key('\r');
+  check(engine.paused() && g_scanning, "OK p\xC3\xB5" "e a varrer e p\xC3\xA1ra as redes");
+  for (int i = 0; i < 30; i++) draw();
+  ui::specCursor = g_spec.binOf(869.525f);
+  shot("espectro");
+  check(g_spec.sweeps > 100, "varrimentos feitos");
+  check(g_spec.strongest() >= 0 && g_spec.peak[g_spec.binOf(869.525f)] > -90, "o pacote LongFast ficou nos m\xC3\xA1ximos");
+  check(fabsf(g_spec.noiseFloor() + 122.5f) < 2, "ru\xC3\xAD" "do de fundo perto de -122 dBm");
+  press(IN_DOWN);
+  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f && fabsf(g_spec.freqOf(ui::specCursor) - 869.5f) < 0.001f,
+        "faixa de pormenor, cursor no mesmo s\xC3\xADtio");
+  key('m');
+  check(g_spec.binOf(869.525f) == ui::specCursor, "M p\xC3\xB5" "e o cursor na frequ\xC3\xAAncia Meshtastic");
+  for (int i = 0; i < 30; i++) draw();
+  shot("espectro-pormenor");
+  key('f');
+  check(g_spec.fixed && fabsf(g_spec.fixedMHz - 869.525f) < 0.001f, "modo fixo na frequ\xC3\xAAncia do cursor");
+  key('s');
+  const int ticks0 = g_tones[sound::TONE_OK];
+  for (int i = 0; i < 45; i++) draw();
+  shot("espectro-fixo");
+  check(g_tones[sound::TONE_OK] > ticks0, "som do modo fixo com os pacotes");
+  key('1');
+  draw();
+  check(!engine.paused() && !g_scanning && g_active == engine.active(), "sair do separador devolve o r\xC3\xA1" "dio \xC3\xA0s redes");
+
   ui::tab = ui::T_CONFIG;
   ui::cfgSel = ui::CF_MODE;
   shot("configuracao");

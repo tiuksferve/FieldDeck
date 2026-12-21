@@ -93,3 +93,26 @@ bool LoRaRadio::channelBusy() {
   }
   return true;
 }
+
+bool LoRaRadio::scanBegin(float bwKHz) {
+  if (!ok_) return false;
+  g_lora.standby();
+  return g_lora.setBandwidth(bwKHz) == RADIOLIB_ERR_NONE;
+}
+
+float LoRaRadio::rssiAt(float mhz) {
+  if (!ok_) return -200;
+  g_lora.standby();
+  // Sem recalibrar a imagem: dentro da mesma banda a calibração do arranque serve.
+  if (g_lora.setFrequency(mhz, true) != RADIOLIB_ERR_NONE) return -200;
+  g_lora.startReceive();
+  delayMicroseconds(500);  // PLL e AGC
+  // O pior caso de um pacote LoRa é passar entre leituras: fica o máximo de 4.
+  float best = -200;
+  for (int i = 0; i < 4; i++) {
+    const float v = g_lora.getRSSI(false);
+    if (v > best) best = v;
+    delayMicroseconds(120);
+  }
+  return best;
+}

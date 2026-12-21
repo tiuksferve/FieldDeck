@@ -39,6 +39,7 @@
 #include "mapper/map_config.h"
 #include "mapper/net_mc.h"
 #include "mapper/net_mt.h"
+#include "mapper/spectrum.h"
 #include "mapper/ui_map.h"
 #include "mc/mc_config.h"
 #include "mc/mc_node.h"
@@ -260,6 +261,26 @@ static bool exportKml(char* msg, size_t cap) {
   return ok;
 }
 
+// ── espectro ────────────────────────────────────────────────────────────────
+static spec::Spectrum g_spec;
+static bool g_scanning = false;
+static float measureRssi(float mhz) { return g_radio.rssiAt(mhz); }
+
+static bool scanSet(bool on) {
+  if (on) {
+    g_eng->pause(true, millis());
+    g_radioNet = 0xFF;  // ninguém transmite
+    g_scanning = g_radio.scanBegin(g_spec.span().bwKHz);
+    if (!g_scanning) g_eng->pause(false, millis());
+  } else if (g_scanning) {
+    g_scanning = false;
+    g_eng->pause(false, millis());  // a rede volta ao rádio
+  }
+  return g_scanning;
+}
+
+static float netFreq(uint8_t net) { return net == cov::NET_MT ? g_mesh->frequency() : mc::config().freqMHz; }
+
 static void clearSamples() {
   g_store->clear();
   storage::remove(SAMPLES_FILE);
@@ -420,7 +441,8 @@ void setup() {
   g_eng->onSample = onSample;
 
   ui::MapDeps deps{g_eng,  g_store, saveCfg, exportKml,    clearSamples,       reboot,
-                   rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo};
+                   rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
+                   &g_spec, scanSet, netFreq};
   ui::begin(deps);
   ui::splash(hadMt ? "Defini\xC3\xA7\xC3\xB5" "es Meshtastic (md-meshtastic)" : "Meshtastic: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
   ui::splash(hadMc ? "Defini\xC3\xA7\xC3\xB5" "es MeshCore (md-meshcore)" : "MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
@@ -498,6 +520,7 @@ void loop() {
   const GpsState& g = gps::state();
   g_eng->setPosition(g.fix, g.lat, g.lon, platform::epoch());
   g_eng->loop(millis());
+  if (g_scanning) g_spec.tick(measureRssi, 12, millis());  // ~12 frequências por volta
   power::update();
   ui::loop();
   delay(2);

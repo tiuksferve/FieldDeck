@@ -6,6 +6,7 @@
 // O T-Deck tem um rádio só: quando uma rede está activa, a outra não chega.
 // Verifica as amostras passivas, as sondas (traceroute e trace) com o SNR nos
 // dois sentidos, as falhas, o alternar, o CSV e o KML.
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -24,6 +25,7 @@
 #include "mapper/engine.h"
 #include "mapper/net_mc.h"
 #include "mapper/net_mt.h"
+#include "mapper/spectrum.h"
 #include "mesh/router.h"
 
 uint32_t g_simMs = 1000;
@@ -132,6 +134,16 @@ static void run(uint32_t ms) {
   }
 }
 
+// Espectro inventado: ruído a -121 ± 1,5, uma portadora em 865,2 a -100 e, de
+// vez em quando, um pacote LoRa em 869,525 a -85.
+static bool g_burst = false;
+static float fakeRssi(float mhz) {
+  float v = -121.0f + float(int(platform::random32() % 31) - 15) / 10.0f;
+  if (fabsf(mhz - 865.2f) < 0.06f) v = -100;
+  if (g_burst && fabsf(mhz - 869.525f) < 0.07f) v = -85;
+  return v;
+}
+
 static int count(uint8_t net, uint8_t kind) {
   int n = 0;
   for (size_t i = 0; i < store.count(); i++) n += store.at(i).net == net && store.at(i).kind == kind;
@@ -205,6 +217,52 @@ int main() {
     CHECK(pc.due(31000, true, 38.71, -9.1, p));    // passou o mínimo e andou
     CHECK(!pc.due(31000, true, 38.7005, -9.1, p)); // 55 m: ainda não
     CHECK(pc.due(121000, false, 0, 0, p));         // sem GPS: pelo tempo
+  }
+
+  // ── espectro ──
+  {
+    spec::Span sp[2];
+    CHECK(spec::spansFor(869.525f, 869.618f, sp, 2) == 2);
+    CHECK(sp[0].startMHz == 863.0f && sp[0].bins == 71 && fabsf(sp[0].endMHz() - 870.0f) < 0.001f);
+    CHECK(fabsf(sp[1].endMHz() - 870.0f) < 0.001f && sp[1].bwKHz == 62.5f);
+    CHECK(spec::spansFor(906.875f, 910.525f, sp, 2) == 2 && fabsf(sp[0].startMHz - (908.7f - 3.5f)) < 0.01f);
+    static spec::Spectrum s;
+    spec::Span eu;
+    s.configure(eu);
+    CHECK(s.binOf(863.0f) == 0 && s.binOf(870.0f) == 70 && s.binOf(862.0f) == -1 && s.binOf(869.525f) == 65);
+    CHECK(fabsf(s.freqOf(22) - 865.2f) < 0.001f);
+    int done = 0;
+    for (int i = 0; i < 200; i++) done += s.step(fakeRssi, 12);  // 2400 medições = 33 varrimentos
+    CHECK(done == 33 && s.sweeps == 33 && s.rowsFilled == 33);
+    CHECK(fabsf(s.noiseFloor() + 122) < 1.5f);
+    CHECK(s.strongest() == 22 && s.peak[22] == -100);
+    CHECK(s.peak[65] < -118);  // ainda sem pacotes
+    g_burst = true;
+    for (int i = 0; i < 6; i++) s.step(fakeRssi, 12);
+    g_burst = false;
+    CHECK(s.peak[65] == -85);                      // o máximo ficou
+    for (int i = 0; i < 12; i++) s.step(fakeRssi, 12);
+    CHECK(s.cur[65] < -118);                       // o pacote acabou
+    CHECK(s.floor_[65] < -118);                    // e o fundo não subiu
+    bool sawBurst = false;
+    for (int r = 0; r < s.rowsFilled; r++) sawBurst |= s.row(r)[65] == -85;
+    CHECK(sawBurst && s.row(0)[22] == -100);
+    s.resetPeaks();
+    CHECK(s.peak[65] < -118);
+    // modo fixo: um ponto a cada 50 ms com o máximo da janela
+    s.fixed = true;
+    s.fixedMHz = 869.525f;
+    s.fixedReset();
+    uint32_t t = 0;
+    for (int i = 0; i < 100; i++, t += 10) {
+      g_burst = i >= 40 && i < 43;
+      s.tick(fakeRssi, 12, t);
+    }
+    g_burst = false;
+    CHECK(s.histN >= 18 && s.histN <= 21);
+    CHECK(s.fixedMax == -85 && s.fixedFloor < -118);
+    CHECK(spec::tickIntervalMs(1) == 0 && spec::tickIntervalMs(3) == 1000 && spec::tickIntervalMs(40) == 100);
+    CHECK(spec::tickIntervalMs(15) < spec::tickIntervalMs(10));
   }
 
   // ── as duas redes ──
@@ -337,6 +395,24 @@ int main() {
   g_mt[1]->mesh->sendNodeInfo();
   run(3000);
   CHECK(store.count() == before);
+
+  // 9. Pausa (espectro): as redes param e nada entra; ao retomar, a rede volta ao rádio.
+  engine.setPosition(true, 38.7139, -9.1394, 1797757200);
+  engine.setMode(cov::MODE_MT, g_simMs);
+  const int swP = g_switches;
+  engine.pause(true, g_simMs);
+  CHECK(engine.paused());
+  const size_t beforeP = store.count();
+  g_mt[1]->mesh->sendNodeInfo();
+  run(3000);
+  CHECK(store.count() == beforeP);
+  engine.setMode(cov::MODE_MC, g_simMs);       // escolhida em pausa: o rádio só muda ao retomar
+  CHECK(g_switches == swP);
+  engine.pause(false, g_simMs);
+  CHECK(!engine.paused() && engine.active() == cov::NET_MC && g_active == cov::NET_MC && g_switches == swP + 1);
+  MONS->advertise();
+  run(3000);
+  CHECK(store.count() > beforeP);
 
   // Tudo o que entrou no anel foi também para o "cartão".
   CHECK(g_written.size() == store.count());
