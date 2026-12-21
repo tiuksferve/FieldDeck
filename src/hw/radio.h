@@ -1,22 +1,33 @@
 // radio.h — SX1262 do T-Deck através do RadioLib (partilha o SPI com ecrã e SD).
+// Comum às apps: os parâmetros LoRa vêm de cada protocolo.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mesh/meshproto.h"
-#include "mesh/router.h"
+struct LoRaParams {
+  float freqMHz = 869.525f;
+  float bwKHz = 250;
+  uint8_t sf = 11, cr = 5;
+  uint8_t syncWord = 0x2B;   // Meshtastic 0x2B; MeshCore 0x12 (rede privada)
+  uint16_t preamble = 16;
+  int8_t powerDbm = 14;
+  bool boostedGain = true;
+};
 
-class LoRaRadio : public RadioIface {
+class LoRaRadio {
  public:
-  bool begin(float freqMHz, const mesh::Preset& p, int8_t powerDbm, bool boostedGain);
-  bool reconfigure(float freqMHz, const mesh::Preset& p, int8_t powerDbm, bool boostedGain);
+  bool begin(const LoRaParams& p);
+  bool reconfigure(const LoRaParams& p);
   bool ok() const { return ok_; }
   int16_t lastError() const { return err_; }
+  // Um pacote recebido (true) ou nada. minLen: mais curto é ruído.
+  bool receive(uint8_t* buf, size_t& len, float& snr, int16_t& rssi, size_t minLen = 1);
   // Chama fn(buf, len, snr, rssi) para cada pacote recebido.
   typedef void (*RxFn)(const uint8_t* buf, size_t len, float snr, int16_t rssi);
-  void poll(RxFn fn);
-  bool transmit(const uint8_t* buf, size_t len) override;
-  bool channelBusy() override;
+  void poll(RxFn fn, size_t minLen = 1);
+  bool transmit(const uint8_t* buf, size_t len);  // bloqueia até sair
+  bool channelBusy();                             // cabeçalho LoRa a meio
+  uint32_t airtimeMs(size_t len);
   uint32_t rxCount() const { return rx_; }
   uint32_t crcErrors() const { return crc_; }
 

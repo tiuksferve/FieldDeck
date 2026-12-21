@@ -1,0 +1,1895 @@
+// ui_mc.cpp — os ecrãs do MeshDeck MeshCore.
+//
+// O MeshCore organiza a rede de outra forma: contactos com chave pública
+// (chat, repetidores, room servers, sensores) que se anunciam com adverts;
+// mensagens diretas com caminho aprendido; canais por chave (público,
+// #hashtag ou privado); e sessões com palavra-passe nos repetidores e rooms.
+//
+// Separadores (trackball ← →, ou 1–8): Contactos · Mensagens · Mapa ·
+// Navegação · Repetidores · Métricas · Sniffer · Configuração.
+#include "mc/ui_mc.h"
+
+#include <helpers/AdvertDataHelpers.h>
+
+#include "mc/mc_config.h"
+#include "ui/kit.h"
+
+namespace ui {
+
+using mc::ConvKey;
+using mc::Message;
+
+static McDeps D;
+#define NODE (*D.node)
+
+enum Tab : uint8_t { T_CONTACTS, T_MSGS, T_MAP, T_NAV, T_REPEATERS, T_METRICS, T_SNIFFER, T_CONFIG, T_COUNT };
+static const char* tabName(int t) {
+  static const char* pt[] = {"Contactos", "Mensagens", "Mapa", "Navega\xC3\xA7\xC3\xA3o",
+                             "Repetidores", "M\xC3\xA9tricas", "Sniffer", "Configura\xC3\xA7\xC3\xA3o"};
+  static const char* en[] = {"Contacts", "Messages", "Map", "Navigation", "Repeaters", "Metrics", "Sniffer", "Settings"};
+  return (langEn ? en : pt)[t];
+}
+
+// A cor do MeshCore no ecrã inicial e nos destaques próprios.
+static constexpr uint16_t C_MC = C_BLUE;
+
+// ── estado ──────────────────────────────────────────────────────────────────
+static Tab tab = T_CONTACTS;
+static bool dirty = true;
+static uint32_t lastDraw = 0;
+static bool screenOn = true;
+static uint32_t focusKey = 0;  // contacto escolhido: navegação, mapa, repetidores
+
+// Contactos
+static int conSel = 0, conTop = 0;
+static uint8_t conFilter = 0;  // 0 todos, 1 chat, 2 repetidores, 3 rooms
+static uint8_t conSort = 0;    // 0 recentes, 1 nome, 2 distância
+static bool conDetail = false;
+static int conMenuSel = 0;
+static uint32_t conOrder[MAX_CONTACTS];
+static int conN = 0;
+
+// Mensagens
+static bool inChat = false;
+static int convSel = 0;
+static ConvKey chatKey;
+static char compose[MAX_TEXT_LEN + 8] = "";
+static int msgSel = -1;
+
+// Mapa
+static float mapKmPerPx = 0;
+static int mapZoom = 0;
+
+// Repetidores
+static int rptSel = 0, rptTop = 0;
+static bool rptDetail = false;
+static int rptMenuSel = 0;
+static bool pwEditing = false;
+
+// Métricas, sniffer, configuração
+static int metricsPage = 0;
+static constexpr int METRICS_PAGES = 3;
+static int snifSel = 0;
+static bool snifDetail = false;
+static int cfgSel = 1, cfgTop = 0;
+static bool cfgDirty = false;
+
+// ── utilidades ──────────────────────────────────────────────────────────────
+void toast(const char* text) {
+  snprintf(toastText, sizeof(toastText), "%s", text);
+  toastUntil = millis() + 2500;
+  dirty = true;
+}
+
+// Rótulo curto (o MeshCore não tem "short name"): a primeira palavra se
+// tiver até 4 caracteres, senão os 4 primeiros dela. "CT7BRA T-Deck" → "CT7B".
+static void shortOf(const char* name, char* out, size_t cap) {
+  while (*name == ' ') name++;
+  size_t n = 0, chars = 0;
+  for (const char* p = name; *p && *p != ' ' && n + 4 < cap; ) {
+    // copia um carácter UTF-8 inteiro
+    size_t len = (uint8_t(*p) & 0x80) == 0 ? 1 : (uint8_t(*p) & 0xE0) == 0xC0 ? 2 : (uint8_t(*p) & 0xF0) == 0xE0 ? 3 : 4;
+    if (chars == 4) break;
+    for (size_t k = 0; k < len && p[k]; k++) out[n++] = p[k];
+    p += len;
+    chars++;
+  }
+  out[n] = 0;
+  if (!n) snprintf(out, cap, "?");
+}
+
+static uint32_t nameHash(const char* s) {
+  uint32_t h = 2166136261u;
+  for (; *s; s++) h = (h ^ uint8_t(*s)) * 16777619u;
+  return h;
+}
+
+static const char* labelOf(uint32_t key) {
+  static char buf[4][12];
+  static int k = 0;
+  char* out = buf[k++ & 3];
+  ContactInfo* c = NODE.contactByKey(key);
+  if (c && c->name[0]) shortOf(c->name, out, 12);
+  else if (key == NODE.selfKey()) shortOf(NODE.name(), out, 12);
+  else snprintf(out, 12, "%02x%02x", key & 0xFF, (key >> 8) & 0xFF);
+  return out;
+}
+
+static int keyBadge(int x, int y, uint32_t key, int w = 0, int h = 16, const lgfx::IFont* f = F_SMALLB) {
+  return badge(x, y, labelOf(key), nodeColor(key), w, h, C_BG, f);
+}
+static int nameBadge(int x, int y, const char* name, int w = 0, int h = 16) {
+  char s[12];
+  shortOf(name, s, sizeof(s));
+  return badge(x, y, s, nodeColor(nameHash(name)), w, h, C_BG, F_SMALLB);
+}
+
+static const char* typeName(uint8_t t) {
+  switch (t) {
+    case ADV_TYPE_CHAT: return L("chat", "chat");
+    case ADV_TYPE_REPEATER: return L("repetidor", "repeater");
+    case ADV_TYPE_ROOM: return "room";
+    case ADV_TYPE_SENSOR: return L("sensor", "sensor");
+    default: return "?";
+  }
+}
+static uint16_t typeColor(uint8_t t) {
+  switch (t) {
+    case ADV_TYPE_REPEATER: return C_GOLD;
+    case ADV_TYPE_ROOM: return C_PURPLE;
+    case ADV_TYPE_SENSOR: return C_CYAN;
+    default: return C_BLUE;
+  }
+}
+static uint16_t typeColorD(uint8_t t) {
+  switch (t) {
+    case ADV_TYPE_REPEATER: return C_GOLD_D;
+    case ADV_TYPE_ROOM: return rgb(45, 35, 70);
+    case ADV_TYPE_SENSOR: return rgb(18, 52, 58);
+    default: return C_BLUE_D;
+  }
+}
+
+static bool hasPos(const ContactInfo& c) { return c.gps_lat != 0 || c.gps_lon != 0; }
+static double latOf(const ContactInfo& c) { return c.gps_lat / 1e6; }
+static double lonOf(const ContactInfo& c) { return c.gps_lon / 1e6; }
+
+// Há quanto tempo ouvimos o contacto (ms); 0xFFFFFFFF = não se sabe.
+static uint32_t ageOf(const ContactInfo& c) {
+  const mc::ContactExtra* x = NODE.extra(mc::Node::keyOf(c.id.pub_key));
+  if (x && x->heardMs) return millis() - x->heardMs;
+  uint32_t now = platform::epoch();
+  if (now && c.lastmod && now >= c.lastmod) return (now - c.lastmod) * 1000;
+  return 0xFFFFFFFF;
+}
+
+static void fmtAgeSafe(uint32_t age, char* out, size_t cap) {
+  if (age == 0xFFFFFFFF) snprintf(out, cap, "-");
+  else fmtAge(age, out, cap);
+}
+
+// Caminho de saída: "inundação", "direto" ou os repetidores pelo nome curto.
+static void pathText(const ContactInfo& c, char* out, size_t cap, bool names = true) {
+  if (c.out_path_len == OUT_PATH_UNKNOWN) { snprintf(out, cap, "%s", L("inunda\xC3\xA7\xC3\xA3o", "flood")); return; }
+  const int hops = c.out_path_len & 63, hs = (c.out_path_len >> 6) + 1;
+  if (!hops) { snprintf(out, cap, "%s", L("direto", "direct")); return; }
+  if (!names) {
+    snprintf(out, cap, "%d %s", hops, hops == 1 ? L("salto", "hop") : L("saltos", "hops"));
+    return;
+  }
+  size_t o = 0;
+  out[0] = 0;
+  for (int i = 0; i < hops && o + 12 < cap; i++) {
+    const uint8_t h = c.out_path[i * hs];
+    const char* n = NODE.nameForHash(h);
+    char s[12];
+    if (n) shortOf(n, s, sizeof(s));
+    else snprintf(s, sizeof(s), "%02x", h);
+    o += snprintf(out + o, cap - o, "%s%s", i ? " \xE2\x80\xBA " : "", s);
+  }
+}
+
+static void hopsTextOf(int8_t hops, char* out, size_t cap) {
+  if (hops == 0) snprintf(out, cap, "%s", L("direto", "direct"));
+  else if (hops == 1) snprintf(out, cap, "1 %s", L("salto", "hop"));
+  else if (hops > 1) snprintf(out, cap, "%d %s", hops, L("saltos", "hops"));
+  else snprintf(out, cap, "?");
+}
+
+static void keyText(const ContactInfo& c, char* out, size_t cap) {
+  snprintf(out, cap, "%02x%02x%02x%02x\xE2\x80\xA6%02x%02x", c.id.pub_key[0], c.id.pub_key[1], c.id.pub_key[2],
+           c.id.pub_key[3], c.id.pub_key[30], c.id.pub_key[31]);
+}
+
+static bool isServer(uint8_t t) { return t == ADV_TYPE_REPEATER || t == ADV_TYPE_ROOM; }
+
+// ── moldura ─────────────────────────────────────────────────────────────────
+static void drawTopBar() {
+  TopBarInfo tb;
+  tb.title = tabName(tab);
+  tb.tab = tab;
+  tb.tabs = T_COUNT;
+  tb.unread = unsigned(NODE.unreadTotal());
+  if (!D.radioOk()) tb.alert = "LoRa!";
+  drawTopBar(tb);
+}
+
+// ── Contactos ───────────────────────────────────────────────────────────────
+static const char* filterName() {
+  switch (conFilter) {
+    case 1: return L("Chat", "Chat");
+    case 2: return L("Repetidores", "Repeaters");
+    case 3: return "Rooms";
+    default: return L("Todos", "All");
+  }
+}
+static const char* sortName() {
+  switch (conSort) {
+    case 1: return L("Nome", "Name");
+    case 2: return L("Dist\xC3\xA2ncia", "Distance");
+    default: return L("Recentes", "Recent");
+  }
+}
+
+static void refreshContacts() {
+  const GpsState& g = gps::state();
+  static ContactInfo cs[MAX_CONTACTS];
+  int n = 0;
+  ContactInfo c;
+  for (int i = 0; i < NODE.contactCount() && n < MAX_CONTACTS; i++) {
+    if (!NODE.contactAt(i, c)) continue;
+    if (conFilter == 1 && c.type != ADV_TYPE_CHAT) continue;
+    if (conFilter == 2 && c.type != ADV_TYPE_REPEATER) continue;
+    if (conFilter == 3 && c.type != ADV_TYPE_ROOM) continue;
+    cs[n++] = c;
+  }
+  auto less = [&](const ContactInfo& a, const ContactInfo& b) {
+    if (a.isFav() != b.isFav()) return a.isFav();
+    if (conSort == 1) return strcasecmp(a.name, b.name) < 0;
+    if (conSort == 2 && g.fix) {
+      double da = hasPos(a) ? haversineKm(g.lat, g.lon, latOf(a), lonOf(a)) : 1e9;
+      double db = hasPos(b) ? haversineKm(g.lat, g.lon, latOf(b), lonOf(b)) : 1e9;
+      if (da != db) return da < db;
+    }
+    return ageOf(a) < ageOf(b);
+  };
+  // inserção: são poucos
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && less(cs[j], cs[j - 1]); j--) std::swap(cs[j], cs[j - 1]);
+  for (int i = 0; i < n; i++) conOrder[i] = mc::Node::keyOf(cs[i].id.pub_key);
+  conN = n;
+  if (conSel >= conN) conSel = conN ? conN - 1 : 0;
+}
+
+static ContactInfo* selectedContact() { return conN ? NODE.contactByKey(conOrder[conSel]) : nullptr; }
+
+static constexpr int CON_MENU_N = 6;
+
+static void openChat(const ConvKey& k);
+
+static void contactAction(int action, ContactInfo& c) {
+  const uint32_t key = mc::Node::keyOf(c.id.pub_key);
+  switch (action) {
+    case 0: {  // mensagem; repetidor/room: entrar
+      if (c.type == ADV_TYPE_REPEATER) {
+        focusKey = key;
+        tab = T_REPEATERS;
+        rptDetail = true;
+        rptMenuSel = 0;
+        break;
+      }
+      ConvKey k;
+      k.kind = c.type == ADV_TYPE_ROOM ? mc::CONV_ROOM : mc::CONV_DM;
+      k.key = key;
+      tab = T_MSGS;
+      openChat(k);
+      break;
+    }
+    case 1: focusKey = key; tab = T_NAV; break;
+    case 2: focusKey = key; tab = T_MAP; break;
+    case 3:
+      NODE.setFavorite(key, !c.isFav());
+      if (D.saveContacts) D.saveContacts();
+      break;
+    case 4:
+      NODE.resetPath(key);
+      toast(L("Caminho esquecido: a pr\xC3\xB3xima vai em inunda\xC3\xA7\xC3\xA3o", "Path reset: next one floods"));
+      break;
+    case 5:
+      NODE.removeContactByKey(key);
+      if (D.saveContacts) D.saveContacts();
+      conDetail = false;
+      toast(L("Contacto removido", "Contact removed"));
+      break;
+  }
+  dirty = true;
+}
+
+static void drawContactDetail(ContactInfo& c) {
+  const uint32_t key = mc::Node::keyOf(c.id.pub_key);
+  const mc::ContactExtra* x = NODE.extra(key);
+  const GpsState& g = gps::state();
+  char buf[96], f[96], a[48];
+  int y = TOP + 4;
+  cv.fillRoundRect(6, y, W - 12, 56, 8, C_PANEL);
+  keyBadge(14, y + 8, key, 46, 24, F_BOLD);
+  fit(c.name, W - 100, f, sizeof(f), F_TITLE);
+  txt(68, y + 4, f, C_TEXT, F_TITLE);
+  if (c.isFav()) icStar(68 + txtW(f, F_TITLE) + 10, y + 13, 6, C_GOLD);
+  keyText(c, a, sizeof(a));
+  snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s", a, typeName(c.type));
+  fit(buf, W - 84, f, sizeof(f), F_SMALL);
+  txt(68, y + 23, f, C_DIM, F_SMALL);
+  int px = 68;
+  px += pill(px, y + 37, typeName(c.type), typeColor(c.type), typeColorD(c.type)) + 5;
+  fmtAgeSafe(ageOf(c), a, sizeof(a));
+  snprintf(buf, sizeof(buf), "%s %s", L("ouvido", "heard"), a);
+  px += pill(px, y + 37, buf, freshColor(ageOf(c)), C_ACCENT_D) + 5;
+  if (x && x->hops >= 0) {
+    hopsTextOf(x->hops, a, sizeof(a));
+    snprintf(buf, sizeof(buf), "advert %s", a);
+    if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, rgb(18, 52, 58));
+  }
+  // quatro números
+  y += 62;
+  struct Box {
+    const char* k;
+    char v[24];
+    uint16_t c;
+  } bx[4];
+  bx[0].k = "SNR";
+  if (x && x->heardMs) snprintf(bx[0].v, sizeof(bx[0].v), "%.1f dB", x->snr);
+  else snprintf(bx[0].v, sizeof(bx[0].v), "-");
+  bx[0].c = x ? snrColor(x->snr) : C_TEXT;
+  bx[1].k = L("Caminho", "Path");
+  pathText(c, bx[1].v, sizeof(bx[1].v), false);
+  bx[1].c = c.out_path_len == OUT_PATH_UNKNOWN ? C_ORANGE : C_ACCENT;
+  bx[2].k = L("Dist\xC3\xA2ncia", "Distance");
+  if (hasPos(c) && g.fix) fmtDist(haversineKm(g.lat, g.lon, latOf(c), lonOf(c)), bx[2].v, sizeof(bx[2].v));
+  else snprintf(bx[2].v, sizeof(bx[2].v), "%s", hasPos(c) ? L("sem GPS", "no GPS") : "-");
+  bx[2].c = C_TEXT;
+  bx[3].k = "RSSI";
+  if (x && x->heardMs) snprintf(bx[3].v, sizeof(bx[3].v), "%d", x->rssi);
+  else snprintf(bx[3].v, sizeof(bx[3].v), "-");
+  bx[3].c = C_TEXT;
+  const int bw = (W - 12 - 3 * 5) / 4;
+  for (int i = 0; i < 4; i++) {
+    int bxx = 6 + i * (bw + 5);
+    cv.fillRoundRect(bxx, y, bw, 34, 6, C_PANEL);
+    txt(bxx + 7, y + 4, bx[i].k, C_DIM, F_SMALL);
+    fit(bx[i].v, bw - 10, f, sizeof(f), F_BOLD);
+    txt(bxx + 7, y + 17, f, bx[i].c, F_BOLD);
+  }
+  // caminho completo
+  y += 38;
+  pathText(c, a, sizeof(a));
+  snprintf(buf, sizeof(buf), "%s %s", L("Rota:", "Route:"), a);
+  fit(buf, W - 16, f, sizeof(f), F_SMALL);
+  txt(8, y + 1, f, C_DIM, F_SMALL);
+  // acções
+  y += 14;
+  static const char keys[CON_MENU_N] = {'D', 'N', 'M', 'F', 'R', 'X'};
+  const int aw = (W - 12 - 2 * 5) / 3;
+  for (int i = 0; i < CON_MENU_N; i++) {
+    int ax = 6 + (i % 3) * (aw + 5), yy = y + (i / 3) * 25;
+    bool sel = i == conMenuSel;
+    cv.fillRoundRect(ax, yy, aw, 21, 6, sel ? C_ACCENT_D : C_PANEL);
+    if (sel) cv.drawRoundRect(ax, yy, aw, 21, 6, C_ACCENT);
+    const char* label = "";
+    switch (i) {
+      case 0: label = c.type == ADV_TYPE_REPEATER ? L("Entrar", "Log in") : c.type == ADV_TYPE_ROOM ? L("Abrir room", "Open room") : L("Mensagem", "Message"); break;
+      case 1: label = L("Navegar", "Navigate"); break;
+      case 2: label = L("No mapa", "On map"); break;
+      case 3: label = c.isFav() ? L("Tirar favorito", "Unfavourite") : L("Favorito", "Favourite"); break;
+      case 4: label = L("Repor caminho", "Reset path"); break;
+      case 5: label = L("Remover", "Remove"); break;
+    }
+    fit(label, aw - 22, f, sizeof(f), F_SMALL);
+    txt(ax + 7, yy + 11, f, sel ? C_ACCENT : (i == 5 ? C_RED : C_TEXT), F_SMALL, textdatum_t::middle_left);
+    char k[2] = {keys[i], 0};
+    txt(ax + aw - 7, yy + 11, k, C_FAINT, F_SMALLB, textdatum_t::middle_right);
+  }
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|executar;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|choose;OK|run;Del|back"));
+}
+
+static void drawContacts() {
+  refreshContacts();
+  if (conDetail) {
+    ContactInfo* c = selectedContact();
+    if (c) { drawContactDetail(*c); return; }
+    conDetail = false;
+  }
+  const GpsState& g = gps::state();
+  char buf[96], f[96], a[48];
+  int rpt = 0, rooms = 0;
+  ContactInfo c;
+  for (int i = 0; i < NODE.contactCount(); i++) {
+    if (!NODE.contactAt(i, c)) continue;
+    rpt += c.type == ADV_TYPE_REPEATER;
+    rooms += c.type == ADV_TYPE_ROOM;
+  }
+  snprintf(buf, sizeof(buf), "%d %s", NODE.contactCount(), L("contactos", "contacts"));
+  txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  int sx = 8 + txtW(buf, F_BOLD) + 6;
+  snprintf(buf, sizeof(buf), "\xC2\xB7 %d rpt \xC2\xB7 %d room", rpt, rooms);
+  txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+  int pw = txtW(sortName(), F_SMALL) + 12;
+  pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
+  int fw = txtW(filterName(), F_SMALL) + 12;
+  pill(W - 8 - pw - 5 - fw, TOP + 3, filterName(), C_MC, C_BLUE_D);
+  const int y0 = TOP + 20, RH = 29;
+  const int visible = (BOTTOM - y0) / RH;
+  keepVisible(conSel, conTop, visible);
+  if (!conN) {
+    txt(W / 2, 96, L("Ainda n\xC3\xA3o ouvimos nenhum advert.", "No adverts heard yet."), C_DIM, F_BODY, textdatum_t::top_center);
+    txt(W / 2, 116, L("A = anunciar-me \xC2\xB7 os outros respondem com o deles", "A = advertise \xC2\xB7 others answer with theirs"),
+        C_FAINT, F_SMALL, textdatum_t::top_center);
+    if (NODE.discoveredCount()) {
+      snprintf(buf, sizeof(buf), "%d %s", NODE.discoveredCount(), L("descobertos por adicionar (Configura\xC3\xA7\xC3\xA3o)", "discovered, not added"));
+      txt(W / 2, 134, buf, C_GOLD, F_SMALL, textdatum_t::top_center);
+    }
+  }
+  for (int i = 0; i < visible && conTop + i < conN; i++) {
+    ContactInfo* cp = NODE.contactByKey(conOrder[conTop + i]);
+    if (!cp) continue;
+    const ContactInfo& ct = *cp;
+    const uint32_t key = conOrder[conTop + i];
+    const int y = y0 + i * RH;
+    const bool sel = conTop + i == conSel;
+    const uint32_t age = ageOf(ct);
+    if (sel) {
+      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
+    }
+    keyBadge(9, y + 6, key, 40, 17);
+    fit(ct.name, W - 186, f, sizeof(f), F_BOLD);
+    txt(56, y + 4, f, key == focusKey ? C_CYAN : C_TEXT, F_BOLD);
+    int nx = 56 + txtW(f, F_BOLD) + 6;
+    if (ct.isFav()) { icStar(nx + 2, y + 10, 5, C_GOLD); nx += 14; }
+    // linha secundária: tipo · caminho · distância
+    pathText(ct, a, sizeof(a), false);
+    snprintf(buf, sizeof(buf), "%s", a);
+    if (hasPos(ct) && g.fix) {
+      char d[16];
+      fmtDist(haversineKm(g.lat, g.lon, latOf(ct), lonOf(ct)), d, sizeof(d));
+      snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", d);
+    }
+    int tw = 0;
+    if (ct.type != ADV_TYPE_CHAT) {
+      tw = badge(56, y + 18, ct.type == ADV_TYPE_REPEATER ? "RPT" : ct.type == ADV_TYPE_ROOM ? "ROOM" : "SNS",
+                 typeColorD(ct.type), 0, 11, typeColor(ct.type), F_SMALLB) + 5;
+    }
+    fit(buf, W - 186 - tw, f, sizeof(f), F_SMALL);
+    txt(56 + tw, y + 17, f, ct.out_path_len == OUT_PATH_UNKNOWN ? C_FAINT : C_DIM, F_SMALL);
+    // direita: sinal e idade
+    // SNR só quando o ouvimos diretamente; por repetidor, mostra por qual.
+    const mc::ContactExtra* x = NODE.extra(key);
+    if (x && x->heardMs && x->hops == 0) {
+      icSignal(W - 124, y + 5, x->snr);
+      snprintf(buf, sizeof(buf), "%.1f dB", x->snr);
+      txt(W - 105, y + 9, buf, snrColor(x->snr), F_SMALL, textdatum_t::middle_left);
+    } else if (x && x->hops > 0 && x->advertPathLen) {
+      char s[12];
+      const char* rn = NODE.nameForHash(x->advertPath[x->advertPathLen - 1]);
+      if (rn) shortOf(rn, s, sizeof(s));
+      else snprintf(s, sizeof(s), "%02x", x->advertPath[x->advertPathLen - 1]);
+      txt(W - 124, y + 9, L("via", "via"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+      badge(W - 124 + txtW("via ", F_SMALL), y + 3, s, C_LINE, 0, 12, C_TEXT, F_SMALLB);
+    }
+    fmtAgeSafe(age, buf, sizeof(buf));
+    txt(W - 10, y + 9, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
+    if (x && x->hops >= 0) {
+      hopsTextOf(x->hops, buf, sizeof(buf));
+      txt(W - 10, y + 21, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
+    }
+    const bool nextSel = conTop + i + 1 == conSel;
+    if (!sel && !nextSel && i + 1 < visible && conTop + i + 1 < conN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
+  }
+  scrollbar(conTop, visible, conN, y0, BOTTOM);
+  drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;T|tipo;S|ordenar;D|DM;A|anunciar", "OK|actions;T|type;S|sort;D|DM;A|advert"));
+}
+
+static void handleContacts(const InputEvent& ev) {
+  refreshContacts();
+  ContactInfo* c = selectedContact();
+  if (conDetail) {
+    if (ev.kind == IN_UP) conMenuSel = (conMenuSel + CON_MENU_N - 1) % CON_MENU_N;
+    else if (ev.kind == IN_DOWN) conMenuSel = (conMenuSel + 1) % CON_MENU_N;
+    else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && c) contactAction(conMenuSel, *c);
+    else if (ev.kind == IN_KEY && ev.key == 0x08) conDetail = false;
+    return;
+  }
+  if (ev.kind == IN_UP && conSel > 0) conSel--;
+  else if (ev.kind == IN_DOWN && conSel + 1 < conN) conSel++;
+  else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && c) {
+    conDetail = true;
+    conMenuSel = 0;
+  } else if (ev.kind == IN_KEY) {
+    switch (ev.key) {
+      case 't': conFilter = (conFilter + 1) % 4; conSel = conTop = 0; break;
+      case 's': conSort = (conSort + 1) % 3; break;
+      case 'a':
+        toast(NODE.advertise(true) ? L("Advert enviado (inunda\xC3\xA7\xC3\xA3o)", "Advert sent (flood)") : L("Erro", "Error"));
+        break;
+      case 'z':
+        toast(NODE.advertise(false) ? L("Advert enviado (0 saltos)", "Advert sent (zero hop)") : L("Erro", "Error"));
+        break;
+      default:
+        if (!c) break;
+        if (ev.key == 'd') contactAction(0, *c);
+        else if (ev.key == 'n') contactAction(1, *c);
+        else if (ev.key == 'm') contactAction(2, *c);
+        else if (ev.key == 'f') contactAction(3, *c);
+        else if (ev.key == 'r') contactAction(4, *c);
+    }
+  }
+}
+
+// ── Mensagens ───────────────────────────────────────────────────────────────
+static size_t buildConvList(ConvKey* out, size_t cap) {
+  ConvKey all[48];
+  size_t n = NODE.conversations(all, 48), k = 0;
+  // canais, depois diretas, depois rooms
+  for (uint8_t kind : {uint8_t(mc::CONV_CHANNEL), uint8_t(mc::CONV_DM), uint8_t(mc::CONV_ROOM)})
+    for (size_t i = 0; i < n && k < cap; i++)
+      if (all[i].kind == kind) out[k++] = all[i];
+  return k;
+}
+
+static void openChat(const ConvKey& k) {
+  chatKey = k;
+  inChat = true;
+  msgSel = -1;
+  NODE.markRead(k);
+  dirty = true;
+}
+
+static const char* convName(const ConvKey& k) {
+  if (k.kind == mc::CONV_CHANNEL) return NODE.channelName(int(k.key));
+  return NODE.contactName(k.key);
+}
+
+static bool isHashtag(int ch) { return NODE.channelName(ch)[0] == '#'; }
+static bool isPublic(int ch) { return ch == 0 && !strcmp(NODE.channelName(0), "Public"); }
+
+static void channelIcon(int x, int y, int w, int h, int ch, const lgfx::IFont* f) {
+  const bool priv = !isPublic(ch) && !isHashtag(ch);
+  cv.fillRoundRect(x, y, w, h, 6, priv ? C_GOLD_D : C_ACCENT_D);
+  txt(x + w / 2, y + h / 2, "#", priv ? C_GOLD : C_ACCENT, f, textdatum_t::middle_center);
+}
+
+static void drawConvList() {
+  ConvKey list[48];
+  size_t n = buildConvList(list, 48);
+  if (convSel >= int(n)) convSel = int(n) - 1;
+  if (convSel < 0) convSel = 0;
+  char buf[200], f[200];
+  const int RH = 32, SH = 16, viewTop = TOP + 2, viewH = BOTTOM - viewTop;
+  int pos[48], yy = 0;
+  int secStart[3] = {-1, -1, -1};
+  for (size_t i = 0; i < n; i++) {
+    if (secStart[list[i].kind] < 0) { secStart[list[i].kind] = int(i); yy += SH; }
+    pos[i] = yy;
+    yy += RH;
+  }
+  int scroll = 0;
+  if (n && pos[convSel] + RH > viewH) scroll = pos[convSel] + RH - viewH;
+  cv.setClipRect(0, viewTop, W, viewH);
+  static const char* secPt[] = {"Canais", "Diretas", "Rooms"};
+  static const char* secEn[] = {"Channels", "Direct", "Rooms"};
+  for (int s = 0; s < 3; s++)
+    if (secStart[s] >= 0) sectionLabel(8, viewTop + pos[secStart[s]] - SH - scroll + 8, (langEn ? secEn : secPt)[s]);
+  for (size_t i = 0; i < n; i++) {
+    const int y = viewTop + pos[i] - scroll;
+    if (y + RH < viewTop || y > BOTTOM) continue;
+    const ConvKey& k = list[i];
+    const bool sel = int(i) == convSel;
+    if (sel) cv.fillRoundRect(3, y, W - 9, RH - 2, 6, C_PANEL2);
+    if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 4, 40, 22, int(k.key), F_TITLE);
+    else keyBadge(9, y + 7, k.key, 40, 17);
+    fit(convName(k), W - 120, f, sizeof(f), F_BOLD);
+    txt(56, y + 3, f, C_TEXT, F_BOLD);
+    int ix = 56 + txtW(f, F_BOLD) + 6;
+    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) icLock(ix, y + 5, C_GOLD);
+    if (k.kind == mc::CONV_ROOM) {
+      const mc::Session* s = NODE.session(k.key);
+      if (s && s->state == mc::SS_OK) pill(ix, y + 2, L("ligado", "online"), C_ACCENT, C_ACCENT_D);
+    }
+    const Message* last = NODE.lastOf(k);
+    if (last) {
+      if (last->mine) snprintf(buf, sizeof(buf), "%s: %s", L("eu", "me"), last->text);
+      else if (k.kind == mc::CONV_DM) snprintf(buf, sizeof(buf), "%s", last->text);
+      else {
+        char s[12];
+        shortOf(last->authorName[0] ? last->authorName : "?", s, sizeof(s));
+        snprintf(buf, sizeof(buf), "%s: %s", s, last->text);
+      }
+      fit(buf, W - 100, f, sizeof(f), F_SMALL);
+      txt(56, y + 18, f, C_DIM, F_SMALL);
+    } else {
+      txt(56, y + 18, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
+    }
+    size_t un = NODE.unread(k);
+    if (last) {
+      char clock[16];
+      if (last->epoch) fmtClock(last->epoch + platform::tzOffsetMin() * 60, clock, sizeof(clock));
+      else fmtAge(millis() - last->ms, clock, sizeof(clock));
+      txt(W - 12, y + 9, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
+    }
+    if (un) {
+      snprintf(buf, sizeof(buf), "%u", unsigned(un));
+      int w = max(15, txtW(buf, F_SMALLB) + 8);
+      cv.fillRoundRect(W - 12 - w, y + 16, w, 13, 6, C_ACCENT);
+      txt(W - 12 - w / 2, y + 23, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
+    }
+    const bool nextIsRow = i + 1 < n && list[i + 1].kind == k.kind;
+    if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
+  }
+  cv.clearClipRect();
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;nos Contactos: D = nova direta",
+             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;in Contacts: D = new DM"));
+}
+
+static void statusText(const Message& m, char* out, size_t cap) {
+  if (m.conv.kind == mc::CONV_CHANNEL) {
+    if (m.status == mc::ST_FAILED) snprintf(out, cap, "%s", L("falhou", "failed"));
+    else if (m.repeats) snprintf(out, cap, "%s %u\xC3\x97", L("repetida", "repeated"), m.repeats);
+    else snprintf(out, cap, "%s", L("enviada, sem eco", "sent, no echo"));
+    return;
+  }
+  switch (m.status) {
+    case mc::ST_SENT:
+    case mc::ST_REPEATED:
+      if (m.attempt) snprintf(out, cap, "%s %u/%d", L("tentativa", "attempt"), m.attempt + 1, mc::DM_ATTEMPTS);
+      else snprintf(out, cap, "%s%s", m.status == mc::ST_REPEATED ? L("retransmitida", "relayed") : L("enviada", "sent"),
+                    m.flood ? L(" \xC2\xB7 inund.", " \xC2\xB7 flood") : "");
+      break;
+    case mc::ST_DELIVERED:
+      if (m.ackMs) snprintf(out, cap, "%s \xC2\xB7 %.1f s", L("entregue", "delivered"), m.ackMs / 1000.0f);
+      else snprintf(out, cap, "%s", L("entregue", "delivered"));
+      break;
+    case mc::ST_FAILED: snprintf(out, cap, "%s", L("sem ACK", "no ACK")); break;
+    default: out[0] = 0;
+  }
+}
+
+static int chatIndex(uint16_t* idx, int cap) {
+  int n = 0;
+  for (size_t i = NODE.messageCount(); i-- > 0 && n < cap;)
+    if (NODE.messageAt(i).conv == chatKey) idx[n++] = uint16_t(i);
+  return n;
+}
+
+static void drawChat() {
+  char buf[160], f[160];
+  const int hy = TOP + 11;
+  if (chatKey.kind == mc::CONV_CHANNEL) {
+    const int ch = int(chatKey.key);
+    channelIcon(8, hy - 8, 17, 16, ch, F_BOLD);
+    fit(NODE.channelName(ch), 150, f, sizeof(f), F_BOLD);
+    txt(31, hy, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    const char* kind = isPublic(ch) ? L("canal p\xC3\xBA" "blico", "public channel")
+                       : isHashtag(ch) ? L("canal hashtag", "hashtag channel") : L("canal privado", "private channel");
+    snprintf(buf, sizeof(buf), "\xC2\xB7 %s", kind);
+    txt(31 + txtW(f, F_BOLD) + 6, hy, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+  } else {
+    keyBadge(8, hy - 8, chatKey.key, 0, 16);
+    int x = 8 + txtW(labelOf(chatKey.key), F_SMALLB) + 16;
+    fit(NODE.contactName(chatKey.key), W - x - 110, f, sizeof(f), F_BOLD);
+    txt(x, hy, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    x += txtW(f, F_BOLD) + 6;
+    ContactInfo* c = NODE.contactByKey(chatKey.key);
+    if (chatKey.kind == mc::CONV_ROOM) {
+      const mc::Session* s = NODE.session(chatKey.key);
+      snprintf(buf, sizeof(buf), "\xC2\xB7 room %s", s && s->state == mc::SS_OK ? L("(ligado)", "(online)") : L("(L = entrar)", "(L = log in)"));
+    } else if (c) {
+      char p[48];
+      pathText(*c, p, sizeof(p));
+      const bool routed = c->out_path_len != OUT_PATH_UNKNOWN && (c->out_path_len & 63);
+      snprintf(buf, sizeof(buf), "\xC2\xB7 %s%s", routed ? "via " : "", p);
+    } else {
+      buf[0] = 0;
+    }
+    fit(buf, W - x - 6, f, sizeof(f), F_SMALL);
+    txt(x, hy, f, C_DIM, F_SMALL, textdatum_t::middle_left);
+  }
+  cv.drawFastHLine(0, TOP + 22, W, C_LINE);
+  static uint16_t idx[mc::MAX_MSGS];
+  const int n = chatIndex(idx, mc::MAX_MSGS);
+  if (msgSel >= n) msgSel = n - 1;
+  const int bottom = BOTTOM - 26;
+  drawBubbles(n, msgSel, TOP + 23, bottom, [&](int k, Bubble& b) {
+    const Message& m = NODE.messageAt(idx[k]);
+    b.text = m.text;
+    b.mine = m.mine;
+    b.epoch = m.epoch;
+    char clock[16];
+    fmtClock(m.epoch ? m.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
+    if (b.mine) {
+      char st[48];
+      statusText(m, st, sizeof(st));
+      snprintf(b.meta, sizeof(b.meta), "%s \xC2\xB7 %s", clock, st);
+    } else {
+      char hops[24] = "";
+      if (m.hops == 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %s", L("direto", "direct"));
+      else if (m.hops > 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %d %s", m.hops, m.hops == 1 ? L("salto", "hop") : L("saltos", "hops"));
+      else snprintf(hops, sizeof(hops), " \xC2\xB7 %s", L("rota direta", "direct route"));
+      snprintf(b.meta, sizeof(b.meta), "%s%s \xC2\xB7 %.1f dB%s", m.cli ? "CLI \xC2\xB7 " : "", clock, m.snr, hops);
+    }
+    b.checks = !b.mine || m.status == mc::ST_FAILED ? 0
+               : m.status == mc::ST_DELIVERED ? 2 : (m.status == mc::ST_REPEATED || m.repeats) ? 1 : 0;
+    if (!b.mine) {
+      b.showBadge = true;
+      if (m.author && NODE.contactByKey(m.author)) {
+        b.badgeId = m.author;
+        snprintf(b.badgeText, sizeof(b.badgeText), "%s", labelOf(m.author));
+      } else {
+        const char* nm = m.authorName[0] ? m.authorName : "?";
+        b.badgeId = nameHash(nm);
+        shortOf(nm, b.badgeText, sizeof(b.badgeText));
+      }
+    }
+    b.metaColor = C_DIM;
+    if (b.mine && m.status == mc::ST_FAILED) b.metaColor = C_RED;
+    else if (b.checks) b.metaColor = C_ACCENT;
+    else if (b.mine && m.attempt) b.metaColor = C_ORANGE;
+  });
+  composeBox(bottom, compose, nullptr, MAX_TEXT_LEN - 30);
+  drawHint(chatKey.kind == mc::CONV_ROOM
+               ? L("Enter|publicar;\xE2\x86\x91\xE2\x86\x93|ler;Del|voltar", "Enter|post;\xE2\x86\x91\xE2\x86\x93|scroll;Del|back")
+               : L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|ler;OK|acento;Del|voltar",
+                   "Enter|send;\xE2\x86\x91\xE2\x86\x93|scroll;OK|accent;Del|back"));
+}
+
+static void handleMsgs(const InputEvent& ev) {
+  if (!inChat) {
+    ConvKey list[48];
+    size_t n = buildConvList(list, 48);
+    if (ev.kind == IN_UP && convSel > 0) convSel--;
+    else if (ev.kind == IN_DOWN && convSel + 1 < int(n)) convSel++;
+    else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && n) openChat(list[convSel]);
+    return;
+  }
+  static uint16_t idx[mc::MAX_MSGS];
+  const int total = chatIndex(idx, mc::MAX_MSGS);
+  switch (ev.kind) {
+    case IN_UP: if (msgSel + 1 < total) msgSel++; break;
+    case IN_DOWN: if (msgSel >= 0) msgSel--; break;
+    case IN_CLICK: cycleAccent(compose, sizeof(compose)); break;
+    case IN_KEY:
+      if (ev.key == '\r') {
+        if (!compose[0]) break;
+        bool ok = chatKey.kind == mc::CONV_CHANNEL ? NODE.sendChannel(int(chatKey.key), compose) : NODE.sendDm(chatKey.key, compose);
+        if (ok) { compose[0] = 0; msgSel = -1; }
+        else toast(L("N\xC3\xA3o foi poss\xC3\xADvel enviar", "Could not send"));
+      } else if (ev.key == 0x08) {
+        if (compose[0]) backspaceUtf8(compose);
+        else if (msgSel >= 0) msgSel = -1;
+        else inChat = false;
+      } else if (!compose[0] && ev.key == 'L' && chatKey.kind == mc::CONV_ROOM) {
+        focusKey = chatKey.key;
+        tab = T_REPEATERS;
+        rptDetail = true;
+        rptMenuSel = 0;
+      } else {
+        appendKey(compose, sizeof(compose), ev.key, MAX_TEXT_LEN - 30);
+      }
+      break;
+    default: break;
+  }
+  NODE.markRead(chatKey);
+}
+
+// ── Mapa ────────────────────────────────────────────────────────────────────
+static MapPt mapPts[MAX_CONTACTS];
+static MapSeg mapSegs[16];
+
+static MapScene buildScene() {
+  MapScene s;
+  const GpsState& g = gps::state();
+  s.haveMe = g.fix;
+  s.myLat = g.lat;
+  s.myLon = g.lon;
+  int n = 0;
+  ContactInfo c;
+  const ContactInfo* focus = nullptr;
+  for (int i = 0; i < NODE.contactCount() && n < MAX_CONTACTS; i++) {
+    if (!NODE.contactAt(i, c) || !hasPos(c)) continue;
+    const uint32_t key = mc::Node::keyOf(c.id.pub_key);
+    MapPt& p = mapPts[n];
+    p.lat = latOf(c);
+    p.lon = lonOf(c);
+    p.id = key;
+    shortOf(c.name, p.label, sizeof(p.label));
+    p.focus = key == focusKey;
+    const mc::ContactExtra* x = NODE.extra(key);
+    if (p.focus) { p.color = C_ACCENT; s.focus = n; focus = NODE.contactByKey(key); }
+    else if (x && x->heardMs && millis() - x->heardMs < 5000) p.color = C_CYAN;
+    else if (c.type == ADV_TYPE_REPEATER) p.color = C_GOLD;
+    else if (c.type == ADV_TYPE_ROOM) p.color = C_PURPLE;
+    else p.color = nodeColor(key);
+    n++;
+  }
+  s.pts = mapPts;
+  s.n = n;
+  // o caminho de saída do contacto escolhido, pelos repetidores com posição
+  int ns = 0;
+  if (focus && focus->out_path_len != OUT_PATH_UNKNOWN && hasPos(*focus)) {
+    const int hops = focus->out_path_len & 63, hs = (focus->out_path_len >> 6) + 1;
+    double la = g.lat, lo = g.lon;
+    bool have = g.fix;
+    for (int i = 0; i <= hops && ns < 16; i++) {
+      double la2, lo2;
+      if (i == hops) { la2 = latOf(*focus); lo2 = lonOf(*focus); }
+      else {
+        uint8_t h = focus->out_path[i * hs];
+        ContactInfo* r = nullptr;
+        for (int k = 0; k < NODE.contactCount() && !r; k++) {
+          ContactInfo t;
+          if (NODE.contactAt(k, t) && t.type == ADV_TYPE_REPEATER && t.id.pub_key[0] == h && hasPos(t))
+            r = NODE.contactByKey(mc::Node::keyOf(t.id.pub_key));
+        }
+        if (!r) { have = false; continue; }
+        la2 = latOf(*r);
+        lo2 = lonOf(*r);
+      }
+      if (have) {
+        MapSeg& sg = mapSegs[ns++];
+        sg = MapSeg();
+        sg.la1 = la; sg.lo1 = lo; sg.la2 = la2; sg.lo2 = lo2;
+        sg.color = C_CYAN;
+        sg.thick = true;
+      }
+      la = la2; lo = lo2; have = true;
+    }
+  }
+  s.segs = mapSegs;
+  s.ns = ns;
+  return s;
+}
+
+static void focusCard() {
+  ContactInfo* c = NODE.contactByKey(focusKey);
+  if (!c) return;
+  const GpsState& g = gps::state();
+  char sub[96], p[48];
+  distBearingAge(g.fix, g.lat, g.lon, hasPos(*c), latOf(*c), lonOf(*c), ageOf(*c) == 0xFFFFFFFF ? 0 : ageOf(*c), sub, sizeof(sub));
+  pathText(*c, p, sizeof(p));
+  if (strlen(sub) + strlen(p) + 4 < sizeof(sub)) snprintf(sub + strlen(sub), sizeof(sub) - strlen(sub), " \xC2\xB7 %s", p);
+  mapCard(focusKey, labelOf(focusKey), c->name, sub);
+}
+
+static void drawMap() {
+  MapScene s = buildScene();
+  if (!drawMapScene(s, mapZoom, mapKmPerPx)) {
+    drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;OK|pr\xC3\xB3ximo", "\xE2\x86\x91\xE2\x86\x93|zoom;OK|next"));
+    return;
+  }
+  focusCard();
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|pr\xC3\xB3ximo;Enter|detalhes",
+             "\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|next;Enter|details"));
+}
+
+static void focusNextWithPos() {
+  const int n = NODE.contactCount();
+  int start = 0;
+  ContactInfo c;
+  for (int i = 0; i < n; i++)
+    if (NODE.contactAt(i, c) && mc::Node::keyOf(c.id.pub_key) == focusKey) start = i + 1;
+  for (int k = 0; k < n; k++)
+    if (NODE.contactAt((start + k) % n, c) && hasPos(c)) { focusKey = mc::Node::keyOf(c.id.pub_key); return; }
+}
+
+static void showContact(uint32_t key) {
+  conFilter = 0;
+  refreshContacts();
+  for (int i = 0; i < conN; i++)
+    if (conOrder[i] == key) { conSel = i; conDetail = true; conMenuSel = 0; tab = T_CONTACTS; }
+}
+
+static void handleMap(const InputEvent& ev) {
+  MapScene s = buildScene();
+  if (handleMapZoom(s, ev, mapZoom, mapKmPerPx)) return;
+  if (ev.kind == IN_CLICK) focusNextWithPos();
+  else if (ev.kind == IN_KEY && ev.key == '\r' && focusKey) showContact(focusKey);
+}
+
+// ── Navegação ───────────────────────────────────────────────────────────────
+static int navList(uint32_t* out, int cap) {
+  const GpsState& g = gps::state();
+  ContactInfo c;
+  struct E { uint32_t k; double d; } e[MAX_CONTACTS];
+  int n = 0;
+  for (int i = 0; i < NODE.contactCount() && n < cap; i++) {
+    if (!NODE.contactAt(i, c) || !hasPos(c)) continue;
+    e[n].k = mc::Node::keyOf(c.id.pub_key);
+    e[n].d = g.fix ? haversineKm(g.lat, g.lon, latOf(c), lonOf(c)) : 0;
+    n++;
+  }
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && e[j].d < e[j - 1].d; j--) std::swap(e[j], e[j - 1]);
+  for (int i = 0; i < n; i++) out[i] = e[i].k;
+  return n;
+}
+
+static void drawNav() {
+  const GpsState& g = gps::state();
+  char buf[96], f[64];
+  const int cx = 82, cy = TOP + 95, R = 70;
+  const bool moving = g.fix && g.speedKmh > 3;
+  const float up = moving ? g.courseDeg : 0;
+  drawCompass(cx, cy, R, up);
+  ContactInfo* t = NODE.contactByKey(focusKey);
+  const int x0 = 166;
+  int y = TOP + 6;
+  if (t) {
+    keyBadge(x0, y, focusKey, 0, 16);
+    int bx = x0 + txtW(labelOf(focusKey), F_SMALLB) + 16;
+    fit(t->name, W - bx - 6, f, sizeof(f), F_BOLD);
+    txt(bx, y + 8, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  }
+  y += 22;
+  if (t && hasPos(*t) && g.fix) {
+    double km = haversineKm(g.lat, g.lon, latOf(*t), lonOf(*t));
+    double brg = bearingDeg(g.lat, g.lon, latOf(*t), lonOf(*t));
+    float rel = float(brg) - up;
+    bool ahead = fabsf(fmodf(rel + 540.0f, 360.0f) - 180.0f) < 15;
+    uint16_t col = ahead || !moving ? C_ACCENT : C_GOLD;
+    drawNeedle(cx, cy, R, rel, col);
+    y = drawDistance(x0, y, km, brg, col);
+    char age[16];
+    fmtAgeSafe(ageOf(*t), age, sizeof(age));
+    snprintf(buf, sizeof(buf), "advert %s %s", L("h\xC3\xA1", "ago"), age);
+    if (!langEn) snprintf(buf, sizeof(buf), "advert h\xC3\xA1 %s", age);
+    else snprintf(buf, sizeof(buf), "advert %s ago", age);
+    txt(x0, y, buf, C_DIM, F_SMALL);
+    y += 13;
+    char p[40];
+    pathText(*t, p, sizeof(p), false);
+    snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s", typeName(t->type), p);
+    txt(x0, y, buf, C_DIM, F_SMALL);
+    y += 13;
+    txt(x0, y, moving ? L("cima = curso GPS", "up = GPS course") : L("cima = norte", "up = north"), C_FAINT, F_SMALL);
+  } else {
+    cv.fillCircle(cx, cy, 5, C_TEXT);
+    txt(x0, y + 4, t ? (!g.fix ? L("\xC3\x80 espera de GPS", "Waiting for GPS fix") : L("Sem posi\xC3\xA7\xC3\xA3o", "No position"))
+                     : L("Nenhum contacto escolhido", "No contact chosen"),
+        C_DIM, F_BODY);
+    txt(x0, y + 22, L("\xE2\x86\x91\xE2\x86\x93 escolhe um contacto", "\xE2\x86\x91\xE2\x86\x93 to pick a contact"), C_FAINT, F_SMALL);
+  }
+  gpsCard(x0, BOTTOM - 50);
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro;M|ver no mapa;OK|detalhes", "\xE2\x86\x91\xE2\x86\x93|other;M|on map;OK|details"));
+}
+
+static void handleNav(const InputEvent& ev) {
+  static uint32_t list[MAX_CONTACTS];
+  int n = navList(list, MAX_CONTACTS);
+  if (!n) return;
+  int cur = -1;
+  for (int i = 0; i < n; i++)
+    if (list[i] == focusKey) cur = i;
+  if (ev.kind == IN_UP) focusKey = list[cur <= 0 ? n - 1 : cur - 1];
+  else if (ev.kind == IN_DOWN) focusKey = list[cur < 0 || cur + 1 >= n ? 0 : cur + 1];
+  else if (ev.kind == IN_KEY && (ev.key == 'm' || ev.key == 'M')) tab = T_MAP;
+  else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && focusKey) showContact(focusKey);
+}
+
+// ── Repetidores e rooms ─────────────────────────────────────────────────────
+// Entrar com palavra-passe (ou como convidado, vazia), ver o estado do
+// repetidor (bateria, ruído, tráfego) e, nas rooms, ler e publicar.
+static uint32_t rptOrder[MAX_CONTACTS];
+static int rptN = 0;
+static char password[24] = "";
+
+static void refreshRepeaters() {
+  ContactInfo c;
+  rptN = 0;
+  // primeiro os repetidores, depois as rooms; cada grupo pelo mais recente
+  for (uint8_t type : {uint8_t(ADV_TYPE_REPEATER), uint8_t(ADV_TYPE_ROOM)}) {
+    const int first = rptN;
+    for (int i = 0; i < NODE.contactCount() && rptN < MAX_CONTACTS; i++)
+      if (NODE.contactAt(i, c) && c.type == type) rptOrder[rptN++] = mc::Node::keyOf(c.id.pub_key);
+    for (int i = first + 1; i < rptN; i++)
+      for (int j = i; j > first && ageOf(*NODE.contactByKey(rptOrder[j])) < ageOf(*NODE.contactByKey(rptOrder[j - 1])); j--)
+        std::swap(rptOrder[j], rptOrder[j - 1]);
+  }
+  if (rptSel >= rptN) rptSel = rptN ? rptN - 1 : 0;
+}
+
+static void sessionPill(int x, int y, const mc::Session* s, bool right = false) {
+  const char* t;
+  uint16_t fg, bg;
+  if (!s || s->state == mc::SS_NONE) { t = L("sem sess\xC3\xA3o", "no session"); fg = C_DIM; bg = C_LINE; }
+  else if (s->state == mc::SS_LOGGING_IN) { t = L("a entrar\xE2\x80\xA6", "logging in\xE2\x80\xA6"); fg = C_GOLD; bg = C_GOLD_D; }
+  else if (s->state == mc::SS_OK) { t = (s->perms & 1) ? "admin" : L("convidado", "guest"); fg = C_ACCENT; bg = C_ACCENT_D; }
+  else if (s->state == mc::SS_FAILED) { t = L("recusado", "refused"); fg = C_RED; bg = rgb(60, 24, 24); }
+  else { t = L("sem resposta", "no reply"); fg = C_ORANGE; bg = C_GOLD_D; }
+  int w = txtW(t, F_SMALL) + 12;
+  pill(right ? x - w : x, y, t, fg, bg);
+}
+
+static void fmtUptime(uint32_t s, char* out, size_t cap) {
+  if (s >= 86400) snprintf(out, cap, "%lud %luh", (unsigned long)(s / 86400), (unsigned long)(s % 86400 / 3600));
+  else if (s >= 3600) snprintf(out, cap, "%luh %lum", (unsigned long)(s / 3600), (unsigned long)(s % 3600 / 60));
+  else snprintf(out, cap, "%lum", (unsigned long)(s / 60));
+}
+
+static constexpr int RPT_MENU_N = 4;
+
+static void drawRepeaterDetail(ContactInfo& c) {
+  const uint32_t key = mc::Node::keyOf(c.id.pub_key);
+  const mc::Session* s = NODE.session(key);
+  char buf[96], f[96], a[48];
+  int y = TOP + 4;
+  cv.fillRoundRect(6, y, W - 12, 40, 8, C_PANEL);
+  keyBadge(14, y + 8, key, 40, 24, F_BOLD);
+  fit(c.name, W - 170, f, sizeof(f), F_BOLD);
+  txt(62, y + 5, f, C_TEXT, F_BOLD);
+  pathText(c, a, sizeof(a));
+  snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s", typeName(c.type), a);
+  if (s && s->hasStatus) {
+    char age[16];
+    fmtAge(millis() - s->statusMs, age, sizeof(age));
+    snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s %s", L("estado", "status"), age);
+  }
+  fit(buf, W - 150, f, sizeof(f), F_SMALL);
+  txt(62, y + 22, f, C_DIM, F_SMALL);
+  sessionPill(W - 14, y + 13, s, true);
+  y += 46;
+  if (s && s->hasStatus) {
+    const mc::RepeaterStats& st = s->st;
+    const int gw = (W - 16 - 2 * 6) / 3, gh = 46;
+    snprintf(buf, sizeof(buf), "%.2f V", st.batt_milli_volts / 1000.0f);
+    fmtUptime(st.total_up_time_secs, a, sizeof(a));
+    char sub[32];
+    snprintf(sub, sizeof(sub), "%s %s", L("ligado h\xC3\xA1", "up"), a);
+    kpi(8, y, gw, gh, L("Bateria", "Battery"), buf, sub, st.batt_milli_volts < 3500 ? C_RED : C_ACCENT);
+    snprintf(buf, sizeof(buf), "%d dBm", st.noise_floor);
+    snprintf(sub, sizeof(sub), "SNR %.1f \xC2\xB7 %d", st.last_snr / 4.0f, st.last_rssi);
+    kpi(8 + gw + 6, y, gw, gh, L("Ru\xC3\xAD" "do", "Noise floor"), buf, sub, C_CYAN);
+    fmtUptime(st.total_air_time_secs, a, sizeof(a));
+    snprintf(buf, sizeof(buf), "%s", a);
+    snprintf(sub, sizeof(sub), "%s %u", L("fila", "queue"), st.curr_tx_queue_len);
+    kpi(8 + 2 * (gw + 6), y, gw, gh, "Airtime TX", buf, sub, C_GOLD);
+    y += gh + 5;
+    cv.fillRoundRect(8, y, W - 16, 3 * 21 + 2, 7, C_PANEL);
+    snprintf(buf, sizeof(buf), "%lu / %lu", (unsigned long)st.n_packets_recv, (unsigned long)st.n_packets_sent);
+    kvRow(8, y + 1, W - 16, L("Pacotes RX / TX", "Packets RX / TX"), buf);
+    snprintf(buf, sizeof(buf), "%lu / %lu \xC2\xB7 %lu / %lu", (unsigned long)st.n_recv_flood, (unsigned long)st.n_recv_direct,
+             (unsigned long)st.n_sent_flood, (unsigned long)st.n_sent_direct);
+    kvRow(8, y + 22, W - 16, L("Inund./direto RX \xC2\xB7 TX", "Flood/direct RX \xC2\xB7 TX"), buf);
+    snprintf(buf, sizeof(buf), "%u / %u", st.n_flood_dups, st.n_direct_dups);
+    kvRow(8, y + 43, W - 16, L("Duplicados (inund. / direto)", "Duplicates (flood / direct)"), buf, C_TEXT, false);
+    y += 3 * 21 + 6;
+  } else {
+    cv.fillRoundRect(8, y, W - 16, 52, 7, C_PANEL);
+    txt(W / 2, y + 14, s && s->statusPending ? L("A pedir o estado\xE2\x80\xA6", "Requesting status\xE2\x80\xA6")
+                                             : L("Sem estado. Entra e pede o estado (S).", "No status yet. Log in, then S."),
+        C_DIM, F_BODY, textdatum_t::middle_center);
+    txt(W / 2, y + 34, L("Palavra-passe vazia = convidado (se o repetidor deixar)", "Empty password = guest (if allowed)"),
+        C_FAINT, F_SMALL, textdatum_t::middle_center);
+    y += 58;
+  }
+  // palavra-passe e acções
+  const int aw = (W - 12 - 3 * 5) / 4;
+  for (int i = 0; i < RPT_MENU_N; i++) {
+    int ax = 6 + i * (aw + 5);
+    bool sel = i == rptMenuSel;
+    cv.fillRoundRect(ax, y, aw, 21, 6, sel ? C_ACCENT_D : C_PANEL);
+    if (sel) cv.drawRoundRect(ax, y, aw, 21, 6, C_ACCENT);
+    const char* label = "";
+    switch (i) {
+      case 0: label = s && s->state == mc::SS_OK ? L("Reentrar", "Re-login") : L("Entrar", "Log in"); break;
+      case 1: label = L("Estado", "Status"); break;
+      case 2: label = c.type == ADV_TYPE_ROOM ? L("Abrir room", "Open room") : L("Repor rota", "Reset path"); break;
+      case 3: label = L("Sair", "Log out"); break;
+    }
+    fit(label, aw - 10, f, sizeof(f), F_SMALL);
+    txt(ax + aw / 2, y + 11, f, sel ? C_ACCENT : C_TEXT, F_SMALL, textdatum_t::middle_center);
+  }
+  if (pwEditing) {
+    const int py = BOTTOM - 24;
+    cv.fillRoundRect(6, py, W - 12, 21, 10, C_PANEL2);
+    cv.drawRoundRect(6, py, W - 12, 21, 10, C_ACCENT);
+    txt(16, py + 11, L("Palavra-passe:", "Password:"), C_DIM, F_SMALL, textdatum_t::middle_left);
+    char mask[32];
+    size_t n = strlen(password);
+    for (size_t i = 0; i < n && i < sizeof(mask) - 1; i++) mask[i] = '*';
+    mask[n < sizeof(mask) - 1 ? n : sizeof(mask) - 1] = 0;
+    int mx = 16 + txtW(L("Palavra-passe:", "Password:"), F_SMALL) + 8;
+    txt(mx, py + 11, mask, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    cv.fillRect(mx + txtW(mask, F_BOLD) + 1, py + 5, 2, 12, C_ACCENT);
+    drawHint(L("Enter|entrar;Del|apagar", "Enter|log in;Del|delete"));
+  } else {
+    drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|executar;S|estado;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|choose;OK|run;S|status;Del|back"));
+  }
+}
+
+static void drawRepeaters() {
+  refreshRepeaters();
+  if (rptDetail) {
+    ContactInfo* c = NODE.contactByKey(focusKey);
+    if (c && isServer(c->type)) { drawRepeaterDetail(*c); return; }
+    rptDetail = false;
+  }
+  char buf[96], f[96], a[48];
+  const int y0 = TOP + 2, RH = 31;
+  const int visible = (BOTTOM - y0) / RH;
+  keepVisible(rptSel, rptTop, visible);
+  if (!rptN) {
+    txt(W / 2, 96, L("Nenhum repetidor ou room ouvido.", "No repeaters or rooms heard."), C_DIM, F_BODY, textdatum_t::top_center);
+    txt(W / 2, 116, L("Aparecem quando se ouve o advert deles.", "They appear when their advert is heard."), C_FAINT, F_SMALL,
+        textdatum_t::top_center);
+  }
+  for (int i = 0; i < visible && rptTop + i < rptN; i++) {
+    const uint32_t key = rptOrder[rptTop + i];
+    ContactInfo* c = NODE.contactByKey(key);
+    if (!c) continue;
+    const mc::Session* s = NODE.session(key);
+    const int y = y0 + i * RH;
+    const bool sel = rptTop + i == rptSel;
+    if (sel) {
+      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
+    }
+    keyBadge(9, y + 7, key, 40, 17);
+    fit(c->name, W - 200, f, sizeof(f), F_BOLD);
+    txt(56, y + 4, f, C_TEXT, F_BOLD);
+    int tw = badge(56, y + 19, c->type == ADV_TYPE_ROOM ? "ROOM" : "RPT", typeColorD(c->type), 0, 11, typeColor(c->type), F_SMALLB) + 5;
+    pathText(*c, a, sizeof(a));
+    if (s && s->hasStatus) snprintf(buf, sizeof(buf), "%.2f V \xC2\xB7 %s", s->st.batt_milli_volts / 1000.0f, a);
+    else snprintf(buf, sizeof(buf), "%s", a);
+    fit(buf, W - 190 - tw, f, sizeof(f), F_SMALL);
+    txt(56 + tw, y + 18, f, C_DIM, F_SMALL);
+    sessionPill(W - 10, y + 3, s, true);
+    fmtAgeSafe(ageOf(*c), buf, sizeof(buf));
+    txt(W - 10, y + 23, buf, freshColor(ageOf(*c)), F_SMALL, textdatum_t::middle_right);
+    const mc::ContactExtra* x = NODE.extra(key);
+    if (x && x->heardMs) {
+      snprintf(a, sizeof(a), "%.1f dB", x->snr);
+      txt(W - 10 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(x->snr), F_SMALL, textdatum_t::middle_right);
+    }
+    const bool nextSel = rptTop + i + 1 == rptSel;
+    if (!sel && !nextSel && i + 1 < visible && rptTop + i + 1 < rptN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
+  }
+  scrollbar(rptTop, visible, rptN, y0, BOTTOM);
+  drawHint(L("OK|abrir;S|pedir estado;\xE2\x86\x90\xE2\x86\x92|separador", "OK|open;S|request status;\xE2\x86\x90\xE2\x86\x92|tab"));
+}
+
+static void rptAction(int a, ContactInfo& c) {
+  const uint32_t key = mc::Node::keyOf(c.id.pub_key);
+  switch (a) {
+    case 0: pwEditing = true; password[0] = 0; break;
+    case 1:
+      toast(NODE.requestStatus(key) ? L("Pedido de estado enviado", "Status requested") : L("Erro ao enviar", "Send error"));
+      break;
+    case 2:
+      if (c.type == ADV_TYPE_ROOM) {
+        ConvKey k;
+        k.kind = mc::CONV_ROOM;
+        k.key = key;
+        tab = T_MSGS;
+        openChat(k);
+      } else {
+        NODE.resetPath(key);
+        toast(L("Caminho esquecido", "Path reset"));
+      }
+      break;
+    case 3: NODE.logout(key); toast(L("Sess\xC3\xA3o terminada", "Logged out")); break;
+  }
+}
+
+static void handleRepeaters(const InputEvent& ev) {
+  refreshRepeaters();
+  if (rptDetail) {
+    ContactInfo* c = NODE.contactByKey(focusKey);
+    if (!c) { rptDetail = false; return; }
+    if (pwEditing) {
+      if (ev.kind == IN_KEY && ev.key == '\r') {
+        pwEditing = false;
+        toast(NODE.login(focusKey, password) ? L("A entrar\xE2\x80\xA6", "Logging in\xE2\x80\xA6") : L("Erro ao enviar", "Send error"));
+        memset(password, 0, sizeof(password));
+      } else if (ev.kind == IN_KEY && ev.key == 0x08) {
+        if (password[0]) password[strlen(password) - 1] = 0;
+        else pwEditing = false;
+      } else if (ev.kind == IN_KEY && strlen(password) + 1 < sizeof(password) && ev.key >= ' ') {
+        size_t n = strlen(password);
+        password[n] = ev.key;
+        password[n + 1] = 0;
+      }
+      return;
+    }
+    if (ev.kind == IN_UP) rptMenuSel = (rptMenuSel + RPT_MENU_N - 1) % RPT_MENU_N;
+    else if (ev.kind == IN_DOWN) rptMenuSel = (rptMenuSel + 1) % RPT_MENU_N;
+    else if (ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) rptAction(rptMenuSel, *c);
+    else if (ev.kind == IN_KEY && ev.key == 's') rptAction(1, *c);
+    else if (ev.kind == IN_KEY && ev.key == 0x08) rptDetail = false;
+    return;
+  }
+  if (ev.kind == IN_UP && rptSel > 0) rptSel--;
+  else if (ev.kind == IN_DOWN && rptSel + 1 < rptN) rptSel++;
+  else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && rptN) {
+    focusKey = rptOrder[rptSel];
+    rptDetail = true;
+    rptMenuSel = 0;
+  } else if (ev.kind == IN_KEY && ev.key == 's' && rptN) {
+    toast(NODE.requestStatus(rptOrder[rptSel]) ? L("Pedido de estado enviado", "Status requested") : L("Erro ao enviar", "Send error"));
+  }
+}
+
+// ── Métricas ────────────────────────────────────────────────────────────────
+static void drawMetrics() {
+  const mc::Metrics& m = NODE.metrics();
+  const uint32_t now = millis();
+  char buf[96], v[48], sub[48];
+  static const char* titlesPt[] = {"Vis\xC3\xA3o geral", "Qualidade RF e entrega", "Tr\xC3\xA1" "fego e repetidores"};
+  static const char* titlesEn[] = {"Overview", "RF quality & delivery", "Traffic & repeaters"};
+  txt(8, TOP + 10, (langEn ? titlesEn : titlesPt)[metricsPage], C_TEXT, F_BOLD, textdatum_t::middle_left);
+  int px = W - 8 - (METRICS_PAGES - 1) * 6 - 12;
+  for (int i = 0; i < METRICS_PAGES; i++) {
+    if (i == metricsPage) cv.fillRoundRect(px, TOP + 8, 9, 4, 2, C_ACCENT);
+    else cv.fillCircle(px + 1, TOP + 10, 1, C_FAINT);
+    px += i == metricsPage ? 12 : 6;
+  }
+  int y = TOP + 22;
+  const int CW = W - 16;
+  const int gw = (CW - 2 * 6) / 3, gh = 50;
+  switch (metricsPage) {
+    case 0: {
+      uint32_t lastHour = 0;
+      if (const mc::HourBucket* b = NODE.hour(now, 0)) lastHour = b->rx;
+      snprintf(v, sizeof(v), "%lu", (unsigned long)m.rxTotal);
+      snprintf(sub, sizeof(sub), "+%lu %s", (unsigned long)lastHour, L("esta hora", "this hour"));
+      kpi(8, y, gw, gh, L("Pacotes RX", "Packets RX"), v, sub, C_BLUE);
+      int heard = 0, total = NODE.contactCount();
+      ContactInfo c;
+      for (int i = 0; i < total; i++)
+        if (NODE.contactAt(i, c) && ageOf(c) < 3600000) heard++;
+      snprintf(v, sizeof(v), "%d", heard);
+      snprintf(sub, sizeof(sub), "%s %d", L("de", "of"), total);
+      kpi(8 + gw + 6, y, gw, gh, L("Ouvidos (1 h)", "Heard (1 h)"), v, sub, C_ACCENT);
+      snprintf(v, sizeof(v), "%.1f dB", m.avgSnr());
+      kpi(8 + 2 * (gw + 6), y, gw, gh, L("SNR m\xC3\xA9" "dio", "Avg SNR"), m.snrN ? v : "-",
+          m.avgSnr() < -10 ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
+      y += gh + 6;
+      const float up = now / 1000.0f;
+      snprintf(v, sizeof(v), "%.2f%%", up > 0 ? NODE.airTxMs() / 10.0f / up : 0);
+      snprintf(sub, sizeof(sub), "RX %.1f%%", up > 0 ? NODE.airRxMs() / 10.0f / up : 0);
+      kpi(8, y, gw, gh, "Airtime TX", v, sub, C_CYAN);
+      if (m.dmSent) {
+        snprintf(v, sizeof(v), "%lu%%", (unsigned long)(m.dmAcked * 100 / m.dmSent));
+        snprintf(sub, sizeof(sub), "%lu %s %lu", (unsigned long)m.dmAcked, L("de", "of"), (unsigned long)m.dmSent);
+      } else {
+        snprintf(v, sizeof(v), "-");
+        snprintf(sub, sizeof(sub), "%s", L("nenhuma enviada", "none sent"));
+      }
+      kpi(8 + gw + 6, y, gw, gh, L("DMs com ACK", "DMs ACKed"), v, sub, C_ACCENT);
+      if (m.chSent) {
+        snprintf(v, sizeof(v), "%lu%%", (unsigned long)(m.chHeard * 100 / m.chSent));
+        snprintf(sub, sizeof(sub), "%lu %s %lu", (unsigned long)m.chHeard, L("de", "of"), (unsigned long)m.chSent);
+      } else {
+        snprintf(v, sizeof(v), "-");
+        snprintf(sub, sizeof(sub), "%s", L("nenhuma enviada", "none sent"));
+      }
+      kpi(8 + 2 * (gw + 6), y, gw, gh, L("Canal com eco", "Channel echoed"), v, sub, C_PURPLE);
+      y += gh + 6;
+      float hrs[mc::HOURS];
+      float mx = 1;
+      for (int i = 0; i < mc::HOURS; i++) {
+        const mc::HourBucket* b = NODE.hour(now, mc::HOURS - 1 - i);
+        hrs[i] = b ? b->rx : 0;
+        mx = max(mx, hrs[i]);
+      }
+      chartCard(8, y, CW, BOTTOM - 5 - y, L("Pacotes por hora", "Packets per hour"), "24 h", hrs, mc::HOURS, mx, C_BLUE);
+      break;
+    }
+    case 1: {
+      const int hw = (CW - 6) / 2;
+      float s[16], r[10], h[8];
+      float ms = 1, mr = 1, mh = 1;
+      for (int i = 0; i < 16; i++) { s[i] = m.snrHist[i]; ms = max(ms, s[i]); }
+      for (int i = 0; i < 10; i++) { r[i] = m.rssiHist[i]; mr = max(mr, r[i]); }
+      for (int i = 0; i < 8; i++) { h[i] = m.hopsHist[i]; mh = max(mh, h[i]); }
+      chartCard(8, y, hw, 86, "SNR", "-20 \xE2\x80\xA6 +12 dB", s, 16, ms, C_ACCENT);
+      chartCard(8 + hw + 6, y, hw, 86, "RSSI", "-130 \xE2\x80\xA6 -30", r, 10, mr, C_BLUE);
+      y += 92;
+      chartCard(8, y, hw, BOTTOM - 5 - y, L("Saltos (inund.)", "Hops (flood)"), "0 \xE2\x80\xA6 7", h, 8, mh, C_GOLD);
+      const int x2 = 8 + hw + 6;
+      cv.fillRoundRect(x2, y, hw, BOTTOM - 5 - y, 7, C_PANEL);
+      txt(x2 + 8, y + 5, L("Lat\xC3\xAAncia do ACK", "ACK latency"), C_DIM, F_SMALL);
+      uint32_t avg, med, p90;
+      if (m.latency(avg, med, p90)) {
+        snprintf(v, sizeof(v), "%.1f s", med / 1000.0f);
+        txt(x2 + 8, y + 18, v, C_TEXT, F_TITLE);
+        snprintf(buf, sizeof(buf), "%s %.1f \xC2\xB7 p90 %.1f s", L("m\xC3\xA9" "dia", "avg"), avg / 1000.0f, p90 / 1000.0f);
+        txt(x2 + 8, y + 40, buf, C_DIM, F_SMALL);
+      } else {
+        txt(x2 + 8, y + 22, L("sem ACKs ainda", "no ACKs yet"), C_FAINT, F_SMALL);
+      }
+      snprintf(buf, sizeof(buf), "%s %lu \xC2\xB7 %s %lu", L("falhas", "failed"), (unsigned long)m.dmFailed,
+               L("rotas", "paths"), (unsigned long)m.pathUpdates);
+      txt(x2 + 8, y + 54, buf, C_FAINT, F_SMALL);
+      break;
+    }
+    case 2: {
+      // por tipo de pacote (RX)
+      const int hw = (CW - 6) / 2, ch = BOTTOM - 5 - y;
+      cv.fillRoundRect(8, y, hw, ch, 7, C_PANEL);
+      txt(16, y + 5, L("Tipos recebidos", "Types received"), C_DIM, F_SMALL);
+      uint32_t mx = 1;
+      for (int i = 0; i < 16; i++) mx = max(mx, m.rxByType[i]);
+      int yy = y + 21;
+      for (int t : {4, 5, 2, 3, 8, 0, 1, 7, 9, 6}) {
+        if (yy > y + ch - 14) break;
+        txt(16, yy + 5, mc::Node::typeName(uint8_t(t)), C_TEXT, F_SMALL, textdatum_t::middle_left);
+        const int bx = 16 + 62, bw = hw - 62 - 16 - 30;
+        int w = int(bw * float(m.rxByType[t]) / mx);
+        cv.fillRoundRect(bx, yy + 1, max(2, w), 8, 2, m.rxByType[t] ? C_BLUE : C_LINE);
+        snprintf(buf, sizeof(buf), "%lu", (unsigned long)m.rxByType[t]);
+        txt(8 + hw - 8, yy + 5, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+        yy += 15;
+      }
+      // repetidores que mais nos trazem pacotes (último salto)
+      const int x2 = 8 + hw + 6;
+      cv.fillRoundRect(x2, y, hw, ch, 7, C_PANEL);
+      txt(x2 + 8, y + 5, L("\xC3\x9Altimo salto", "Last hop"), C_DIM, F_SMALL);
+      uint8_t top[8];
+      int nt = 0;
+      bool used[256] = {false};
+      for (int k = 0; k < 7; k++) {
+        int best = -1;
+        for (int i = 0; i < 256; i++)
+          if (!used[i] && m.relayCount[i] && (best < 0 || m.relayCount[i] > m.relayCount[best])) best = i;
+        if (best < 0) break;
+        used[best] = true;
+        top[nt++] = uint8_t(best);
+      }
+      yy = y + 21;
+      for (int i = 0; i < nt; i++) {
+        const char* n = NODE.nameForHash(top[i]);
+        char s[12];
+        if (n) shortOf(n, s, sizeof(s));
+        else snprintf(s, sizeof(s), "%02x", top[i]);
+        badge(x2 + 8, yy - 1, s, n ? C_GOLD : C_LINE, 40, 13, n ? C_BG : C_TEXT, F_SMALLB);
+        const int bx = x2 + 54, bw = hw - 54 - 36;
+        int w = int(bw * float(m.relayCount[top[i]]) / m.relayCount[top[0]]);
+        cv.fillRoundRect(bx, yy + 1, max(2, w), 8, 2, C_GOLD);
+        snprintf(buf, sizeof(buf), "%u", m.relayCount[top[i]]);
+        txt(x2 + hw - 8, yy + 5, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+        yy += 17;
+      }
+      if (!nt) txt(x2 + 8, y + 26, L("nada retransmitido ainda", "nothing relayed yet"), C_FAINT, F_SMALL);
+      snprintf(buf, sizeof(buf), "dups %lu \xC2\xB7 TX %lu", (unsigned long)NODE.floodDups(), (unsigned long)m.txTotal);
+      txt(x2 + 8, y + ch - 14, buf, C_FAINT, F_SMALL);
+      break;
+    }
+  }
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|p\xC3\xA1gina;\xE2\x86\x90\xE2\x86\x92|separador", "\xE2\x86\x91\xE2\x86\x93|page;\xE2\x86\x90\xE2\x86\x92|tab"));
+}
+
+static void handleMetrics(const InputEvent& ev) {
+  if (ev.kind == IN_UP) metricsPage = (metricsPage + METRICS_PAGES - 1) % METRICS_PAGES;
+  else if (ev.kind == IN_DOWN || ev.kind == IN_CLICK) metricsPage = (metricsPage + 1) % METRICS_PAGES;
+}
+
+// ── Sniffer ─────────────────────────────────────────────────────────────────
+static uint16_t typeCol(uint8_t t) {
+  switch (t) {
+    case 4: return C_GOLD;     // ADVERT
+    case 2: return C_ACCENT;   // TXT_MSG
+    case 5: return C_CYAN;     // GRP_TXT
+    case 3: return C_BLUE;     // ACK
+    case 8: return C_PURPLE;   // PATH
+    default: return C_TEXT;
+  }
+}
+
+static void hashLabel(uint8_t h, char* out, size_t cap) {
+  if (h == NODE.self_id.pub_key[0]) { shortOf(NODE.name(), out, cap); return; }
+  const char* n = NODE.nameForHash(h);
+  if (n) shortOf(n, out, cap);
+  else snprintf(out, cap, "%02x", h);
+}
+
+static void drawSniffer() {
+  char buf[120], f[120];
+  const size_t n = NODE.logCount();
+  if (snifSel >= int(n)) snifSel = n ? int(n) - 1 : 0;
+  if (snifDetail && n) {
+    const mc::PacketLog& p = NODE.logAt(snifSel);
+    int y = TOP + 4;
+    cv.fillRoundRect(6, y, W - 12, 30, 7, C_PANEL);
+    badge(12, y + 7, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 28, 16);
+    txt(48, y + 15, mc::Node::typeName(p.type), typeCol(p.type), F_BOLD, textdatum_t::middle_left);
+    const char* route = p.route == 1 || p.route == 0 ? L("inunda\xC3\xA7\xC3\xA3o", "flood") : L("direto", "direct");
+    txt(W - 14, y + 15, route, C_DIM, F_SMALL, textdatum_t::middle_right);
+    y += 36;
+    cv.fillRoundRect(6, y, W - 12, 6 * 21 + 2, 7, C_PANEL);
+    char a[12], b[12];
+    if (p.src || p.dst) {
+      hashLabel(p.src, a, sizeof(a));
+      hashLabel(p.dst, b, sizeof(b));
+      if (p.type == 4) snprintf(buf, sizeof(buf), "%s", a);
+      else if (p.type == 5 || p.type == 6) snprintf(buf, sizeof(buf), "%s %02x", L("canal", "channel"), p.dst);
+      else snprintf(buf, sizeof(buf), "%s \xE2\x86\x92 %s", a, b);
+    } else {
+      snprintf(buf, sizeof(buf), "-");
+    }
+    kvRow(6, y + 1, W - 12, L("De / para (hash)", "From / to (hash)"), buf);
+    snprintf(buf, sizeof(buf), "%u bytes \xC2\xB7 %u %s", p.len, p.hops, L("saltos", "hops"));
+    kvRow(6, y + 22, W - 12, L("Tamanho", "Size"), buf);
+    size_t o = 0;
+    buf[0] = 0;
+    for (int i = 0; i < p.pathN && o + 12 < sizeof(buf); i++) {
+      char s[12];
+      hashLabel(p.path[i], s, sizeof(s));
+      o += snprintf(buf + o, sizeof(buf) - o, "%s%s", i ? " \xE2\x80\xBA " : "", s);
+    }
+    kvRow(6, y + 43, W - 12, L("Caminho", "Path"), p.pathN ? buf : "-");
+    if (!p.tx) snprintf(buf, sizeof(buf), "%.2f dB \xC2\xB7 %d dBm", p.snr, p.rssi);
+    else snprintf(buf, sizeof(buf), "-");
+    kvRow(6, y + 64, W - 12, "SNR / RSSI", buf, p.tx ? C_TEXT : snrColor(p.snr));
+    char clock[16];
+    fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
+    snprintf(buf, sizeof(buf), "%s%s", clock, p.dup ? L(" \xC2\xB7 eco nosso", " \xC2\xB7 our echo") : "");
+    kvRow(6, y + 85, W - 12, L("Hora", "Time"), buf);
+    fit(p.summary[0] ? p.summary : "-", W - 120, f, sizeof(f), F_BODY);
+    kvRow(6, y + 106, W - 12, L("Conte\xC3\xBA" "do", "Content"), f, C_CYAN, false);
+    drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro pacote;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|other packet;Del|back"));
+    return;
+  }
+  const int RH = 17, y0 = TOP + 2;
+  const int visible = (BOTTOM - y0) / RH;
+  int top = 0;
+  keepVisible(snifSel, top, visible);
+  for (int i = 0; i < visible && top + i < int(n); i++) {
+    const mc::PacketLog& p = NODE.logAt(top + i);
+    const int y = y0 + i * RH;
+    if (top + i == snifSel) cv.fillRoundRect(3, y, W - 9, RH, 5, C_PANEL2);
+    else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
+    char clock[16];
+    fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
+    txt(8, y + 9, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
+    badge(40, y + 2, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 22, 13, C_BG, F_SMALLB);
+    fit(mc::Node::typeName(p.type), 64, f, sizeof(f), F_SMALL);
+    txt(67, y + 9, f, p.dup ? C_FAINT : typeCol(p.type), F_SMALL, textdatum_t::middle_left);
+    txt(134, y + 9, p.route == 1 || p.route == 0 ? "F" : "D", C_FAINT, F_SMALLB, textdatum_t::middle_center);
+    if (!p.tx) {
+      snprintf(buf, sizeof(buf), "%.1f", p.snr);
+      txt(170, y + 9, buf, snrColor(p.snr), F_SMALL, textdatum_t::middle_right);
+      snprintf(buf, sizeof(buf), "%u", p.hops);
+      txt(184, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+    }
+    fit(p.summary, W - 200, f, sizeof(f), F_SMALL);
+    txt(192, y + 9, f, C_DIM, F_SMALL, textdatum_t::middle_left);
+  }
+  if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
+  scrollbar(top, visible, int(n), y0, BOTTOM);
+  drawHint(L("OK|detalhes;F|inunda\xC3\xA7\xC3\xA3o;D|direto", "OK|details;F|flood;D|direct"));
+}
+
+static void handleSniffer(const InputEvent& ev) {
+  if (snifDetail) {
+    if (ev.kind == IN_KEY && ev.key == 0x08) snifDetail = false;
+    else if (ev.kind == IN_UP && snifSel > 0) snifSel--;
+    else if (ev.kind == IN_DOWN) snifSel++;
+    return;
+  }
+  if (ev.kind == IN_UP && snifSel > 0) snifSel--;
+  else if (ev.kind == IN_DOWN && snifSel + 1 < int(NODE.logCount())) snifSel++;
+  else if (ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) snifDetail = NODE.logCount() > 0;
+}
+
+// ── Configuração ────────────────────────────────────────────────────────────
+enum CfgField {
+  CF_H_ID, CF_NAME, CF_KEY, CF_ADV_FLOOD, CF_ADV_ZERO,
+  CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST,
+  CF_H_CH, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + mc::CHANNELS * 2 - 1,
+  CF_H_NET, CF_AUTOADD, CF_DISCOVERED, CF_ADV_H, CF_GPS, CF_SHARE,
+  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_SDLOG,
+  CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
+  CF_COUNT
+};
+
+static bool isChField(int f) { return f >= CF_CH_FIRST && f <= CF_CH_LAST; }
+static int chOf(int f) { return (f - CF_CH_FIRST) / 2; }
+static bool chKeyRow(int f) { return (f - CF_CH_FIRST) % 2 == 1; }
+
+static const float BWS[] = {7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125, 250, 500};
+static constexpr int NBW = sizeof(BWS) / sizeof(BWS[0]);
+
+static void cfgGet(int i, FieldView& fv) {
+  mc::Config& c = mc::config();
+  fv.value[0] = 0;
+  fv.type = FT_ENUM;
+  auto yes = [&](bool b) { fv.type = FT_BOOL; snprintf(fv.value, sizeof(fv.value), "%s", b ? L("sim", "on") : L("n\xC3\xA3o", "off")); };
+  auto lab = [&](const char* pt, const char* en) { snprintf(fv.label, sizeof(fv.label), "%s", L(pt, en)); };
+  auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
+  switch (i) {
+    case CF_H_ID: fv.type = FT_HEADER; lab("Identidade", "Identity"); break;
+    case CF_NAME: fv.type = FT_TEXT; lab("Nome", "Name"); snprintf(fv.value, sizeof(fv.value), "%s", NODE.name()); break;
+    case CF_KEY: {
+      fv.type = FT_ACTION;
+      lab("Chave p\xC3\xBA" "blica", "Public key");
+      const uint8_t* k = NODE.self_id.pub_key;
+      snprintf(fv.value, sizeof(fv.value), "%02x%02x%02x%02x%02x%02x\xE2\x80\xA6", k[0], k[1], k[2], k[3], k[4], k[5]);
+      break;
+    }
+    case CF_ADV_FLOOD: fv.type = FT_ACTION; lab("Enviar advert (inunda\xC3\xA7\xC3\xA3o)", "Send advert (flood)"); break;
+    case CF_ADV_ZERO: fv.type = FT_ACTION; lab("Enviar advert (s\xC3\xB3 vizinhos)", "Send advert (zero hop)"); break;
+    case CF_H_RADIO: fv.type = FT_HEADER; lab("R\xC3\xA1" "dio", "Radio"); break;
+    case CF_PRESET: {
+      lab("Predefini\xC3\xA7\xC3\xA3o", "Preset");
+      const mc::RadioPreset* p = mc::presetAt(c.preset);
+      snprintf(fv.value, sizeof(fv.value), "%s", p ? p->name : L("Personalizado", "Custom"));
+      break;
+    }
+    case CF_FREQ: fv.type = FT_NUM; lab("Frequ\xC3\xAAncia", "Frequency"); snprintf(fv.value, sizeof(fv.value), "%.3f MHz", c.freqMHz); break;
+    case CF_BW: lab("Largura de banda", "Bandwidth"); snprintf(fv.value, sizeof(fv.value), "%g kHz", c.bwKHz); break;
+    case CF_SF: lab("Spreading factor", "Spreading factor"); num(c.sf); break;
+    case CF_CR: lab("Coding rate", "Coding rate"); snprintf(fv.value, sizeof(fv.value), "4/%u", c.cr); break;
+    case CF_POWER: lab("Pot\xC3\xAAncia TX", "TX power"); num(c.txPower, " dBm"); break;
+    case CF_BOOST: lab("RX boosted gain", "RX boosted gain"); yes(c.boostedGain); break;
+    case CF_H_CH: fv.type = FT_HEADER; lab("Canais (#nome = chave autom\xC3\xA1tica)", "Channels (#name = automatic key)"); break;
+    case CF_H_NET: fv.type = FT_HEADER; lab("Contactos e posi\xC3\xA7\xC3\xA3o", "Contacts & position"); break;
+    case CF_AUTOADD: lab("Adicionar ao ouvir advert", "Add on advert"); yes(c.autoAdd); break;
+    case CF_DISCOVERED: {
+      fv.type = FT_ACTION;
+      lab("Adicionar descobertos", "Add discovered");
+      snprintf(fv.value, sizeof(fv.value), "%d %s", NODE.discoveredCount(), L("\xC3\xA0 espera", "waiting"));
+      break;
+    }
+    case CF_ADV_H: lab("Advert a cada (h, 0 = n\xC3\xA3o)", "Advert every (h, 0 = off)"); num(c.advertHours); break;
+    case CF_GPS: lab("GPS", "GPS"); yes(c.gpsEnabled); break;
+    case CF_SHARE: lab("Posi\xC3\xA7\xC3\xA3o no advert", "Position in advert"); yes(c.shareLocation); break;
+    case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
+    case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
+    case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
+    case CF_DST: lab("Hora de ver\xC3\xA3o UE", "EU summer time"); yes(c.euDst); break;
+    case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
+    case CF_SCREEN: lab("Desligar ecr\xC3\xA3 (s, 0 = nunca)", "Screen off (s, 0 = never)"); num(c.screenOffS); break;
+    case CF_SDLOG: lab("Registo CSV no cart\xC3\xA3o", "CSV log on SD"); yes(c.sdLog); break;
+    case CF_H_ACT: fv.type = FT_HEADER; lab("A\xC3\xA7\xC3\xB5" "es", "Actions"); break;
+    case CF_SAVE: fv.type = FT_ACTION; lab("Guardar e aplicar", "Save & apply");
+      snprintf(fv.value, sizeof(fv.value), "%s", cfgDirty ? L("altera\xC3\xA7\xC3\xB5" "es por guardar", "unsaved changes") : ""); break;
+    case CF_SAVE_CONTACTS: fv.type = FT_ACTION; lab("Guardar contactos no SD", "Save contacts to SD");
+      snprintf(fv.value, sizeof(fv.value), "%s", MD_SD_DIR "/contacts.bin"); break;
+    case CF_RESET: fv.type = FT_ACTION; lab("Repor valores por defeito", "Factory defaults"); break;
+    case CF_REBOOT: fv.type = FT_ACTION; lab("Reiniciar", "Reboot"); break;
+    case CF_LAUNCHER: fv.type = FT_ACTION; lab("Voltar ao Launcher", "Back to Launcher"); break;
+    default:
+      if (!isChField(i)) break;
+      {
+        const int ch = chOf(i);
+        const mc::ChannelCfg& cc = c.channel[ch];
+        if (!chKeyRow(i)) {
+          fv.type = FT_TEXT;
+          snprintf(fv.label, sizeof(fv.label), "%s %d", L("Canal", "Channel"), ch);
+          fv.on = cc.enabled ? 1 : 0;
+          snprintf(fv.value, sizeof(fv.value), "%s", cc.enabled && cc.name[0] ? cc.name : L("(desligado)", "(off)"));
+        } else {
+          fv.type = FT_TEXT;
+          snprintf(fv.label, sizeof(fv.label), "  %s", L("chave", "key"));
+          if (!cc.enabled) snprintf(fv.value, sizeof(fv.value), "-");
+          else if (cc.name[0] == '#') snprintf(fv.value, sizeof(fv.value), "%s", L("(do nome)", "(from name)"));
+          else mc::base64Encode(cc.secret, 16, fv.value, sizeof(fv.value));
+        }
+      }
+      break;
+  }
+}
+
+template <typename T>
+static void clampAdd(T& v, int delta, int lo, int hi) {
+  int x = int(v) + delta;
+  v = T(x < lo ? lo : x > hi ? hi : x);
+}
+
+static void cfgCommitEdit() {
+  mc::Config& c = mc::config();
+  switch (cfgSel) {
+    case CF_NAME: snprintf(c.name, sizeof(c.name), "%s", editBuf); break;
+    case CF_FREQ: {
+      float f = float(atof(editBuf));
+      if (f < 150 || f > 960) { toast(L("Frequ\xC3\xAAncia inv\xC3\xA1lida", "Invalid frequency")); return; }
+      c.freqMHz = f;
+      c.preset = uint8_t(mc::presetCount());
+      break;
+    }
+    default:
+      if (!isChField(cfgSel)) break;
+      {
+        mc::ChannelCfg& ch = c.channel[chOf(cfgSel)];
+        if (!chKeyRow(cfgSel)) {
+          if (!editBuf[0]) { ch.enabled = false; ch.name[0] = 0; break; }
+          snprintf(ch.name, sizeof(ch.name), "%s", editBuf);
+          ch.enabled = true;
+          if (ch.name[0] == '#') mc::hashtagKey(ch.name, ch.secret);
+          else if (!strcmp(ch.name, "Public") && chOf(cfgSel) == 0) mc::base64Decode("izOH6cXN6mrJ5e26oRXNcg==", ch.secret, 16);
+          else {
+            bool zero = true;
+            for (uint8_t b : ch.secret) zero &= b == 0;
+            if (zero)  // canal privado novo: chave aleatória (partilha-a à parte)
+              for (int k = 0; k < 16; k += 4) { uint32_t r = platform::random32(); memcpy(&ch.secret[k], &r, 4); }
+          }
+        } else {
+          uint8_t key[32];
+          size_t n = mc::base64Decode(editBuf, key, sizeof(key));
+          if (n != 16) { toast(L("Chave inv\xC3\xA1lida: 16 bytes em Base64", "Invalid key: 16 bytes Base64")); return; }
+          memcpy(ch.secret, key, 16);
+        }
+      }
+      break;
+  }
+  cfgDirty = true;
+}
+
+static void setPreset(int i) {
+  mc::Config& c = mc::config();
+  c.preset = uint8_t(i);
+  const mc::RadioPreset* p = mc::presetAt(i);
+  if (!p) return;
+  c.freqMHz = p->freqMHz;
+  c.bwKHz = p->bwKHz;
+  c.sf = p->sf;
+  c.cr = p->cr;
+}
+
+static void handleConfig(const InputEvent& ev) {
+  mc::Config& c = mc::config();
+  if (editing) {
+    if (ev.kind == IN_KEY && ev.key == '\r') { cfgCommitEdit(); editing = false; }
+    else if (ev.kind == IN_KEY && ev.key == 0x08) backspaceUtf8(editBuf);
+    else if (ev.kind == IN_KEY) appendKey(editBuf, sizeof(editBuf), ev.key, 31);
+    else if (ev.kind == IN_CLICK) cycleAccent(editBuf, sizeof(editBuf));
+    return;
+  }
+  FieldView fv;
+  auto step = [&](int dir) {
+    int s = cfgSel;
+    do { s += dir; } while (s > 0 && s < CF_COUNT && (cfgGet(s, fv), fv.type == FT_HEADER));
+    if (s >= 1 && s < CF_COUNT) cfgSel = s;
+  };
+  if (ev.kind == IN_UP) { step(-1); return; }
+  if (ev.kind == IN_DOWN) { step(1); return; }
+  const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
+  const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
+  if (!delta && !click) return;
+  bool changed = true;
+  auto custom = [&]() { c.preset = uint8_t(mc::presetCount()); };
+  switch (cfgSel) {
+    case CF_NAME:
+      if (!click) return;
+      editing = true;
+      snprintf(editBuf, sizeof(editBuf), "%s", NODE.name());
+      changed = false;
+      break;
+    case CF_KEY: {
+      if (!click) return;
+      char hex[72];
+      for (int k = 0; k < 32; k++) snprintf(hex + k * 2, 3, "%02x", NODE.self_id.pub_key[k]);
+      toast(hex);
+      changed = false;
+      break;
+    }
+    case CF_ADV_FLOOD:
+      if (!click) return;
+      toast(NODE.advertise(true) ? L("Advert enviado", "Advert sent") : L("Erro", "Error"));
+      changed = false;
+      break;
+    case CF_ADV_ZERO:
+      if (!click) return;
+      toast(NODE.advertise(false) ? L("Advert enviado", "Advert sent") : L("Erro", "Error"));
+      changed = false;
+      break;
+    case CF_PRESET: {
+      int n = mc::presetCount() + 1;
+      int i = (int(c.preset) + delta + n) % n;
+      if (i < mc::presetCount()) setPreset(i);
+      else c.preset = uint8_t(i);
+      break;
+    }
+    case CF_FREQ:
+      if (ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) {
+        editing = true;
+        snprintf(editBuf, sizeof(editBuf), "%.3f", c.freqMHz);
+        changed = false;
+        break;
+      }
+      c.freqMHz += delta * 0.025f;
+      custom();
+      break;
+    case CF_BW: {
+      int i = 0;
+      for (int k = 0; k < NBW; k++)
+        if (fabsf(BWS[k] - c.bwKHz) < 0.05f) i = k;
+      c.bwKHz = BWS[(i + delta + NBW) % NBW];
+      custom();
+      break;
+    }
+    case CF_SF: clampAdd(c.sf, delta, 5, 12); custom(); break;
+    case CF_CR: clampAdd(c.cr, delta, 5, 8); custom(); break;
+    case CF_POWER: clampAdd(c.txPower, delta, -9, 22); break;
+    case CF_BOOST: c.boostedGain = !c.boostedGain; break;
+    case CF_AUTOADD: c.autoAdd = !c.autoAdd; break;
+    case CF_DISCOVERED: {
+      if (!click) return;
+      int added = 0;
+      while (NODE.discoveredCount() && NODE.addDiscovered(0)) added++;
+      if (added && D.saveContacts) D.saveContacts();
+      char t[48];
+      snprintf(t, sizeof(t), "%d %s", added, L("contactos adicionados", "contacts added"));
+      toast(t);
+      changed = false;
+      break;
+    }
+    case CF_ADV_H: clampAdd(c.advertHours, delta, 0, 48); break;
+    case CF_GPS: c.gpsEnabled = !c.gpsEnabled; break;
+    case CF_SHARE: c.shareLocation = !c.shareLocation; break;
+    case CF_LANG: c.lang = c.lang ? 0 : 1; break;
+    case CF_TZ: clampAdd(c.tzMin, delta * 30, -720, 840); break;
+    case CF_DST: c.euDst = !c.euDst; break;
+    case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
+    case CF_SCREEN: clampAdd(c.screenOffS, delta * 30, 0, 3600); break;
+    case CF_SDLOG: c.sdLog = !c.sdLog; break;
+    case CF_SAVE:
+      if (!click) return;
+      D.applyConfig();
+      cfgDirty = false;
+      toast(L("Guardado e aplicado", "Saved and applied"));
+      changed = false;
+      break;
+    case CF_SAVE_CONTACTS:
+      if (!click) return;
+      if (D.saveContacts) D.saveContacts();
+      toast(D.sdOk() ? L("Contactos guardados", "Contacts saved") : L("Sem cart\xC3\xA3o SD", "No SD card"));
+      changed = false;
+      break;
+    case CF_RESET:
+      if (!click) return;
+      mc::defaults(c);
+      D.applyConfig();
+      toast(L("Valores por defeito (a identidade mant\xC3\xA9m-se)", "Defaults restored (identity kept)"));
+      changed = false;
+      break;
+    case CF_REBOOT:
+      if (!click) return;
+      D.reboot();
+      return;
+    case CF_LAUNCHER:
+      if (!click) return;
+      if (!D.rebootToLauncher()) toast(L("Launcher n\xC3\xA3o encontrado", "Launcher not found"));
+      return;
+    default:
+      if (!isChField(cfgSel)) { changed = false; break; }
+      {
+        mc::ChannelCfg& ch = c.channel[chOf(cfgSel)];
+        if (!chKeyRow(cfgSel) && !click) {  // ← → liga e desliga
+          if (ch.name[0]) ch.enabled = !ch.enabled;
+          break;
+        }
+        if (!click) return;
+        if (chKeyRow(cfgSel) && (!ch.enabled || ch.name[0] == '#')) return;
+        editing = true;
+        cfgGet(cfgSel, fv);
+        if (fv.value[0] == '(') editBuf[0] = 0;
+        else snprintf(editBuf, sizeof(editBuf), "%s", fv.value);
+        changed = false;
+      }
+  }
+  if (changed) cfgDirty = true;
+}
+
+static void drawConfig() {
+  drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
+  drawHint(editing ? L("Enter|confirmar;Del|apagar;OK|acento", "Enter|confirm;Del|delete;OK|accent")
+                   : L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|editar;no fim: Guardar e aplicar",
+                       "\xE2\x86\x90\xE2\x86\x92|change;OK|edit;then Save & apply"));
+}
+
+// ── ciclo ───────────────────────────────────────────────────────────────────
+static bool textEntryActive() { return editing || pwEditing || (tab == T_MSGS && inChat); }
+
+static bool arrowsChangeValues() {
+  if (editing) return true;
+  if (tab == T_CONFIG) {
+    FieldView fv;
+    cfgGet(cfgSel, fv);
+    return fv.type == FT_NUM || fv.type == FT_ENUM || (isChField(cfgSel) && !chKeyRow(cfgSel));
+  }
+  return false;
+}
+
+void handle(const InputEvent& ev) {
+  if (ev.kind == IN_NONE) return;
+  langEn = mc::config().lang;
+  if (!screenOn) {
+    screenOn = true;
+    backlightSet(mc::config().brightness);
+    dirty = true;
+    return;
+  }
+  dirty = true;
+  if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !pwEditing &&
+      !(tab == T_MSGS && inChat && compose[0])) {
+    int d = ev.kind == IN_RIGHT ? 1 : -1;
+    tab = Tab((tab + d + T_COUNT) % T_COUNT);
+    conDetail = snifDetail = false;
+    return;
+  }
+  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key <= '8') {
+    tab = Tab(ev.key - '1');
+    conDetail = snifDetail = false;
+    return;
+  }
+  switch (tab) {
+    case T_CONTACTS: handleContacts(ev); break;
+    case T_MSGS: handleMsgs(ev); break;
+    case T_MAP: handleMap(ev); break;
+    case T_NAV: handleNav(ev); break;
+    case T_REPEATERS: handleRepeaters(ev); break;
+    case T_METRICS: handleMetrics(ev); break;
+    case T_SNIFFER: handleSniffer(ev); break;
+    case T_CONFIG: handleConfig(ev); break;
+    default: break;
+  }
+}
+
+static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastContactsVersion = 0;
+
+void loop() {
+  const uint32_t now = millis();
+  const mc::Config& c = mc::config();
+  langEn = c.lang;
+  if (screenOn && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
+    screenOn = false;
+    backlightSet(0);
+  }
+  if (NODE.messagesVersion() != lastMsgsVersion) {
+    lastMsgsVersion = NODE.messagesVersion();
+    dirty = true;
+    if (!screenOn && NODE.unreadTotal()) {
+      screenOn = true;
+      backlightSet(c.brightness);
+    }
+    if (tab == T_MSGS && inChat) NODE.markRead(chatKey);
+  }
+  if (NODE.logVersion() != lastLogVersion) {
+    lastLogVersion = NODE.logVersion();
+    if (tab != T_MSGS) dirty = true;
+  }
+  if (NODE.contactsVersion() != lastContactsVersion) { lastContactsVersion = NODE.contactsVersion(); dirty = true; }
+  if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
+  if (!screenOn) return;
+  if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
+  dirty = false;
+  lastDraw = now;
+  cv.fillScreen(C_BG);
+  switch (tab) {
+    case T_CONTACTS: drawContacts(); break;
+    case T_MSGS: inChat ? drawChat() : drawConvList(); break;
+    case T_MAP: drawMap(); break;
+    case T_NAV: drawNav(); break;
+    case T_REPEATERS: drawRepeaters(); break;
+    case T_METRICS: drawMetrics(); break;
+    case T_SNIFFER: drawSniffer(); break;
+    case T_CONFIG: drawConfig(); break;
+    default: break;
+  }
+  drawTopBar();
+  drawToast();
+  cv.pushSprite(0, 0);
+}
+
+void splash(const char* line) {
+  langEn = mc::config().lang;
+  ui::splash("MeshCore", C_MC, MESHDECK_VERSION, line);
+}
+
+void begin(const McDeps& deps) {
+  D = deps;
+  langEn = mc::config().lang;
+  initDisplay(mc::config().brightness);
+}
+
+}  // namespace ui

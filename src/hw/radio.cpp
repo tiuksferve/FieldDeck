@@ -14,49 +14,58 @@ static void IRAM_ATTR onDio1() {
   if (!g_txActive) g_irq = true;
 }
 
-bool LoRaRadio::begin(float freqMHz, const mesh::Preset& p, int8_t powerDbm, bool boostedGain) {
-  err_ = g_lora.begin(freqMHz, p.bwKHz, p.sf, p.cr, mesh::SYNC_WORD, powerDbm, mesh::PREAMBLE_LEN, LORA_TCXO_V, false);
+bool LoRaRadio::begin(const LoRaParams& p) {
+  err_ = g_lora.begin(p.freqMHz, p.bwKHz, p.sf, p.cr, p.syncWord, p.powerDbm, p.preamble, LORA_TCXO_V, false);
   if (err_ != RADIOLIB_ERR_NONE) {
     ok_ = false;
     return false;
   }
   g_lora.setDio2AsRfSwitch(true);
   g_lora.setCurrentLimit(140);
-  g_lora.setCRC(2);  // CRC de 2 bytes, como o firmware
-  g_lora.setRxBoostedGainMode(boostedGain);
+  g_lora.setCRC(2);  // CRC de 2 bytes, como os dois firmwares
+  g_lora.setRxBoostedGainMode(p.boostedGain);
   g_lora.setPacketReceivedAction(onDio1);
   err_ = g_lora.startReceive();
   ok_ = err_ == RADIOLIB_ERR_NONE;
   return ok_;
 }
 
-bool LoRaRadio::reconfigure(float freqMHz, const mesh::Preset& p, int8_t powerDbm, bool boostedGain) {
-  if (!ok_) return begin(freqMHz, p, powerDbm, boostedGain);
+bool LoRaRadio::reconfigure(const LoRaParams& p) {
+  if (!ok_) return begin(p);
   g_lora.standby();
-  bool good = g_lora.setFrequency(freqMHz) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(p.bwKHz) == RADIOLIB_ERR_NONE &&
+  bool good = g_lora.setFrequency(p.freqMHz) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(p.bwKHz) == RADIOLIB_ERR_NONE &&
               g_lora.setSpreadingFactor(p.sf) == RADIOLIB_ERR_NONE && g_lora.setCodingRate(p.cr) == RADIOLIB_ERR_NONE &&
-              g_lora.setOutputPower(powerDbm) == RADIOLIB_ERR_NONE;
-  g_lora.setRxBoostedGainMode(boostedGain);
+              g_lora.setSyncWord(p.syncWord) == RADIOLIB_ERR_NONE && g_lora.setOutputPower(p.powerDbm) == RADIOLIB_ERR_NONE;
+  g_lora.setRxBoostedGainMode(p.boostedGain);
   g_irq = false;
   err_ = g_lora.startReceive();
   return good && err_ == RADIOLIB_ERR_NONE;
 }
 
-void LoRaRadio::poll(RxFn fn) {
-  if (!ok_ || !g_irq) return;
+bool LoRaRadio::receive(uint8_t* buf, size_t& len, float& snr, int16_t& rssi, size_t minLen) {
+  if (!ok_ || !g_irq) return false;
   g_irq = false;
   busySinceMs_ = 0;
-  uint8_t buf[256];
-  size_t len = g_lora.getPacketLength();
+  len = g_lora.getPacketLength();
   int16_t st = len > 0 && len <= 255 ? g_lora.readData(buf, len) : RADIOLIB_ERR_PACKET_TOO_LONG;
-  float snr = g_lora.getSNR();
-  int16_t rssi = int16_t(g_lora.getRSSI());
+  snr = g_lora.getSNR();
+  rssi = int16_t(g_lora.getRSSI());
   g_lora.startReceive();
-  if (st == RADIOLIB_ERR_CRC_MISMATCH) { crc_++; return; }
-  if (st != RADIOLIB_ERR_NONE || len < mesh::HEADER_LEN) return;
+  if (st == RADIOLIB_ERR_CRC_MISMATCH) { crc_++; return false; }
+  if (st != RADIOLIB_ERR_NONE || len < minLen) return false;
   rx_++;
-  fn(buf, len, snr, rssi);
+  return true;
 }
+
+void LoRaRadio::poll(RxFn fn, size_t minLen) {
+  uint8_t buf[256];
+  size_t len;
+  float snr;
+  int16_t rssi;
+  if (receive(buf, len, snr, rssi, minLen)) fn(buf, len, snr, rssi);
+}
+
+uint32_t LoRaRadio::airtimeMs(size_t len) { return ok_ ? uint32_t(g_lora.getTimeOnAir(len) / 1000) : 0; }
 
 bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
   if (!ok_) return false;

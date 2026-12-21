@@ -6,7 +6,7 @@ SRC = $(PROTO) ../../src/mesh/router.cpp ../../src/app/automations.cpp ../../src
       ../../src/app/messages.cpp ../../src/app/metrics.cpp
 PY ?= $(HOME)/.venvs/pio/bin/python
 
-all: meshtool unit_tests
+all: meshtool unit_tests mc_tests
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -17,9 +17,10 @@ unit_tests: unit_tests.cpp $(SRC) $(wildcard ../../src/*/*.h)
 test: all
 	ASAN_OPTIONS=detect_leaks=0 ./unit_tests
 	$(PY) -I test_interop.py
+	ASAN_OPTIONS=detect_leaks=0 ./mc_tests
 
 clean:
-	rm -f meshtool unit_tests sim/screenshots sim/lgfx_c.a
+	rm -f meshtool unit_tests mc_tests sim/screenshots sim/screenshots_mc sim/lgfx_c.a mc_c.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -38,3 +39,28 @@ sim/screenshots: sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(wildcard ../..
 
 screenshots: sim/screenshots
 	cd sim && rm -rf out && ./screenshots
+
+# MeshCore: o código oficial (lib/MeshCore) + a nossa app (src/mc) no Linux.
+MCLIB = ../../lib/MeshCore/src
+CRYPTO = ../../.pio/libdeps/tdeck-meshcore/Crypto
+B64 = ../../.pio/libdeps/tdeck-meshcore/base64/src
+MC_SRC = $(wildcard $(MCLIB)/*.cpp) $(wildcard $(MCLIB)/helpers/*.cpp) ../../src/mc/mc_node.cpp ../../src/mc/mc_config.cpp \
+         $(filter-out $(CRYPTO)/RNG.cpp $(CRYPTO)/NoiseSource.cpp $(CRYPTO)/AESEsp32.cpp,$(wildcard $(CRYPTO)/*.cpp))
+MCDEFS = -include sim/stub/mc_compat.h -DMD_MESHCORE -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
+MCINC = -Isim/stub -I../../src -I$(MCLIB) -I../../lib/ed25519/src -I$(CRYPTO) -I$(B64)
+
+mc_c.a: $(wildcard ../../lib/ed25519/src/*.c)
+	mkdir -p obj_ed && cd obj_ed && $(CC) -O1 -w -c $(addprefix ../,$(wildcard ../../lib/ed25519/src/*.c))
+	ar rcs $@ obj_ed/*.o && rm -rf obj_ed
+
+mc_tests: mc_tests.cpp mc_sim.h $(MC_SRC) $(wildcard ../../src/mc/*.h) mc_c.a sim/stub/rng_stub.cpp
+	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MCDEFS) $(MCINC) -o $@ mc_tests.cpp $(MC_SRC) sim/stub/rng_stub.cpp mc_c.a
+
+# Capturas da interface MeshCore (rede simulada com o código oficial do MeshCore).
+sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/kit.h $(MC_SRC) \
+                    $(wildcard ../../src/mc/*.h) sim/lgfx_c.a mc_c.a
+	$(CXX) $(SIMFLAGS) $(MCDEFS) $(MCINC) -o $@ sim/screenshots_mc.cpp $(MC_SRC) sim/stub/rng_stub.cpp \
+	  $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread
+
+screenshots-mc: sim/screenshots_mc
+	cd sim && rm -rf out-mc && ./screenshots_mc

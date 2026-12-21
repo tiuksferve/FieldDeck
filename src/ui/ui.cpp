@@ -5,87 +5,11 @@
 // ↑ ↓ escolhe, clique abre/confirma, Backspace volta atrás.
 #include "ui/ui.h"
 
-#include <Arduino.h>
-#include <math.h>
-#include <stdio.h>
-#include <string.h>
-#include <time.h>
-
-#include <functional>
-
 #include "app/config.h"
-#include "app/platform.h"
-#include "hw/gps.h"
-#include "hw/power.h"
-#include "hw/storage.h"
-#include "ui/display.h"
-#include "ui/fonts/inter_10.h"
-#include "ui/fonts/inter_12.h"
-#include "ui/fonts/interb_10.h"
-#include "ui/fonts/interb_12.h"
-#include "ui/fonts/interb_16.h"
-#include "ui/fonts/interb_34.h"
+#include "ui/kit.h"
 
 namespace ui {
 
-// ── aparência ───────────────────────────────────────────────────────────────
-// Modo escuro, superfícies em camadas e o verde Meshtastic como destaque.
-static constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
-  return uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-}
-static constexpr uint16_t C_BG = rgb(13, 16, 21);
-static constexpr uint16_t C_PANEL = rgb(22, 27, 34);    // superfície (cartões, barras)
-static constexpr uint16_t C_PANEL2 = rgb(30, 37, 47);   // superfície elevada (seleção)
-static constexpr uint16_t C_LINE = rgb(41, 49, 61);     // divisórias
-static constexpr uint16_t C_TEXT = rgb(232, 235, 240);
-static constexpr uint16_t C_DIM = rgb(139, 149, 165);
-static constexpr uint16_t C_FAINT = rgb(90, 100, 116);
-static constexpr uint16_t C_ACCENT = rgb(103, 234, 148);  // verde Meshtastic
-static constexpr uint16_t C_ACCENT_D = rgb(31, 59, 43);
-static constexpr uint16_t C_BLUE = rgb(74, 163, 255);
-static constexpr uint16_t C_BLUE_D = rgb(27, 51, 80);
-static constexpr uint16_t C_GOLD = rgb(245, 197, 66);
-static constexpr uint16_t C_GOLD_D = rgb(58, 46, 18);
-static constexpr uint16_t C_RED = rgb(255, 92, 92);
-static constexpr uint16_t C_ORANGE = rgb(255, 169, 77);
-static constexpr uint16_t C_CYAN = rgb(77, 216, 230);
-static constexpr uint16_t C_PURPLE = rgb(180, 140, 255);
-static constexpr uint16_t C_SEL = C_PANEL2;
-static constexpr uint16_t C_MINE = C_BLUE_D;
-
-// Inter (SIL OFL) em VLW suavizado, gerado por tools/mkvlw.py.
-static lgfx::VLWfont vR10, vR12, vB10, vB12, vB16, vB34;
-static lgfx::PointerWrapper pR10, pR12, pB10, pB12, pB16, pB34;
-static const lgfx::IFont* const F_SMALL = &vR10;
-static const lgfx::IFont* const F_BODY = &vR12;
-static const lgfx::IFont* const F_SMALLB = &vB10;
-static const lgfx::IFont* const F_BOLD = &vB12;
-static const lgfx::IFont* const F_TITLE = &vB16;
-static const lgfx::IFont* const F_BIG = &vB34;
-
-static void loadFonts() {
-  pR10.set(inter_10, sizeof(inter_10));
-  pR12.set(inter_12, sizeof(inter_12));
-  pB10.set(interb_10, sizeof(interb_10));
-  pB12.set(interb_12, sizeof(interb_12));
-  pB16.set(interb_16, sizeof(interb_16));
-  pB34.set(interb_34, sizeof(interb_34));
-  vR10.loadFont(&pR10);
-  vR12.loadFont(&pR12);
-  vB10.loadFont(&pB10);
-  vB12.loadFont(&pB12);
-  vB16.loadFont(&pB16);
-  vB34.loadFont(&pB34);
-}
-
-static constexpr int W = TFT_W, H = TFT_H;
-static constexpr int TOP = 23, BOTTOM = H - 18;  // área útil: TOP … BOTTOM
-static constexpr int ROW = 16;
-
-#define L(pt, en) (config::get().lang ? (en) : (pt))
-
-static LGFX_TDeck tft;
-static LGFX_Sprite cv(&tft);
 static Deps D;
 
 enum Tab : uint8_t { T_NODES, T_MSGS, T_MAP, T_NAV, T_TRACE, T_METRICS, T_BOT, T_SNIFFER, T_CONFIG, T_COUNT };
@@ -102,8 +26,6 @@ static Tab tab = T_NODES;
 static bool dirty = true;
 static uint32_t lastDraw = 0;
 static bool screenOn = true;
-static char toastText[64] = "";
-static uint32_t toastUntil = 0;
 static uint32_t focusNode = 0;  // nó escolhido: navegação, traceroute, mapa
 
 // Nós
@@ -133,52 +55,10 @@ static constexpr int METRICS_PAGES = 8;
 // Automações / Configuração / Sniffer
 static int botSel = 0, botTop = 0;
 static int cfgSel = 0, cfgTop = 0;
-static bool editing = false;
-static char editBuf[AUTO_TPL_LEN + 30] = "";
 static int snifSel = 0;
 static bool snifDetail = false;
 
 // ── utilidades ──────────────────────────────────────────────────────────────
-
-static uint32_t localEpoch() {
-  uint32_t e = platform::epoch();
-  return e ? e + platform::tzOffsetMin() * 60 : 0;
-}
-
-static void fmtClock(uint32_t localEp, char* out, size_t cap, bool withDate = false) {
-  if (!localEp) { snprintf(out, cap, "--:--"); return; }
-  time_t t = time_t(localEp);
-  struct tm tmv;
-  gmtime_r(&t, &tmv);
-  strftime(out, cap, withDate ? "%d/%m %H:%M" : "%H:%M", &tmv);
-}
-
-static void fmtAge(uint32_t ageMs, char* out, size_t cap) {
-  uint32_t s = ageMs / 1000;
-  if (s < 60) snprintf(out, cap, "%s", L("agora", "now"));
-  else if (s < 3600) snprintf(out, cap, "%um", unsigned(s / 60));
-  else if (s < 86400) snprintf(out, cap, "%uh", unsigned(s / 3600));
-  else snprintf(out, cap, "%ud", unsigned(s / 86400));
-}
-
-static void fmtDist(double km, char* out, size_t cap) {
-  if (km < 1) snprintf(out, cap, "%.0f m", km * 1000);
-  else if (km < 100) snprintf(out, cap, "%.1f km", km);
-  else snprintf(out, cap, "%.0f km", km);
-}
-
-static uint16_t freshColor(uint32_t ageMs) {
-  if (ageMs < 15UL * 60000) return C_ACCENT;
-  if (ageMs < 2UL * 3600000) return C_GOLD;
-  return C_DIM;
-}
-
-static uint16_t snrColor(float snr) {
-  if (snr >= 0) return C_ACCENT;
-  if (snr >= -7) return C_GOLD;
-  if (snr >= -13) return C_ORANGE;
-  return C_RED;
-}
 
 static const char* nodeLabel(uint32_t num) {
   const Node* n = D.nodes->get(num);
@@ -198,238 +78,12 @@ static const char* nodeLong(uint32_t num) {
 
 static bool isFav(uint32_t num) { return config::get().isFavorite(num); }
 
-// O efont não tem emoji: tira-os (e os selectores de variação) para mostrar.
-static void displayText(const char* in, char* out, size_t cap) {
-  size_t o = 0;
-  const uint8_t* p = (const uint8_t*)in;
-  while (*p && o + 4 < cap) {
-    uint32_t cp;
-    int n;
-    if (*p < 0x80) { cp = *p; n = 1; }
-    else if ((*p & 0xE0) == 0xC0) { cp = *p & 0x1F; n = 2; }
-    else if ((*p & 0xF0) == 0xE0) { cp = *p & 0x0F; n = 3; }
-    else if ((*p & 0xF8) == 0xF0) { cp = *p & 0x07; n = 4; }
-    else { p++; continue; }
-    for (int i = 1; i < n; i++) {
-      if ((p[i] & 0xC0) != 0x80) { n = i; cp = '?'; break; }
-      cp = (cp << 6) | (p[i] & 0x3F);
-    }
-    bool drop = cp >= 0x1F000 || (cp >= 0x2600 && cp <= 0x27BF) || cp == 0xFE0F || cp == 0x200D || cp == '\r';
-    if (!drop) {
-      const bool space = cp == ' ' || cp == '\n' || cp == '\t';
-      if (space) {
-        if (o && out[o - 1] != ' ') out[o++] = ' ';  // sem espaços duplos (ex.: emoji retirado)
-      } else {
-        for (int i = 0; i < n; i++) out[o++] = char(p[i]);
-      }
-    }
-    p += n;
-  }
-  out[o] = 0;
-  // espaço inicial deixado por um emoji retirado
-  size_t lead = 0;
-  while (out[lead] == ' ') lead++;
-  if (lead) memmove(out, out + lead, strlen(out + lead) + 1);
-}
-
-static void txt(int x, int y, const char* s, uint16_t color, const lgfx::IFont* f = F_BODY,
-                textdatum_t datum = textdatum_t::top_left) {
-  cv.setFont(f);
-  cv.setTextDatum(datum);
-  cv.setTextColor(color);
-  cv.drawString(s, x, y);
-}
-
-static int txtW(const char* s, const lgfx::IFont* f = F_BODY) {
-  cv.setFont(f);
-  return cv.textWidth(s);
-}
-
-// Corta com "…" para caber em maxW.
-static void fit(const char* in, int maxW, char* out, size_t cap, const lgfx::IFont* f = F_BODY) {
-  char clean[256];
-  displayText(in, clean, sizeof(clean));
-  snprintf(out, cap, "%s", clean);
-  if (txtW(out, f) <= maxW) return;
-  size_t n = strlen(out);
-  while (n > 0) {
-    n--;
-    while (n > 0 && (uint8_t(out[n]) & 0xC0) == 0x80) n--;
-    out[n] = 0;
-    char tmp[260];
-    snprintf(tmp, sizeof(tmp), "%s\xE2\x80\xA6", out);
-    if (txtW(tmp, f) <= maxW) { snprintf(out, cap, "%s", tmp); return; }
-  }
-}
-
-// Quebra de linhas por palavras (UTF-8). Devolve o número de linhas.
-static int wrap(const char* in, int maxW, char lines[][120], int maxLines, const lgfx::IFont* f = F_BODY) {
-  char clean[300];
-  displayText(in, clean, sizeof(clean));
-  cv.setFont(f);
-  int nl = 0;
-  const char* p = clean;
-  while (*p && nl < maxLines) {
-    char line[120] = "";
-    size_t len = 0;
-    const char* lastBreak = nullptr;
-    size_t lenAtBreak = 0;
-    const char* q = p;
-    while (*q) {
-      int n = 1;
-      uint8_t c = uint8_t(*q);
-      if (c >= 0xF0) n = 4; else if (c >= 0xE0) n = 3; else if (c >= 0xC0) n = 2;
-      if (len + n >= sizeof(line) - 1) break;
-      memcpy(line + len, q, n);
-      line[len + n] = 0;
-      if (cv.textWidth(line) > maxW) { line[len] = 0; break; }
-      if (*q == ' ') { lastBreak = q; lenAtBreak = len; }
-      len += n;
-      q += n;
-    }
-    if (*q && lastBreak && lastBreak > p) {
-      line[lenAtBreak] = 0;
-      q = lastBreak + 1;
-    }
-    if (q == p) q += 1;  // carácter mais largo que a linha: evita ciclo
-    snprintf(lines[nl++], 120, "%s", line);
-    p = q;
-  }
-  return nl;
-}
-
 void toast(const char* text) {
   snprintf(toastText, sizeof(toastText), "%s", text);
   toastUntil = millis() + 2500;
   dirty = true;
 }
 
-// Ciclo de acentos: o teclado do T-Deck só escreve ASCII.
-static bool cycleAccent(char* buf, size_t cap) {
-  static const char* const groups[] = {
-      "a\xC3\xA1\xC3\xA0\xC3\xA2\xC3\xA3", "e\xC3\xA9\xC3\xAA", "i\xC3\xAD", "o\xC3\xB3\xC3\xB4\xC3\xB5", "u\xC3\xBA\xC3\xBC",
-      "c\xC3\xA7", "n\xC3\xB1", "A\xC3\x81\xC3\x80\xC3\x82\xC3\x83", "E\xC3\x89\xC3\x8A", "I\xC3\x8D",
-      "O\xC3\x93\xC3\x94\xC3\x95", "U\xC3\x9A", "C\xC3\x87", "?\xC2\xBF", "!\xC2\xA1", "o\xC2\xBA"};
-  size_t n = strlen(buf);
-  if (!n) return false;
-  // último carácter (1 ou 2 bytes)
-  size_t start = n - 1;
-  while (start > 0 && (uint8_t(buf[start]) & 0xC0) == 0x80) start--;
-  const char* last = buf + start;
-  size_t lastLen = n - start;
-  for (const char* g : groups) {
-    // percorre os caracteres do grupo
-    const char* p = g;
-    while (*p) {
-      size_t cl = (uint8_t(*p) >= 0xC0) ? 2 : 1;
-      if (cl == lastLen && !memcmp(p, last, cl)) {
-        const char* nx = p + cl;
-        if (!*nx) nx = g;
-        size_t nl = (uint8_t(*nx) >= 0xC0) ? 2 : 1;
-        if (start + nl >= cap) return false;
-        memcpy(buf + start, nx, nl);
-        buf[start + nl] = 0;
-        return true;
-      }
-      p += cl;
-    }
-  }
-  return false;
-}
-
-static void backspaceUtf8(char* buf) {
-  size_t n = strlen(buf);
-  if (!n) return;
-  n--;
-  while (n > 0 && (uint8_t(buf[n]) & 0xC0) == 0x80) n--;
-  buf[n] = 0;
-}
-
-static bool appendKey(char* buf, size_t cap, char c, size_t maxBytes) {
-  size_t n = strlen(buf);
-  if (c < 0x20 || c > 0x7E || n + 1 >= cap || n + 1 > maxBytes) return false;
-  buf[n] = c;
-  buf[n + 1] = 0;
-  return true;
-}
-
-// ── ícones desenhados (a fonte não tem estes símbolos) ──────────────────────
-static void icBattery(int x, int y, int pct) {  // 21×10
-  const bool usb = pct > 100;
-  uint16_t c = usb ? C_BLUE : pct <= 15 ? C_RED : pct < 35 ? C_GOLD : C_ACCENT;
-  cv.drawRoundRect(x, y, 19, 10, 2, C_DIM);
-  cv.fillRect(x + 19, y + 3, 2, 4, C_DIM);
-  int w = usb ? 15 : 15 * (pct < 0 ? 0 : pct) / 100;
-  if (w > 0) cv.fillRoundRect(x + 2, y + 2, w, 6, 1, c);
-}
-static void icSignal(int x, int y, float snr, bool mqtt = false) {  // 15×9
-  int lvl = snr > 5 ? 4 : snr > 0 ? 3 : snr > -7 ? 2 : snr > -13 ? 1 : 0;
-  uint16_t on = mqtt ? C_PURPLE : lvl >= 3 ? C_ACCENT : lvl == 2 ? C_GOLD : C_RED;
-  for (int i = 0; i < 4; i++) {
-    int bh = 3 + i * 2;
-    cv.fillRoundRect(x + i * 4, y + 9 - bh, 3, bh, 1, i < lvl ? on : C_LINE);
-  }
-}
-static void icEnvelope(int x, int y, uint16_t c) {  // 14×10
-  cv.drawRoundRect(x, y, 14, 10, 2, c);
-  cv.drawLine(x + 1, y + 1, x + 7, y + 6, c);
-  cv.drawLine(x + 12, y + 1, x + 7, y + 6, c);
-}
-static void icGps(int x, int y, uint16_t c) {  // 12×12, centro em (x+5, y+5)
-  cv.drawCircle(x + 5, y + 5, 4, c);
-  cv.fillCircle(x + 5, y + 5, 1, c);
-  cv.drawFastVLine(x + 5, y - 1, 2, c);
-  cv.drawFastVLine(x + 5, y + 10, 2, c);
-  cv.drawFastHLine(x - 1, y + 5, 2, c);
-  cv.drawFastHLine(x + 10, y + 5, 2, c);
-}
-static void icStar(int x, int y, int r, uint16_t c) {  // centro em (x, y)
-  float px[10], py[10];
-  for (int i = 0; i < 10; i++) {
-    float a = -float(M_PI) / 2 + i * float(M_PI) / 5;
-    float rr = i % 2 ? r * 0.45f : r;
-    px[i] = x + rr * cosf(a);
-    py[i] = y + rr * sinf(a);
-  }
-  for (int i = 0; i < 10; i++)
-    cv.fillTriangle(x, y, int(px[i]), int(py[i]), int(px[(i + 1) % 10]), int(py[(i + 1) % 10]), c);
-}
-static void icCheck(int x, int y, uint16_t c, bool twice = false) {  // 8×7 (12×7 duplo)
-  for (int k = 0; k < (twice ? 2 : 1); k++) {
-    int o = k * 4;
-    cv.drawLine(x + o, y + 4, x + 2 + o, y + 6, c);
-    cv.drawLine(x + 2 + o, y + 6, x + 7 + o, y + 1, c);
-  }
-}
-static void icLock(int x, int y, uint16_t c) {  // 8×10
-  cv.drawCircle(x + 4, y + 3, 3, c);
-  cv.fillRoundRect(x, y + 4, 9, 6, 1, c);
-}
-static void icPin(int x, int y, uint16_t c) {  // ponta em (x, y)
-  cv.fillCircle(x, y - 9, 6, c);
-  cv.fillTriangle(x - 5, y - 6, x + 5, y - 6, x, y, c);
-  cv.fillCircle(x, y - 9, 2, C_BG);
-}
-
-// Cor estável por nó (para o rótulo com o nome curto).
-static uint16_t nodeColor(uint32_t num) {
-  static const uint16_t p[] = {rgb(61, 190, 122), rgb(59, 143, 224), rgb(224, 169, 59), rgb(201, 89, 155),
-                               rgb(140, 108, 230), rgb(47, 179, 194), rgb(224, 112, 59), rgb(111, 158, 58)};
-  return p[(num * 2654435761u) >> 29];
-}
-
-// Rótulo arredondado com o nome curto do nó. w = 0: largura do texto.
-static int badge(int x, int y, const char* text, uint16_t bg, int w = 0, int h = 16, uint16_t fg = C_BG,
-                 const lgfx::IFont* f = F_SMALLB) {
-  char t[24];
-  displayText(text, t, sizeof(t));
-  if (!t[0]) snprintf(t, sizeof(t), "?");
-  int tw = txtW(t, f);
-  if (!w) w = tw + 10;
-  cv.fillRoundRect(x, y, w, h, 4, bg);
-  txt(x + w / 2, y + h / 2 + 1, t, fg, f, textdatum_t::middle_center);
-  return w;
-}
 static const char* shortLabel(uint32_t num) {
   const Node* n = D.nodes->get(num);
   if (n && n->shortName[0]) return n->shortName;
@@ -439,21 +93,6 @@ static const char* shortLabel(uint32_t num) {
 }
 static int nodeBadge(int x, int y, uint32_t num, int w = 0, int h = 16, const lgfx::IFont* f = F_SMALLB) {
   return badge(x, y, shortLabel(num), nodeColor(num), w, h, C_BG, f);
-}
-
-// Pílula de estado (texto colorido sobre fundo escuro da mesma cor).
-static int pill(int x, int y, const char* text, uint16_t fg, uint16_t bg) {
-  int w = txtW(text, F_SMALL) + 12;
-  cv.fillRoundRect(x, y, w, 15, 7, bg);
-  txt(x + w / 2, y + 8, text, fg, F_SMALL, textdatum_t::middle_center);
-  return w;
-}
-
-// Título de secção: texto discreto e uma linha até à margem.
-static void sectionLabel(int x, int y, const char* s, int right = W - 8) {
-  txt(x, y, s, C_DIM, F_SMALLB, textdatum_t::middle_left);
-  int lx = x + txtW(s, F_SMALLB) + 6;
-  if (lx < right) cv.drawFastHLine(lx, y, right - lx, C_LINE);
 }
 
 static const char* hwName(uint8_t hw) {
@@ -490,104 +129,14 @@ static const char* roleName(uint8_t r) {
 
 // ── moldura ─────────────────────────────────────────────────────────────────
 static void drawTopBar() {
-  cv.fillRect(0, 0, W, TOP - 1, C_PANEL);
-  cv.drawFastHLine(0, TOP - 1, W, C_LINE);
-  char buf[48];
-  const char* name = tabName(tab);
-  txt(8, 11, name, C_TEXT, F_BOLD, textdatum_t::middle_left);
-  // pontos: em que separador estamos
-  int x = 8 + txtW(name, F_BOLD) + 8;
-  for (int i = 0; i < T_COUNT; i++) {
-    if (i == tab) cv.fillRoundRect(x, 9, 9, 4, 2, C_ACCENT);
-    else cv.fillCircle(x + 1, 11, 1, C_FAINT);
-    x += i == tab ? 12 : 6;
-  }
-  int r = W - 6;
-  // bateria
-  int pct = power::percent();
-  if (pct > 100) snprintf(buf, sizeof(buf), "USB");
-  else snprintf(buf, sizeof(buf), "%d%%", pct < 0 ? 0 : pct);
-  txt(r, 11, buf, pct >= 0 && pct <= 15 ? C_RED : C_TEXT, F_SMALL, textdatum_t::middle_right);
-  r -= txtW(buf, F_SMALL) + 4 + 21;
-  icBattery(r, 6, pct);
-  r -= 8;
-  fmtClock(localEpoch(), buf, sizeof(buf));
-  txt(r, 11, buf, C_TEXT, F_BOLD, textdatum_t::middle_right);
-  r -= txtW(buf, F_BOLD) + 8;
-  const GpsState& g = gps::state();
-  uint16_t gc = g.fix ? C_ACCENT : (g.present ? C_GOLD : C_FAINT);
-  snprintf(buf, sizeof(buf), "%u", g.sats);
-  txt(r, 11, buf, gc, F_SMALL, textdatum_t::middle_right);
-  r -= txtW(buf, F_SMALL) + 14;
-  icGps(r, 6, gc);
-  r -= 8;
-  size_t unread = D.msgs->unreadTotal(D.mesh->localNum());
-  if (unread && r > x + 30) {
-    snprintf(buf, sizeof(buf), "%u", unsigned(unread));
-    txt(r, 11, buf, C_GOLD, F_BOLD, textdatum_t::middle_right);
-    r -= txtW(buf, F_BOLD) + 17;
-    icEnvelope(r, 6, C_GOLD);
-    r -= 8;
-  }
-  if (!D.radioOk()) badge(r - 36, 3, "LoRa!", C_RED, 36);
-  else if (D.mesh->dutyCycleBlocked()) badge(r - 36, 3, "DUTY", C_ORANGE, 36);
-}
-
-// Barra de teclas: "Tecla|o que faz;Tecla|o que faz;texto solto".
-static void drawHint(const char* s) {
-  cv.fillRect(0, BOTTOM, W, H - BOTTOM, C_PANEL);
-  cv.drawFastHLine(0, BOTTOM, W, C_LINE);
-  int x = 6;
-  const int y = BOTTOM + 3;
-  char seg[96];
-  while (*s && x < W - 10) {
-    const char* e = strchr(s, ';');
-    size_t n = e ? size_t(e - s) : strlen(s);
-    if (n >= sizeof(seg)) n = sizeof(seg) - 1;
-    memcpy(seg, s, n);
-    seg[n] = 0;
-    s += n + (e ? 1 : 0);
-    char* bar = strchr(seg, '|');
-    const char* label = seg;
-    if (bar) {
-      *bar = 0;
-      label = bar + 1;
-      int kw = txtW(seg, F_SMALL) + 8;
-      if (kw < 14) kw = 14;
-      cv.fillRoundRect(x, y, kw, 13, 3, C_PANEL2);
-      cv.drawRoundRect(x, y, kw, 13, 3, C_LINE);
-      txt(x + kw / 2, y + 7, seg, C_TEXT, F_SMALL, textdatum_t::middle_center);
-      x += kw + 4;
-    }
-    char f[96];
-    fit(label, W - 6 - x, f, sizeof(f), F_SMALL);
-    txt(x, y + 7, f, C_DIM, F_SMALL, textdatum_t::middle_left);
-    x += txtW(f, F_SMALL) + 10;
-  }
-}
-
-static void drawToast() {
-  if (!toastText[0] || millis() > toastUntil) return;
-  int w = txtW(toastText, F_BODY) + 24;
-  int x = (W - w) / 2, y = BOTTOM - 30;
-  cv.fillRoundRect(x, y, w, 22, 11, C_PANEL2);
-  cv.drawRoundRect(x, y, w, 22, 11, C_ACCENT);
-  txt(W / 2, y + 11, toastText, C_TEXT, F_BODY, textdatum_t::middle_center);
-}
-
-static void scrollbar(int top, int visible, int total, int y0, int y1) {
-  if (total <= visible) return;
-  int h = y1 - y0 - 4;
-  int bh = h * visible / total;
-  if (bh < 10) bh = 10;
-  int by = y0 + 2 + (h - bh) * top / (total - visible);
-  cv.fillRoundRect(W - 4, by, 3, bh, 1, C_FAINT);
-}
-
-static void keepVisible(int sel, int& top, int visible) {
-  if (sel < top) top = sel;
-  if (sel >= top + visible) top = sel - visible + 1;
-  if (top < 0) top = 0;
+  TopBarInfo tb;
+  tb.title = tabName(tab);
+  tb.tab = tab;
+  tb.tabs = T_COUNT;
+  tb.unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
+  if (!D.radioOk()) tb.alert = "LoRa!";
+  else if (D.mesh->dutyCycleBlocked()) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
+  drawTopBar(tb);
 }
 
 // ── Nós ─────────────────────────────────────────────────────────────────────
@@ -964,25 +513,6 @@ static const char* statusLabel(const Message& m) {
   }
 }
 
-static int32_t dayOf(uint32_t epoch) { return epoch ? int32_t((epoch + platform::tzOffsetMin() * 60) / 86400) : -1; }
-
-static void daySeparator(int y, int32_t day) {
-  char d[24];
-  int32_t today = dayOf(platform::epoch());
-  if (day == today) snprintf(d, sizeof(d), "%s", L("Hoje", "Today"));
-  else if (day == today - 1) snprintf(d, sizeof(d), "%s", L("Ontem", "Yesterday"));
-  else {
-    time_t t = time_t(day) * 86400;
-    struct tm tmv;
-    gmtime_r(&t, &tmv);
-    strftime(d, sizeof(d), "%d/%m", &tmv);
-  }
-  int tw = txtW(d, F_SMALL);
-  cv.drawFastHLine(40, y, W / 2 - tw / 2 - 48, C_LINE);
-  cv.drawFastHLine(W / 2 + tw / 2 + 8, y, W / 2 - tw / 2 - 48, C_LINE);
-  txt(W / 2, y, d, C_FAINT, F_SMALL, textdatum_t::middle_center);
-}
-
 static void drawChat() {
   const uint32_t local = D.mesh->localNum();
   char buf[160], f[160];
@@ -1016,103 +546,47 @@ static void drawChat() {
   const int composeH = replyTo ? 40 : 26;
   const int bottom = BOTTOM - composeH;
   const int areaTop = TOP + 23;
-  cv.setClipRect(0, areaTop, W, bottom - areaTop);
-  int y = bottom - 2;
-  const int start = msgSel > 0 ? msgSel : 0;
-  char lines[8][120];
-  for (int k = start; k < n && y > areaTop; k++) {
+  drawBubbles(n, msgSel, areaTop, bottom, [&](int k, Bubble& b) {
     const Message& m = D.msgs->at(idx[k]);
-    const bool mine = m.from == local;
-    const int maxW = 214;
-    int nl = wrap(m.text, maxW, lines, 8, F_BODY);
-    int bw = 0;
-    for (int i = 0; i < nl; i++) bw = max(bw, txtW(lines[i], F_BODY));
-    char meta[96], clock[16];
+    b.text = m.text;
+    b.mine = m.from == local;
+    b.epoch = m.epoch;
+    char clock[16];
     fmtClock(m.epoch ? m.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
-    if (mine) snprintf(meta, sizeof(meta), "%s%s \xC2\xB7 %s", m.bot ? "bot \xC2\xB7 " : "", clock, statusLabel(m));
+    if (b.mine) snprintf(b.meta, sizeof(b.meta), "%s%s \xC2\xB7 %s", m.bot ? "bot \xC2\xB7 " : "", clock, statusLabel(m));
     else {
       char hops[24] = "";
       if (m.viaMqtt) snprintf(hops, sizeof(hops), " \xC2\xB7 MQTT");
       else if (m.hops == 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %s", L("direto", "direct"));
       else if (m.hops > 0) snprintf(hops, sizeof(hops), " \xC2\xB7 %d %s", m.hops, m.hops == 1 ? L("salto", "hop") : L("saltos", "hops"));
-      snprintf(meta, sizeof(meta), "%s \xC2\xB7 %.1f dB%s", clock, m.snr, hops);
+      snprintf(b.meta, sizeof(b.meta), "%s \xC2\xB7 %.1f dB%s", clock, m.snr, hops);
     }
-    const bool checks = mine && (m.status == MSG_DELIVERED || m.status == MSG_RELAYED);
-    bw = max(bw, txtW(meta, F_SMALL) + (checks ? 16 : 0));
-    char quote[140] = "";
+    const bool checks = b.mine && (m.status == MSG_DELIVERED || m.status == MSG_RELAYED);
+    b.checks = checks ? (m.status == MSG_DELIVERED ? 2 : 1) : 0;
     if (m.replyId) {
+      b.hasQuote = true;
       const Message* orig = D.msgs->findById(m.replyId, 0);
-      if (orig) snprintf(quote, sizeof(quote), "%s: %s", nodeLabel(orig->from), orig->text);
-      else snprintf(quote, sizeof(quote), "\xE2\x80\xA6");
-      bw = max(bw, min(maxW, txtW(quote, F_SMALL) + 8));
+      if (orig) snprintf(b.quote, sizeof(b.quote), "%s: %s", nodeLabel(orig->from), orig->text);
+      else snprintf(b.quote, sizeof(b.quote), "\xE2\x80\xA6");
     }
-    bw += 16;
-    const int bh = 6 + (m.replyId ? 17 : 0) + nl * 15 + 15;
-    y -= bh;
-    const int bx = mine ? W - 6 - bw : 44;
-    const bool sel = k == msgSel;
-    if (!mine) nodeBadge(4, y + bh - 17, m.from, 36, 16);
-    cv.fillRoundRect(bx, y, bw, bh, 9, mine ? C_MINE : C_PANEL2);
-    if (sel) cv.drawRoundRect(bx, y, bw, bh, 9, C_ACCENT);
-    if (m.id == replyTo && replyTo) cv.drawRoundRect(bx - 1, y - 1, bw + 2, bh + 2, 10, C_GOLD);
-    int ty = y + 4;
-    if (m.replyId) {
-      cv.fillRoundRect(bx + 7, ty + 1, 2, 13, 1, C_ACCENT);
-      fit(quote, bw - 22, f, sizeof(f), F_SMALL);
-      txt(bx + 13, ty, f, C_DIM, F_SMALL);
-      ty += 17;
+    if (!b.mine) {
+      b.showBadge = true;
+      b.badgeId = m.from;
+      snprintf(b.badgeText, sizeof(b.badgeText), "%s", shortLabel(m.from));
     }
-    for (int i = 0; i < nl; i++, ty += 15) txt(bx + 8, ty, lines[i], C_TEXT, F_BODY);
-    uint16_t mc = C_DIM;
-    if (mine && m.status == MSG_FAILED) mc = C_RED;
-    else if (checks) mc = C_ACCENT;
-    else if (mine && m.status == MSG_SENT && !m.isDm) mc = C_ORANGE;
-    txt(bx + 8, ty, meta, mc, F_SMALL);
-    if (checks) icCheck(bx + 8 + txtW(meta, F_SMALL) + 4, ty + 3, C_ACCENT, m.status == MSG_DELIVERED);
-    y -= 6;
-    // separador de dia entre esta e a anterior (mais antiga)
-    if (k + 1 < n) {
-      int32_t d0 = dayOf(m.epoch), d1 = dayOf(D.msgs->at(idx[k + 1]).epoch);
-      if (d0 >= 0 && d1 >= 0 && d0 != d1) {
-        daySeparator(y - 6, d0);
-        y -= 16;
-      }
-    } else if (dayOf(m.epoch) >= 0 && y > areaTop + 12) {
-      daySeparator(y - 6, dayOf(m.epoch));
-    }
-  }
-  cv.clearClipRect();
-  if (!n) {
-    txt(W / 2, 96, L("Sem mensagens ainda.", "No messages yet."), C_DIM, F_BODY, textdatum_t::top_center);
-    txt(W / 2, 114, L("Escreve e carrega Enter.", "Type and press Enter."), C_FAINT, F_SMALL, textdatum_t::top_center);
-  }
+    b.highlight = replyTo && m.id == replyTo;
+    b.metaColor = C_DIM;
+    if (b.mine && m.status == MSG_FAILED) b.metaColor = C_RED;
+    else if (checks) b.metaColor = C_ACCENT;
+    else if (b.mine && m.status == MSG_SENT && !m.isDm) b.metaColor = C_ORANGE;
+  });
   // escrita
-  int cy = bottom + 2;
   if (replyTo) {
     const Message* orig = D.msgs->findById(replyTo, 0);
-    cv.fillRoundRect(10, cy + 1, 2, 11, 1, C_GOLD);
     snprintf(buf, sizeof(buf), "%s %s: %s", L("a responder a", "replying to"), orig ? nodeLabel(orig->from) : "?",
              orig ? orig->text : "");
-    fit(buf, W - 30, f, sizeof(f), F_SMALL);
-    txt(16, cy, f, C_GOLD, F_SMALL);
-    cy += 14;
   }
-  cv.fillRoundRect(6, cy, W - 12, 21, 10, C_PANEL);
-  cv.drawRoundRect(6, cy, W - 12, 21, 10, compose[0] ? C_ACCENT : C_LINE);
-  const char* show = compose;
-  while (txtW(show, F_BODY) > W - 80 && *show) {
-    show++;
-    while ((uint8_t(*show) & 0xC0) == 0x80) show++;
-  }
-  if (compose[0]) {
-    txt(16, cy + 11, show, C_TEXT, F_BODY, textdatum_t::middle_left);
-    cv.fillRect(16 + txtW(show, F_BODY) + 1, cy + 4, 2, 13, C_ACCENT);
-  } else {
-    txt(16, cy + 11, L("Escrever mensagem\xE2\x80\xA6", "Write a message\xE2\x80\xA6"), C_FAINT, F_BODY,
-        textdatum_t::middle_left);
-  }
-  snprintf(buf, sizeof(buf), "%u/200", unsigned(strlen(compose)));
-  txt(W - 14, cy + 11, buf, strlen(compose) > 200 ? C_RED : C_FAINT, F_SMALL, textdatum_t::middle_right);
+  composeBox(bottom, compose, replyTo ? buf : nullptr, 200);
   drawHint(L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|responder/acento;Del|voltar",
              "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|reply/accent;Del|back"));
 }
@@ -1181,192 +655,44 @@ static void handleMsgs(const InputEvent& ev) {
 // ── Mapa ────────────────────────────────────────────────────────────────────
 // Com mosaicos no cartão (/maps/{z}/{x}/{y}.jpg, ver tools/maptiles.py) desenha
 // o mapa; sem eles, um radar à volta da nossa posição.
-static constexpr int MAP_TOP = TOP, MAP_BOTTOM = BOTTOM;
-static uint32_t mapZoomsMask = 0;  // bit z = existe /maps/z
-static uint32_t mapZoomsCheckedMs = 0;
-static bool mapZoomsChecked = false;
+// O mapa e o radar vêm do kit; aqui só se diz o que desenhar.
+static MapPt mapPts[MAX_NODES];
+static MapSeg mapSegs[48];
 
-struct TileSlot {
-  int8_t z = -1;
-  uint32_t x = 0, y = 0;
-  bool ok = false;
-  uint32_t used = 0;
-  LGFX_Sprite* spr = nullptr;
-};
-static TileSlot tileCache[6];
-static uint8_t* tileBuf = nullptr;
-static constexpr size_t TILE_BUF = 96 * 1024;
-
-static void checkMapZooms() {
+static MapScene buildScene() {
+  MapScene s;
   const uint32_t now = millis();
-  if (mapZoomsChecked && now - mapZoomsCheckedMs < 30000) return;
-  mapZoomsChecked = true;
-  mapZoomsCheckedMs = now;
-  mapZoomsMask = 0;
-  if (!D.sdOk()) return;
-  char p[16];
-  for (int z = 1; z <= 18; z++) {
-    snprintf(p, sizeof(p), "/maps/%d", z);
-    if (storage::exists(p)) mapZoomsMask |= 1UL << z;
-  }
-}
-
-static TileSlot* tile(int z, uint32_t x, uint32_t y) {
-  const uint32_t now = millis();
-  TileSlot* victim = &tileCache[0];
-  for (TileSlot& t : tileCache) {
-    if (t.z == z && t.x == x && t.y == y) { t.used = now; return &t; }
-    if (t.used < victim->used) victim = &t;
-  }
-  TileSlot& t = *victim;
-  t.z = int8_t(z);
-  t.x = x;
-  t.y = y;
-  t.used = now;
-  t.ok = false;
-  if (!tileBuf) tileBuf = (uint8_t*)malloc(TILE_BUF);
-  if (!tileBuf) return &t;
-  char p[48];
-  snprintf(p, sizeof(p), "/maps/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
-  size_t n = storage::readFile(p, tileBuf, TILE_BUF);
-  bool png = false;
-  if (!n) {
-    snprintf(p, sizeof(p), "/maps/%d/%u/%u.png", z, unsigned(x), unsigned(y));
-    n = storage::readFile(p, tileBuf, TILE_BUF);
-    png = n > 0;
-  }
-  if (!n) return &t;
-  if (!t.spr) {
-    t.spr = new LGFX_Sprite(&cv);
-    t.spr->setColorDepth(16);
-    t.spr->setPsram(true);
-    if (!t.spr->createSprite(256, 256)) { delete t.spr; t.spr = nullptr; return &t; }
-  }
-  t.spr->fillScreen(C_BG);
-  t.ok = png ? t.spr->drawPng(tileBuf, n, 0, 0) : t.spr->drawJpg(tileBuf, n, 0, 0);
-  return &t;
-}
-
-static void mercator(double lat, double lon, int z, double& px, double& py) {
-  const double n = 256.0 * double(1UL << z);
-  if (lat > 85) lat = 85;
-  if (lat < -85) lat = -85;
-  px = (lon + 180.0) / 360.0 * n;
-  const double sn = sin(lat * M_PI / 180.0);
-  py = (0.5 - log((1 + sn) / (1 - sn)) / (4 * M_PI)) * n;
-}
-
-// Centro do mapa: a nossa posição; com um nó escolhido, o meio entre os dois.
-static bool mapCenter(double& lat, double& lon, bool& haveMe) {
   const GpsState& g = gps::state();
-  haveMe = g.fix;
-  const Node* f = D.nodes->get(focusNode);
-  if (g.fix && f && f->hasPos) {
-    lat = (g.lat + f->lat()) / 2;
-    lon = (g.lon + f->lon()) / 2;
-    return true;
+  s.haveMe = g.fix;
+  s.myLat = g.lat;
+  s.myLon = g.lon;
+  int n = 0;
+  for (size_t i = 0; i < D.nodes->count() && n < MAX_NODES; i++) {
+    const Node& nd = D.nodes->at(i);
+    if (!nd.hasPos || nd.num == D.mesh->localNum()) continue;
+    MapPt& p = mapPts[n];
+    p.lat = nd.lat();
+    p.lon = nd.lon();
+    p.id = nd.num;
+    snprintf(p.label, sizeof(p.label), "%s", shortLabel(nd.num));
+    p.focus = nd.num == focusNode;
+    if (p.focus) { p.color = C_ACCENT; s.focus = n; }
+    else if (now - nd.lastHeardMs < 5000) p.color = C_CYAN;  // pacote acabado de chegar
+    else p.color = nd.viaMqtt ? C_PURPLE : nodeColor(nd.num);
+    n++;
   }
-  if (g.fix) { lat = g.lat; lon = g.lon; return true; }
-  if (f && f->hasPos) { lat = f->lat(); lon = f->lon(); return true; }
-  int k = 0;
-  lat = lon = 0;
-  for (size_t i = 0; i < D.nodes->count(); i++) {
-    const Node& n = D.nodes->at(i);
-    if (n.hasPos) { lat += n.lat(); lon += n.lon(); k++; }
-  }
-  if (!k) return false;
-  lat /= k;
-  lon /= k;
-  return true;
-}
-
-static int autoZoom(double clat, double clon) {
-  const GpsState& g = gps::state();
-  const Node* f = D.nodes->get(focusNode);
-  int best = -1;
-  for (int z = 18; z >= 1; z--) {
-    if (!(mapZoomsMask & (1UL << z))) continue;
-    if (best < 0) best = z;
-    double cx, cy;
-    mercator(clat, clon, z, cx, cy);
-    auto inside = [&](double la, double lo) {
-      double x, y;
-      mercator(la, lo, z, x, y);
-      return fabs(x - cx) < W / 2 - 24 && fabs(y - cy) < (MAP_BOTTOM - MAP_TOP) / 2 - 30;
-    };
-    bool fits = true;
-    if (f && f->hasPos) fits = inside(f->lat(), f->lon()) && (!g.fix || inside(g.lat, g.lon));
-    else {
-      // sem nó escolhido: que caibam os nós a menos de 15 km
-      for (size_t i = 0; i < D.nodes->count() && fits; i++) {
-        const Node& n = D.nodes->at(i);
-        if (!n.hasPos || haversineKm(clat, clon, n.lat(), n.lon()) > 15) continue;
-        fits = inside(n.lat(), n.lon());
-      }
-    }
-    if (fits) return z;
-    best = z;
-  }
-  return best;
-}
-
-static void scaleBar(int right, int y, double mPerPx) {
-  static const float steps[] = {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000};
-  float m = steps[0];
-  for (float s : steps)
-    if (s / mPerPx <= 60) m = s;
-  int px = int(m / mPerPx);
-  char lab[16];
-  if (m >= 1000) snprintf(lab, sizeof(lab), "%.0f km", m / 1000);
-  else snprintf(lab, sizeof(lab), "%.0f m", m);
-  int w = px + txtW(lab, F_SMALL) + 18;
-  cv.fillRoundRect(right - w, y, w, 16, 4, C_PANEL);
-  int x0 = right - w + 6;
-  cv.drawFastHLine(x0, y + 10, px, C_TEXT);
-  cv.drawFastVLine(x0, y + 7, 4, C_TEXT);
-  cv.drawFastVLine(x0 + px, y + 7, 4, C_TEXT);
-  txt(x0 + px + 5, y + 8, lab, C_TEXT, F_SMALL, textdatum_t::middle_left);
-}
-
-// Cartão do nó escolhido, no canto superior esquerdo.
-static void focusCard() {
-  const Node* f = D.nodes->get(focusNode);
-  if (!f) return;
-  const GpsState& g = gps::state();
-  char buf[96], fl[64], a[16];
-  const int y = MAP_TOP + 5;
-  fit(f->longName[0] ? f->longName : f->label(), 120, fl, sizeof(fl), F_BOLD);
-  buf[0] = 0;
-  if (f->hasPos && g.fix) {
-    static const char* cp[] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
-    static const char* cpEn[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-    double brg = bearingDeg(g.lat, g.lon, f->lat(), f->lon());
-    fmtDist(haversineKm(g.lat, g.lon, f->lat(), f->lon()), a, sizeof(a));
-    snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s %.0f\xC2\xB0 \xC2\xB7 ", a, (config::get().lang ? cpEn : cp)[int((brg + 22.5) / 45) % 8], brg);
-  }
-  fmtAge(millis() - f->lastHeardMs, a, sizeof(a));
-  snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), "%s", a);
-  int w = max(txtW(fl, F_BOLD), txtW(buf, F_SMALL)) + 58;
-  cv.fillRoundRect(5, y, w, 30, 7, C_PANEL);
-  cv.drawRoundRect(5, y, w, 30, 7, C_LINE);
-  nodeBadge(10, y + 7, f->num, 38, 16);
-  txt(53, y + 3, fl, C_TEXT, F_BOLD);
-  txt(53, y + 17, buf, C_DIM, F_SMALL);
-}
-
-static void drawMapPins(const std::function<bool(double, double, int&, int&)>& proj, int& offscreen, bool dots) {
-  const uint32_t now = millis();
-  offscreen = 0;
+  s.pts = mapPts;
+  s.n = n;
   // ligações NeighborInfo e último traceroute
+  int ns = 0;
   const Metrics& mt = *D.metrics;
-  for (uint8_t i = 0; i < mt.linkCount; i++) {
+  for (uint8_t i = 0; i < mt.linkCount && ns < 48; i++) {
     const Node* a = D.nodes->get(mt.links[i].a);
     const Node* b = D.nodes->get(mt.links[i].b);
     if (!a || !b || !a->hasPos || !b->hasPos) continue;
-    int x1, y1, x2, y2;
-    proj(a->lat(), a->lon(), x1, y1);
-    proj(b->lat(), b->lon(), x2, y2);
-    cv.drawLine(x1, y1, x2, y2, C_FAINT);
+    MapSeg& sg = mapSegs[ns++];
+    sg = MapSeg();
+    sg.la1 = a->lat(); sg.lo1 = a->lon(); sg.la2 = b->lat(); sg.lo2 = b->lon();
   }
   const TraceState& tr = D.mesh->trace();
   if (tr.phase == TraceState::DONE) {
@@ -1375,198 +701,40 @@ static void drawMapPins(const std::function<bool(double, double, int&, int&)>& p
     path[pn++] = D.mesh->localNum();
     for (int i = 0; i < tr.rd.routeLen; i++) path[pn++] = tr.rd.route[i];
     path[pn++] = tr.target;
-    const GpsState& g = gps::state();
-    for (int i = 0; i + 1 < pn; i++) {
+    for (int i = 0; i + 1 < pn && ns < 48; i++) {
       const Node* a = D.nodes->get(path[i]);
       const Node* b = D.nodes->get(path[i + 1]);
-      double la1, lo1, la2, lo2;
+      double la1, lo1;
       if (path[i] == D.mesh->localNum() && g.fix) { la1 = g.lat; lo1 = g.lon; }
       else if (a && a->hasPos) { la1 = a->lat(); lo1 = a->lon(); }
       else continue;
-      if (b && b->hasPos) { la2 = b->lat(); lo2 = b->lon(); }
-      else continue;
-      int x1, y1, x2, y2;
-      proj(la1, lo1, x1, y1);
-      proj(la2, lo2, x2, y2);
-      cv.drawLine(x1, y1, x2, y2, C_CYAN);
-      cv.drawLine(x1 + 1, y1, x2 + 1, y2, C_CYAN);
+      if (!b || !b->hasPos) continue;
+      MapSeg& sg = mapSegs[ns++];
+      sg.la1 = la1; sg.lo1 = lo1; sg.la2 = b->lat(); sg.lo2 = b->lon();
+      sg.color = C_CYAN;
+      sg.thick = true;
     }
   }
-  // linha tracejada até ao nó escolhido
-  const GpsState& g = gps::state();
-  const Node* f = D.nodes->get(focusNode);
-  if (f && f->hasPos && g.fix) {
-    int x1, y1, x2, y2;
-    proj(g.lat, g.lon, x1, y1);
-    proj(f->lat(), f->lon(), x2, y2);
-    const int steps = max(abs(x2 - x1), abs(y2 - y1)) / 3 + 1;
-    for (int k = 0; k < steps; k += 2) {
-      float t0 = float(k) / steps, t1 = float(k + 1) / steps;
-      cv.drawLine(x1 + int((x2 - x1) * t0), y1 + int((y2 - y1) * t0), x1 + int((x2 - x1) * t1),
-                  y1 + int((y2 - y1) * t1), C_ACCENT);
-    }
-  }
-  // nós: primeiro os marcadores, depois os rótulos (o escolhido primeiro);
-  // um rótulo que ficaria por cima de outro é omitido e fica só o marcador.
-  auto color = [&](const Node& n) -> uint16_t {
-    if (n.num == focusNode) return C_ACCENT;
-    if (now - n.lastHeardMs < 5000) return C_CYAN;  // pacote acabado de chegar
-    return n.viaMqtt ? C_PURPLE : nodeColor(n.num);
-  };
-  for (int pass = 0; pass < 2; pass++)
-    for (size_t i = 0; i < D.nodes->count(); i++) {
-      const Node& n = D.nodes->at(i);
-      if (!n.hasPos || n.num == D.mesh->localNum() || (pass == 1) != (n.num == focusNode)) continue;
-      int x, y;
-      if (!proj(n.lat(), n.lon(), x, y)) { offscreen++; continue; }
-      if (dots) {
-        cv.fillCircle(x, y, 5, C_BG);
-        cv.fillCircle(x, y, 4, color(n));
-      } else {
-        icPin(x, y, color(n));
-      }
-    }
-  struct Box { int16_t x0, y0, x1, y1; };
-  Box boxes[32];
-  int nb = 0;
-  for (int pass = 0; pass < 2; pass++)
-    for (size_t i = 0; i < D.nodes->count(); i++) {
-      const Node& n = D.nodes->at(i);
-      const bool focus = n.num == focusNode;
-      if (!n.hasPos || n.num == D.mesh->localNum() || (pass == 0) != focus) continue;
-      int x, y;
-      if (!proj(n.lat(), n.lon(), x, y)) continue;
-      char lab[12];
-      displayText(shortLabel(n.num), lab, sizeof(lab));
-      const int w = txtW(lab, F_SMALLB) + 10;
-      Box b = dots ? Box{int16_t(x + 7), int16_t(y - 7), int16_t(x + 7 + w), int16_t(y + 8)}
-                   : Box{int16_t(x - w / 2), int16_t(y - 31), int16_t(x + w / 2), int16_t(y - 16)};
-      bool hit = false;
-      for (int k = 0; k < nb && !hit; k++)
-        hit = b.x0 < boxes[k].x1 && b.x1 > boxes[k].x0 && b.y0 < boxes[k].y1 && b.y1 > boxes[k].y0;
-      if (hit && !focus) continue;
-      if (nb < 32) boxes[nb++] = b;
-      const uint16_t c = color(n);
-      cv.fillRoundRect(b.x0, b.y0, w, 15, 4, focus ? C_ACCENT : C_BG);
-      cv.drawRoundRect(b.x0, b.y0, w, 15, 4, c);
-      txt(b.x0 + w / 2, b.y0 + 8, lab, focus ? C_BG : C_TEXT, F_SMALLB, textdatum_t::middle_center);
-    }
-  // nós local: ponto azul com halo
-  if (g.fix) {
-    int x, y;
-    if (proj(g.lat, g.lon, x, y)) {
-      cv.fillCircle(x, y, 10, C_BLUE_D);
-      cv.fillCircle(x, y, 6, C_TEXT);
-      cv.fillCircle(x, y, 4, C_BLUE);
-    }
-  }
+  s.segs = mapSegs;
+  s.ns = ns;
+  return s;
 }
 
-static void drawRadar(double clat, double clon) {
-  const int cx = W / 2, cy = (MAP_TOP + MAP_BOTTOM) / 2 + 4;
-  const int radiusPx = (MAP_BOTTOM - MAP_TOP) / 2 - 8;
-  const double kx = 111.32 * cos(clat * M_PI / 180.0), ky = 110.57;
-  double maxKm = 0.5;
-  for (size_t i = 0; i < D.nodes->count(); i++) {
-    const Node& n = D.nodes->at(i);
-    if (!n.hasPos) continue;
-    double km = haversineKm(clat, clon, n.lat(), n.lon());
-    if (km < 80 && km > maxKm) maxKm = km;
-  }
-  float kmpp = mapKmPerPx > 0 ? mapKmPerPx : float(maxKm * 1.15 / radiusPx);
-  cv.fillCircle(cx, cy, radiusPx, C_PANEL);
-  for (int r = 1; r <= 3; r++) {
-    int rp = radiusPx * r / 3;
-    cv.drawCircle(cx, cy, rp, C_LINE);
-    char buf[16];
-    fmtDist(rp * kmpp, buf, sizeof(buf));
-    txt(cx + 4, cy - rp + 2, buf, C_FAINT, F_SMALL);
-  }
-  cv.drawFastHLine(cx - radiusPx, cy, radiusPx * 2, C_LINE);
-  cv.drawFastVLine(cx, cy - radiusPx, radiusPx * 2, C_LINE);
-  txt(cx, cy - radiusPx - 1, "N", C_RED, F_SMALLB, textdatum_t::bottom_center);
-  int off = 0;
-  drawMapPins(
-      [&](double lat, double lon, int& x, int& y) {
-        x = cx + int((lon - clon) * kx / kmpp);
-        y = cy - int((lat - clat) * ky / kmpp);
-        return x > -10 && x < W + 10 && y > MAP_TOP + 10 && y < MAP_BOTTOM + 10;
-      },
-      off, true);
-  if (off) {
-    char b[24];
-    snprintf(b, sizeof(b), "+%d %s", off, L("fora", "outside"));
-    pill(W - 8 - txtW(b, F_SMALL) - 12, MAP_BOTTOM - 21, b, C_DIM, C_PANEL);
-  }
-  pill(8, MAP_BOTTOM - 21, L("radar \xC2\xB7 sem mapa no SD", "radar \xC2\xB7 no SD map"), C_DIM, C_PANEL);
+static void focusCard() {
+  const Node* f = D.nodes->get(focusNode);
+  if (!f) return;
+  const GpsState& g = gps::state();
+  char sub[96];
+  distBearingAge(g.fix, g.lat, g.lon, f->hasPos, f->hasPos ? f->lat() : 0, f->hasPos ? f->lon() : 0,
+                 millis() - f->lastHeardMs, sub, sizeof(sub));
+  mapCard(f->num, shortLabel(f->num), f->longName[0] ? f->longName : f->label(), sub);
 }
 
 static void drawMap() {
-  checkMapZooms();
-  double clat, clon;
-  bool haveMe;
-  if (!mapCenter(clat, clon, haveMe)) {
-    txt(W / 2, 96, L("Nenhum n\xC3\xB3 com posi\xC3\xA7\xC3\xA3o.", "No node has a position."), C_DIM, F_BODY,
-        textdatum_t::top_center);
-    txt(W / 2, 116, L("Espera pelo GPS ou por posi\xC3\xA7\xC3\xB5" "es da rede.", "Wait for GPS or mesh positions."), C_FAINT,
-        F_SMALL, textdatum_t::top_center);
+  MapScene s = buildScene();
+  if (!drawMapScene(s, mapZoom, mapKmPerPx)) {
     drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;OK|pr\xC3\xB3ximo n\xC3\xB3", "\xE2\x86\x91\xE2\x86\x93|zoom;OK|next node"));
     return;
-  }
-  int z = 0;
-  if (mapZoomsMask) {
-    z = mapZoom && (mapZoomsMask & (1UL << mapZoom)) ? mapZoom : autoZoom(clat, clon);
-    if (mapZoom && !(mapZoomsMask & (1UL << mapZoom))) mapZoom = 0;
-  }
-  bool drewTiles = false;
-  if (z > 0) {
-    double cx, cy;
-    mercator(clat, clon, z, cx, cy);
-    const double ox = cx - W / 2.0, oy = cy - (MAP_TOP + MAP_BOTTOM) / 2.0;
-    cv.setClipRect(0, MAP_TOP, W, MAP_BOTTOM - MAP_TOP);
-    const uint32_t maxT = (1UL << z) - 1;
-    for (int64_t ty = int64_t(floor((oy + MAP_TOP) / 256)); ty * 256 < oy + MAP_BOTTOM; ty++)
-      for (int64_t tx = int64_t(floor(ox / 256)); tx * 256 < ox + W; tx++) {
-        if (tx < 0 || ty < 0 || tx > int64_t(maxT) || ty > int64_t(maxT)) continue;
-        TileSlot* t = tile(z, uint32_t(tx), uint32_t(ty));
-        const int x = int(tx * 256 - ox), y = int(ty * 256 - oy);
-        if (t && t->ok && t->spr) {
-          t->spr->pushSprite(&cv, x, y);
-          drewTiles = true;
-        } else {
-          for (int gx = 0; gx < 256; gx += 32) cv.drawFastVLine(x + gx, y, 256, C_PANEL);
-          for (int gy = 0; gy < 256; gy += 32) cv.drawFastHLine(x, y + gy, 256, C_PANEL);
-        }
-      }
-    if (drewTiles) {
-      int off = 0;
-      drawMapPins(
-          [&](double lat, double lon, int& x, int& y) {
-            double px, py;
-            mercator(lat, lon, z, px, py);
-            x = int(px - ox);
-            y = int(py - oy);
-            return x > -10 && x < W + 10 && y > MAP_TOP + 10 && y < MAP_BOTTOM + 12;
-          },
-          off, false);
-      cv.clearClipRect();
-      const double mPerPx = 156543.03392 * cos(clat * M_PI / 180.0) / double(1UL << z);
-      scaleBar(W - 6, MAP_TOP + 5, mPerPx);
-      if (off) {
-        char b[24];
-        snprintf(b, sizeof(b), "+%d %s", off, L("fora", "outside"));
-        pill(W - 6 - txtW(b, F_SMALL) - 12, MAP_TOP + 25, b, C_DIM, C_PANEL);
-      }
-      char zb[16];
-      snprintf(zb, sizeof(zb), "zoom %d%s", z, mapZoom ? "" : " auto");
-      pill(6, MAP_BOTTOM - 20, zb, C_DIM, C_PANEL);
-      txt(W - 4, MAP_BOTTOM - 2, "\xC2\xA9 OpenStreetMap", C_FAINT, F_SMALL, textdatum_t::bottom_right);
-    }
-    cv.clearClipRect();
-  }
-  if (!drewTiles) {
-    cv.fillRect(0, MAP_TOP, W, MAP_BOTTOM - MAP_TOP, C_BG);
-    drawRadar(clat, clon);
   }
   focusCard();
   drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|pr\xC3\xB3ximo n\xC3\xB3;Enter|detalhes",
@@ -1586,30 +754,14 @@ static void focusNextWithPos() {
 }
 
 static void handleMap(const InputEvent& ev) {
-  checkMapZooms();
-  if (mapZoomsMask && (ev.kind == IN_UP || ev.kind == IN_DOWN)) {
-    // mosaicos: passa ao zoom seguinte que exista no cartão
-    double clat, clon;
-    bool haveMe;
-    int z = mapZoom;
-    if (!z && mapCenter(clat, clon, haveMe)) z = autoZoom(clat, clon);
-    const int d = ev.kind == IN_UP ? 1 : -1;
-    for (int k = z + d; k >= 1 && k <= 18; k += d)
-      if (mapZoomsMask & (1UL << k)) { mapZoom = k; break; }
-    return;
-  }
-  const int radiusPx = (BOTTOM - TOP) / 2 - 8;
-  if (mapKmPerPx <= 0 && (ev.kind == IN_UP || ev.kind == IN_DOWN)) mapKmPerPx = 10.0f / radiusPx;
-  if (ev.kind == IN_UP) mapKmPerPx /= 1.5f;
-  else if (ev.kind == IN_DOWN) mapKmPerPx *= 1.5f;
-  else if (ev.kind == IN_CLICK) focusNextWithPos();
-  else if (ev.kind == IN_KEY && ev.key == '0') { mapKmPerPx = 0; mapZoom = 0; }
+  MapScene s = buildScene();
+  if (handleMapZoom(s, ev, mapZoom, mapKmPerPx)) return;
+  if (ev.kind == IN_CLICK) focusNextWithPos();
   else if (ev.kind == IN_KEY && ev.key == '\r' && focusNode) {
     refreshNodeOrder();
     for (size_t i = 0; i < nodeOrderN; i++)
       if (D.nodes->at(nodeOrder[i]).num == focusNode) { nodeSel = int(i); nodeDetail = true; tab = T_NODES; }
   }
-  if (mapKmPerPx > 0 && mapKmPerPx < 0.0005f) mapKmPerPx = 0.0005f;
 }
 
 // ── Navegação ───────────────────────────────────────────────────────────────
@@ -1632,23 +784,7 @@ static void drawNav() {
   const int cx = 82, cy = TOP + 95, R = 70;
   const bool moving = g.fix && g.speedKmh > 3;
   const float up = moving ? g.courseDeg : 0;
-  cv.fillCircle(cx, cy, R, C_PANEL);
-  cv.drawCircle(cx, cy, R, C_LINE);
-  cv.drawCircle(cx, cy, R - 15, C_LINE);
-  for (int d = 0; d < 360; d += 15) {
-    float a = (d - up) * float(M_PI) / 180.0f;
-    int l = d % 90 == 0 ? 8 : d % 45 == 0 ? 5 : 3;
-    cv.drawLine(cx + int(sinf(a) * (R - 2)), cy - int(cosf(a) * (R - 2)), cx + int(sinf(a) * (R - 2 - l)),
-                cy - int(cosf(a) * (R - 2 - l)), d % 90 == 0 ? C_TEXT : C_FAINT);
-  }
-  static const char* pts[] = {"N", "E", "S", "O"};
-  static const char* ptsEn[] = {"N", "E", "S", "W"};
-  for (int i = 0; i < 4; i++) {
-    float a = (i * 90 - up) * float(M_PI) / 180.0f;
-    int x = cx + int(sinf(a) * (R - 22)), y = cy - int(cosf(a) * (R - 22));
-    txt(x, y + 1, (config::get().lang ? ptsEn : pts)[i], i == 0 ? C_RED : C_DIM, i == 0 ? F_BOLD : F_SMALL,
-        textdatum_t::middle_center);
-  }
+  drawCompass(cx, cy, R, up);
   const Node* t = D.nodes->get(focusNode);
   const int x0 = 166;
   int y = TOP + 6;
@@ -1663,31 +799,10 @@ static void drawNav() {
     double km = haversineKm(g.lat, g.lon, t->lat(), t->lon());
     double brg = bearingDeg(g.lat, g.lon, t->lat(), t->lon());
     float rel = float(brg) - up;
-    float a = rel * float(M_PI) / 180.0f;
     bool ahead = fabsf(fmodf(rel + 540.0f, 360.0f) - 180.0f) < 15;
     uint16_t col = ahead || !moving ? C_ACCENT : C_GOLD;
-    // agulha
-    int tx = cx + int(sinf(a) * (R - 24)), ty = cy - int(cosf(a) * (R - 24));
-    int lx = cx + int(cosf(a) * 9), ly = cy + int(sinf(a) * 9);
-    int rx = cx - int(cosf(a) * 9), ry = cy - int(sinf(a) * 9);
-    int bx = cx - int(sinf(a) * (R - 42)), by = cy + int(cosf(a) * (R - 42));
-    cv.fillTriangle(bx, by, lx, ly, rx, ry, C_LINE);
-    cv.fillTriangle(tx, ty, lx, ly, rx, ry, col);
-    cv.fillCircle(cx, cy, 5, C_TEXT);
-    cv.fillCircle(cx, cy, 2, C_BG);
-    // distância grande
-    char num[16], unit[8];
-    if (km < 1) { snprintf(num, sizeof(num), "%.0f", km * 1000); snprintf(unit, sizeof(unit), "m"); }
-    else if (km < 100) { snprintf(num, sizeof(num), "%.1f", km); snprintf(unit, sizeof(unit), "km"); }
-    else { snprintf(num, sizeof(num), "%.0f", km); snprintf(unit, sizeof(unit), "km"); }
-    txt(x0, y, num, C_TEXT, F_BIG);
-    txt(x0 + txtW(num, F_BIG) + 4, y + 18, unit, C_DIM, F_TITLE);
-    y += 42;
-    static const char* cp[] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
-    static const char* cpEn[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-    snprintf(buf, sizeof(buf), "%s %.0f\xC2\xB0 %s", L("Rumo", "Bearing"), brg, (config::get().lang ? cpEn : cp)[int((brg + 22.5) / 45) % 8]);
-    txt(x0, y, buf, col, F_BOLD);
-    y += 17;
+    drawNeedle(cx, cy, R, rel, col);
+    y = drawDistance(x0, y, km, brg, col);
     char age[16];
     fmtAge(millis() - t->posMs, age, sizeof(age));
     snprintf(buf, sizeof(buf), "%s %s", L("posi\xC3\xA7\xC3\xA3o de h\xC3\xA1", "position"), age);
@@ -1706,24 +821,7 @@ static void drawNav() {
         C_DIM, F_BODY);
     txt(x0, y + 22, L("\xE2\x86\x91\xE2\x86\x93 escolhe um n\xC3\xB3", "\xE2\x86\x91\xE2\x86\x93 to pick a node"), C_FAINT, F_SMALL);
   }
-  // o nosso GPS
-  const int gy = BOTTOM - 50;
-  cv.fillRoundRect(x0 - 4, gy, W - x0 - 2, 45, 7, C_PANEL);
-  uint16_t gc = g.fix ? C_ACCENT : g.present ? C_GOLD : C_RED;
-  icGps(x0 + 3, gy + 6, gc);
-  if (g.fix) snprintf(buf, sizeof(buf), "GPS \xC2\xB7 %u sat \xC2\xB7 HDOP %.1f", g.sats, g.hdop);
-  else if (g.present) snprintf(buf, sizeof(buf), "GPS %s \xC2\xB7 %u sat", L("sem fix", "no fix"), g.sats);
-  else snprintf(buf, sizeof(buf), "GPS %s", L("sem dados", "no data"));
-  txt(x0 + 18, gy + 11, buf, gc, F_SMALL, textdatum_t::middle_left);
-  if (g.fix) {
-    snprintf(buf, sizeof(buf), "%.5f  %.5f", g.lat, g.lon);
-    txt(x0 + 3, gy + 20, buf, C_DIM, F_SMALL);
-    snprintf(buf, sizeof(buf), "%.0f m \xC2\xB7 %.0f km/h", g.altM, g.speedKmh);
-    txt(x0 + 3, gy + 32, buf, C_DIM, F_SMALL);
-  } else {
-    snprintf(buf, sizeof(buf), "%u baud", unsigned(g.baud));
-    txt(x0 + 3, gy + 24, buf, C_FAINT, F_SMALL);
-  }
+  gpsCard(x0, BOTTOM - 50);
   drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro n\xC3\xB3;M|ver no mapa;OK|detalhes", "\xE2\x86\x91\xE2\x86\x93|other node;M|on map;OK|details"));
 }
 
@@ -1834,50 +932,6 @@ static void handleTrace(const InputEvent& ev) {
 }
 
 // ── Métricas ────────────────────────────────────────────────────────────────
-// Gráfico de barras num cartão: título em cima, barras arredondadas.
-static void chartCard(int x, int y, int w, int h, const char* title, const char* right, const float* v, int n,
-                      float maxV, uint16_t color, float limit = -1) {
-  cv.fillRoundRect(x, y, w, h, 7, C_PANEL);
-  txt(x + 8, y + 5, title, C_DIM, F_SMALL);
-  if (right) txt(x + w - 8, y + 5, right, C_FAINT, F_SMALL, textdatum_t::top_right);
-  const int gx = x + 8, gy = y + 20, gw = w - 16, gh = h - 26;
-  if (maxV <= 0) maxV = 1;
-  const float bw = float(gw) / n;
-  for (int i = 0; i < n; i++) {
-    float f = v[i] > maxV ? 1.0f : v[i] / maxV;
-    int bh = int(gh * f);
-    int bx = gx + int(i * bw), bwi = max(1, int(bw) - (bw >= 4 ? 2 : 0));
-    if (bh < 2) cv.fillRect(bx, gy + gh - 2, bwi, 2, C_LINE);
-    else cv.fillRoundRect(bx, gy + gh - bh, bwi, bh, bwi >= 4 ? 2 : 0, color);
-  }
-  if (limit >= 0 && limit <= maxV) {
-    int ly = gy + gh - int(gh * limit / maxV);
-    for (int xx = gx; xx < gx + gw; xx += 5) cv.drawFastHLine(xx, ly, 3, C_RED);
-  }
-}
-
-// Linha chave → valor dentro de um cartão, com divisória.
-static void kvRow(int x, int y, int w, const char* k, const char* v, uint16_t vc = C_TEXT, bool line = true) {
-  txt(x + 8, y + 10, k, C_DIM, F_SMALL, textdatum_t::middle_left);
-  char f[64];
-  fit(v, w - 16 - txtW(k, F_SMALL) - 10, f, sizeof(f), F_BOLD);
-  txt(x + w - 8, y + 10, f, vc, F_BOLD, textdatum_t::middle_right);
-  if (line) cv.drawFastHLine(x + 8, y + 20, w - 16, C_LINE);
-}
-
-// Cartão com um número grande.
-static void kpi(int x, int y, int w, int h, const char* k, const char* v, const char* sub, uint16_t accent) {
-  cv.fillRoundRect(x, y, w, h, 7, C_PANEL);
-  cv.fillRoundRect(x, y + 8, 3, h - 16, 1, accent);
-  char f[40];
-  fit(k, w - 14, f, sizeof(f), F_SMALL);
-  txt(x + 9, y + 5, f, C_DIM, F_SMALL);
-  fit(v, w - 14, f, sizeof(f), F_TITLE);
-  txt(x + 9, y + 17, f, C_TEXT, F_TITLE);
-  fit(sub, w - 14, f, sizeof(f), F_SMALL);
-  txt(x + 9, y + 35, f, C_FAINT, F_SMALL);
-}
-
 static void drawMetrics() {
   const Metrics& m = *D.metrics;
   const uint32_t now = millis();
@@ -2193,93 +1247,6 @@ static void handleMetrics(const InputEvent& ev) {
 }
 
 // ── campos editáveis (Automações e Configuração) ────────────────────────────
-enum FieldType : uint8_t { FT_BOOL, FT_NUM, FT_ENUM, FT_TEXT, FT_ACTION, FT_HEADER };
-struct FieldView {
-  FieldType type;
-  char label[40];
-  char value[AUTO_TPL_LEN + 30];
-  int8_t on = -1;    // ponto ligado/desligado antes do nome (-1 = sem ponto)
-  bool fav = false;  // estrela depois do nome
-};
-
-// Lista de campos em cartões agrupados por secção, como nas definições de um telemóvel.
-static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldView&), int bottom) {
-  const int RH = 22, y0 = TOP + 3;
-  const int visible = (bottom - y0) / RH;
-  keepVisible(sel, top, visible);
-  FieldView fv, nb;
-  char f[200];
-  for (int i = 0; i < visible && top + i < count; i++) {
-    const int idx = top + i;
-    fv = FieldView();
-    get(idx, fv);
-    const int y = y0 + i * RH;
-    const bool s = idx == sel;
-    if (fv.type == FT_HEADER) {
-      char h[48];
-      fit(fv.label, W - 30, h, sizeof(h), F_SMALLB);
-      sectionLabel(10, y + 13, h);
-      continue;
-    }
-    // fundo do grupo: cantos arredondados no primeiro e no último
-    bool first = idx == 0, last = idx + 1 >= count;
-    if (!first) { nb = FieldView(); get(idx - 1, nb); first = nb.type == FT_HEADER; }
-    if (!last) { nb = FieldView(); get(idx + 1, nb); last = nb.type == FT_HEADER; }
-    const int x = 6, w = W - 14;
-    cv.fillRoundRect(x, y, w, RH, (first || last) ? 7 : 0, C_PANEL);
-    if (first && !last) cv.fillRect(x, y + RH / 2, w, RH - RH / 2, C_PANEL);
-    if (last && !first) cv.fillRect(x, y, w, RH / 2, C_PANEL);
-    if (!last && !s) cv.drawFastHLine(x + 10, y + RH - 1, w - 20, C_LINE);
-    if (s) {
-      cv.fillRoundRect(x, y, w, RH, 7, editing ? C_BLUE_D : C_PANEL2);
-      cv.drawRoundRect(x, y, w, RH, 7, editing ? C_BLUE : C_ACCENT);
-    }
-    // nome (com recuo para as linhas que começam por dois espaços)
-    const char* label = fv.label;
-    int lx = x + 10;
-    if (label[0] == ' ' && label[1] == ' ') { label += 2; lx += 14; }
-    if (fv.on >= 0) {
-      if (fv.on) cv.fillCircle(lx + 3, y + RH / 2, 3, C_ACCENT);
-      else cv.drawCircle(lx + 3, y + RH / 2, 3, C_FAINT);
-      lx += 11;
-    }
-    fit(label, 170, f, sizeof(f), F_BODY);
-    txt(lx, y + RH / 2, f, fv.type == FT_ACTION ? C_GOLD : C_TEXT, F_BODY, textdatum_t::middle_left);
-    int labelEnd = lx + txtW(f, F_BODY);
-    if (fv.fav) { icStar(labelEnd + 8, y + RH / 2, 4, C_GOLD); labelEnd += 14; }
-    // valor
-    const int vr = x + w - 10;
-    const int maxV = vr - labelEnd - 14;
-    if (fv.type == FT_BOOL && !(s && editing)) {
-      const bool on = strcmp(fv.value, L("sim", "on")) == 0;
-      const int sx = vr - 26;
-      cv.fillRoundRect(sx, y + 4, 26, 14, 7, on ? C_ACCENT : C_LINE);
-      cv.fillCircle(on ? sx + 19 : sx + 7, y + 11, 5, on ? C_BG : C_DIM);
-      continue;
-    }
-    if (s && editing && fv.type == FT_TEXT) {
-      const char* p = editBuf;
-      while (txtW(p, F_BODY) > maxV - 4 && *p) { p++; while ((uint8_t(*p) & 0xC0) == 0x80) p++; }
-      int tw = txtW(p, F_BODY);
-      txt(vr - 4, y + RH / 2, p, C_TEXT, F_BODY, textdatum_t::middle_right);
-      cv.fillRect(vr - 2, y + 5, 2, RH - 10, C_ACCENT);
-      (void)tw;
-      continue;
-    }
-    const bool arrows = fv.type == FT_NUM || fv.type == FT_ENUM;
-    fit(fv.value, maxV - (arrows ? 18 : 0), f, sizeof(f), F_BODY);
-    uint16_t vc = arrows ? C_ACCENT : C_DIM;
-    if (s && editing) vc = C_TEXT;
-    if (arrows) {
-      txt(vr, y + RH / 2, "\xE2\x86\x94", C_FAINT, F_SMALL, textdatum_t::middle_right);
-      txt(vr - 17, y + RH / 2, f, vc, F_BODY, textdatum_t::middle_right);
-    } else {
-      txt(vr, y + RH / 2, f, vc, F_BODY, textdatum_t::middle_right);
-    }
-  }
-  scrollbar(top, visible, count, y0, bottom);
-}
-
 // ── Automações ──────────────────────────────────────────────────────────────
 // Linhas: título, ligado, DMs, canais 0–7, intervalo, por minuto, MQTT,
 // título, comandos, título, personalizados, título, registo.
@@ -2510,7 +1477,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_BOOST: lab("RX boosted gain", "RX boosted gain"); yes(c.rxBoostedGain); break;
     case CF_H_CH: fv.type = FT_HEADER; lab("Canais (PSK em Base64)", "Channels (PSK in Base64)"); break;
     case CF_IMPORT: fv.type = FT_ACTION; lab("Importar URL do SD", "Import URL from SD");
-      snprintf(fv.value, sizeof(fv.value), "/meshdeck/channels.txt"); break;
+      snprintf(fv.value, sizeof(fv.value), "%s", MD_SD_DIR "/channels.txt"); break;
     case CF_H_POS: fv.type = FT_HEADER; lab("Posi\xC3\xA7\xC3\xA3o e difus\xC3\xB5" "es", "Position & broadcasts"); break;
     case CF_GPS: lab("GPS", "GPS"); yes(c.gpsEnabled); break;
     case CF_PREC: lab("Precis\xC3\xA3o (bits, 0 = n\xC3\xA3o partilhar)", "Precision (bits, 0 = off)"); num(c.channel[0].positionPrecision); break;
@@ -2805,7 +1772,7 @@ static void drawSniffer() {
   }
   if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
   scrollbar(top, visible, int(n), y0, BOTTOM);
-  drawHint(L("OK|detalhes;tamb\xC3\xA9m em /meshdeck/packets.csv", "OK|details;also in /meshdeck/packets.csv"));
+  drawHint(L("OK|detalhes;tamb\xC3\xA9m em " MD_SD_DIR "/packets.csv", "OK|details;also in " MD_SD_DIR "/packets.csv"));
 }
 
 static void handleSniffer(const InputEvent& ev) {
@@ -2839,6 +1806,7 @@ static bool arrowsChangeValues() {
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
+  langEn = config::get().lang;
   // Primeiro toque com o ecrã desligado só o acorda.
   if (!screenOn) {
     screenOn = true;
@@ -2878,6 +1846,7 @@ static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastBotVersion = 0;
 void loop() {
   const uint32_t now = millis();
   const Config& c = config::get();
+  langEn = c.lang;
   if (screenOn && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
     screenOn = false;
     backlightSet(0);
@@ -2922,55 +1891,15 @@ void loop() {
 }
 
 void splash(const char* line) {
-  static int y = 92;
-  if (y == 92) {
-    cv.fillScreen(C_BG);
-    txt(W / 2, 22, "MeshDeck", C_ACCENT, F_BIG, textdatum_t::top_center);
-    txt(W / 2, 64, "T-Deck \xC2\xB7 Meshtastic standalone", C_DIM, F_BODY, textdatum_t::top_center);
-    cv.drawFastHLine(W / 2 - 60, 84, 120, C_LINE);
-  }
-  cv.fillCircle(28, y + 7, 3, C_ACCENT);
-  txt(38, y + 7, line, C_TEXT, F_BODY, textdatum_t::middle_left);
-  y += 18;
-  cv.pushSprite(0, 0);
+  langEn = config::get().lang;
+  ui::splash("Meshtastic", C_ACCENT, MESHDECK_VERSION, line);
 }
 
 void begin(const Deps& deps) {
   D = deps;
-  loadFonts();
-  tft.init();
-  tft.setRotation(1);
-  tft.fillScreen(C_BG);
-  cv.setColorDepth(16);
-  cv.setPsram(true);
-  cv.createSprite(W, H);
-  backlightSet(config::get().brightness);
+  langEn = config::get().lang;
+  initDisplay(config::get().brightness);
 }
 
 }  // namespace ui
 
-// ── retroiluminação por pulsos (exemplo LilyGO T-Deck) ──────────────────────
-void backlightSet(uint8_t value) {
-  static uint8_t level = 0;
-  static constexpr uint8_t steps = 16;
-  if (value > steps) value = steps;
-  pinMode(PIN_TFT_BL, OUTPUT);
-  if (value == 0) {
-    digitalWrite(PIN_TFT_BL, LOW);
-    delay(3);
-    level = 0;
-    return;
-  }
-  if (level == 0) {
-    digitalWrite(PIN_TFT_BL, HIGH);
-    level = steps;
-    delayMicroseconds(30);
-  }
-  int from = steps - level, to = steps - value;
-  int num = (steps + to - from) % steps;
-  for (int i = 0; i < num; i++) {
-    digitalWrite(PIN_TFT_BL, LOW);
-    digitalWrite(PIN_TFT_BL, HIGH);
-  }
-  level = value;
-}

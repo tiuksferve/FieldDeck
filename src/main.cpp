@@ -11,12 +11,15 @@
 #include <esp_random.h>
 #include <time.h>
 
+#include "app/appinfo.h"
 #include "app/automations.h"
 #include "app/config.h"
 #include "app/messages.h"
 #include "app/metrics.h"
 #include "app/nodedb.h"
 #include "app/platform.h"
+#include "app/sdlog.h"
+#include "app/tz.h"
 #include "board.h"
 #include "hw/gps.h"
 #include "hw/input.h"
@@ -29,9 +32,6 @@
 // A recepção + bot + interface encadeiam várias estruturas na pilha.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
-#ifndef MESHDECK_VERSION
-#define MESHDECK_VERSION "0.1.0"
-#endif
 
 // As estruturas grandes ficam na PSRAM (8 MB no T-Deck).
 static NodeDB* g_nodes;
@@ -41,6 +41,13 @@ static autom::Engine* g_bot;
 static Mesh* g_mesh;
 static LoRaRadio g_radio;
 
+// O router fala com o rádio através de RadioIface.
+struct MeshtasticRadio : RadioIface {
+  bool transmit(const uint8_t* buf, size_t len) override { return g_radio.transmit(buf, len); }
+  bool channelBusy() override { return g_radio.channelBusy(); }
+};
+static MeshtasticRadio g_meshRadio;
+
 // ── platform.h ──────────────────────────────────────────────────────────────
 uint32_t platform::millis32() { return millis(); }
 uint32_t platform::epoch() {
@@ -49,40 +56,9 @@ uint32_t platform::epoch() {
 }
 uint32_t platform::random32() { return esp_random(); }
 
-// Último domingo de um mês (dia do mês), para a hora de verão da UE.
-static int lastSunday(int year, int month) {
-  struct tm t = {};
-  t.tm_year = year - 1900;
-  t.tm_mon = month;  // mês seguinte, dia 0 = último dia deste
-  t.tm_mday = 0;
-  t.tm_hour = 12;
-  time_t tt = mktime(&t);
-  struct tm r;
-  gmtime_r(&tt, &r);
-  return r.tm_mday - r.tm_wday;
-}
-
 int16_t platform::tzOffsetMin() {
   const Config& c = config::get();
-  int16_t off = c.tzMin;
-  uint32_t e = epoch();
-  if (!c.euDst || !e) return off;
-  // UE: de último domingo de Março 01:00 UTC a último domingo de Outubro 01:00 UTC.
-  time_t t = time_t(e);
-  struct tm u;
-  gmtime_r(&t, &u);
-  const int y = u.tm_year + 1900;
-  struct tm s = {}, f = {};
-  s.tm_year = f.tm_year = y - 1900;
-  s.tm_mon = 2;
-  s.tm_mday = lastSunday(y, 2);
-  f.tm_mon = 9;
-  f.tm_mday = lastSunday(y, 9);
-  s.tm_hour = f.tm_hour = 1;
-  // mktime usa a hora local; sem TZ definido no ESP32 é UTC.
-  time_t start = mktime(&s), end = mktime(&f);
-  if (t >= start && t < end) off += 60;
-  return off;
+  return tz::offsetMin(c.tzMin, c.euDst, epoch());
 }
 
 // ── ligações entre módulos ──────────────────────────────────────────────────
@@ -112,7 +88,7 @@ static void onRadioPacket(const uint8_t* buf, size_t len, float snr, int16_t rss
     const Message& m = g_msgs->at(g_msgs->count() - 1);
     if (m.status == MSG_RECEIVED) {
       const Node* n = g_nodes->get(m.from);
-      storage::logMessage(m, n ? n->label() : "?");
+      sdlog::message(m, n ? n->label() : "?");
     }
   }
 }
@@ -125,11 +101,25 @@ static int8_t clampPower() {
   return p > 22 ? 22 : p;
 }
 
+static LoRaParams loraParams() {
+  LoRaParams p;
+  const mesh::Preset& pr = g_mesh->preset();
+  p.freqMHz = g_mesh->frequency();
+  p.bwKHz = pr.bwKHz;
+  p.sf = pr.sf;
+  p.cr = pr.cr;
+  p.syncWord = mesh::SYNC_WORD;
+  p.preamble = mesh::PREAMBLE_LEN;
+  p.powerDbm = clampPower();
+  p.boostedGain = config::get().rxBoostedGain;
+  return p;
+}
+
 static void applyConfig() {
   config::save();
   g_mesh->applyConfig();
   gps::setEnabled(config::get().gpsEnabled);
-  if (!g_radio.reconfigure(g_mesh->frequency(), g_mesh->preset(), clampPower(), config::get().rxBoostedGain))
+  if (!g_radio.reconfigure(loraParams()))
     ui::toast("Erro ao configurar o LoRa");
 }
 
@@ -158,12 +148,12 @@ static int importChannelsFrom(const char* url, char* err, size_t cap) {
   return n;
 }
 
-// Definições → "Importar URL do SD": /meshdeck/channels.txt com o URL de
+// Definições → "Importar URL do SD": /meshdeck/meshtastic/channels.txt com o URL de
 // canais do Meshtastic (o mesmo que a app ou o MeshDeckWeb mostram).
 static int importChannelsFromSd(char* err, size_t cap) {
   static char buf[1200];
-  if (!storage::readText("/meshdeck/channels.txt", buf, sizeof(buf))) {
-    snprintf(err, cap, "Sem /meshdeck/channels.txt");
+  if (!storage::readText(MD_SD_DIR "/channels.txt", buf, sizeof(buf))) {
+    snprintf(err, cap, "Sem " MD_SD_DIR "/channels.txt");
     return -1;
   }
   return importChannelsFrom(buf, err, cap);
@@ -285,7 +275,7 @@ void setup() {
 
   ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd, radioOk, sdOk};
   ui::begin(deps);
-  ui::splash("MeshDeck " MESHDECK_VERSION);
+  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas");
   delay(400);
 
   // ID do nó como no Meshtastic: os últimos 4 bytes do MAC.
@@ -301,9 +291,9 @@ void setup() {
   ui::splash(storage::begin() ? "Cart\xC3\xA3o SD OK" : "Sem cart\xC3\xA3o SD");
   gps::begin(config::get().gpsEnabled);
 
-  g_mesh->begin(nodeNum, &g_radio, localInfo);
-  g_mesh->setPacketLogger(storage::logPacket);
-  if (g_radio.begin(g_mesh->frequency(), g_mesh->preset(), clampPower(), config::get().rxBoostedGain)) {
+  g_mesh->begin(nodeNum, &g_meshRadio, localInfo);
+  g_mesh->setPacketLogger(sdlog::packet);
+  if (g_radio.begin(loraParams())) {
     snprintf(line, sizeof(line), "LoRa %.3f MHz %s %s", g_mesh->frequency(), g_mesh->region().name, g_mesh->preset().name);
   } else {
     snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
@@ -315,7 +305,7 @@ void setup() {
 
 void loop() {
   serialConsole();
-  g_radio.poll(onRadioPacket);
+  g_radio.poll(onRadioPacket, mesh::HEADER_LEN);
   gps::poll();
   InputEvent ev;
   for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);

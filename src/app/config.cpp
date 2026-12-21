@@ -43,11 +43,13 @@ int config::importChannelUrl(const char* url, char* err, size_t errCap) {
 #ifdef ARDUINO
 #include <Preferences.h>
 
+#include "app/appinfo.h"
+
 // Um blob só: a estrutura inteira. Se a versão ou o tamanho mudarem
 // (firmware novo), volta aos valores por defeito em vez de ler lixo.
 bool config::load() {
   Preferences p;
-  if (!p.begin("meshdeck", true)) return false;
+  if (!p.begin(MD_NVS_NS, true)) return false;
   bool ok = false;
   if (p.getUShort("ver", 0) == CONFIG_VERSION && p.getBytesLength("cfg") == sizeof(Config)) {
     Config tmp;
@@ -60,7 +62,7 @@ bool config::load() {
 
 bool config::save() {
   Preferences p;
-  if (!p.begin("meshdeck", false)) return false;
+  if (!p.begin(MD_NVS_NS, false)) return false;
   p.putUShort("ver", CONFIG_VERSION);
   bool ok = p.putBytes("cfg", &g_config, sizeof(Config)) == sizeof(Config);
   p.end();

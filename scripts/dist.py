@@ -1,6 +1,7 @@
 # Depois de compilar, copia os binários para dist/:
-#  MeshDeck-TDeck.bin       → para o Launcher (cartão SD) ou OTA
-#  MeshDeck-TDeck-full.bin  → imagem completa para gravar em 0x0 (esptool/web flasher)
+#  <nome>.bin       → para o Launcher (cartão SD) ou OTA
+#  <nome>-full.bin  → imagem completa para gravar em 0x0 (esptool/web flasher)
+# <nome> vem de custom_dist_name (MeshDeck-TDeck, MeshDeck-MeshCore-TDeck).
 import os
 import shutil
 
@@ -13,7 +14,8 @@ def make_dist(source, target, env):
     dist = os.path.join(proj, "dist")
     os.makedirs(dist, exist_ok=True)
     app = os.path.join(build, "firmware.bin")
-    shutil.copy(app, os.path.join(dist, "MeshDeck-TDeck.bin"))
+    name = env.GetProjectOption("custom_dist_name", "MeshDeck-TDeck")
+    shutil.copy(app, os.path.join(dist, name + ".bin"))
     images = [("0x0", os.path.join(build, "bootloader.bin")),
               ("0x8000", os.path.join(build, "partitions.bin"))]
     boot_app0 = os.path.join(env.PioPlatform().get_package_dir("framework-arduinoespressif32"),
@@ -25,10 +27,10 @@ def make_dist(source, target, env):
     for off, path in images:
         args += [off, path]
     cmd = ('"$PYTHONEXE" "$OBJCOPY" --chip esp32s3 merge_bin -o "%s" --flash_mode qio --flash_freq 80m '
-           '--flash_size 16MB %s' % (os.path.join(dist, "MeshDeck-TDeck-full.bin"),
+           '--flash_size 16MB %s' % (os.path.join(dist, name + "-full.bin"),
                                      " ".join('"%s"' % a for a in args)))
     env.Execute(env.subst(cmd))
-    print("dist/: MeshDeck-TDeck.bin (Launcher) e MeshDeck-TDeck-full.bin (0x0)")
+    print("dist/: %s.bin (Launcher) e %s-full.bin (0x0)" % (name, name))
 
 
 env.AddPostAction("$BUILD_DIR/firmware.bin", make_dist)  # noqa: F821

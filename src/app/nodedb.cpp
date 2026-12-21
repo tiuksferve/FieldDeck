@@ -158,18 +158,3 @@ size_t NodeDB::sorted(uint16_t* out, size_t cap, Sort by, bool (*isFav)(uint32_t
   }
   return k;
 }
-
-static double rad(double d) { return d * M_PI / 180.0; }
-
-double haversineKm(double lat1, double lon1, double lat2, double lon2) {
-  double dlat = rad(lat2 - lat1), dlon = rad(lon2 - lon1);
-  double a = sin(dlat / 2) * sin(dlat / 2) + cos(rad(lat1)) * cos(rad(lat2)) * sin(dlon / 2) * sin(dlon / 2);
-  return 6371.0 * 2 * atan2(sqrt(a), sqrt(1 - a));
-}
-
-double bearingDeg(double lat1, double lon1, double lat2, double lon2) {
-  double p1 = rad(lat1), p2 = rad(lat2), dl = rad(lon2 - lon1);
-  double y = sin(dl) * cos(p2);
-  double x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl);
-  return fmod(atan2(y, x) * 180.0 / M_PI + 360.0, 360.0);
-}

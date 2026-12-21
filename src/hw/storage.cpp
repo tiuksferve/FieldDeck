@@ -4,17 +4,17 @@
 #include <SD.h>
 #include <SPI.h>
 
-#include "app/config.h"
+#include "app/appinfo.h"
 #include "board.h"
 
 static bool g_ok = false;
-static File g_packets;
 static uint32_t g_lastFlush = 0;
 
 bool storage::begin() {
   g_ok = SD.begin(PIN_SD_CS, SPI, 20000000);
   if (!g_ok) return false;
-  if (!SD.exists("/meshdeck")) SD.mkdir("/meshdeck");
+  if (!SD.exists(MD_SD_ROOT)) SD.mkdir(MD_SD_ROOT);
+  if (!SD.exists(MD_SD_DIR)) SD.mkdir(MD_SD_DIR);
   return true;
 }
 
@@ -22,57 +22,32 @@ bool storage::ok() { return g_ok; }
 
 uint64_t storage::freeBytes() { return g_ok ? SD.totalBytes() - SD.usedBytes() : 0; }
 
-static void csvText(File& f, const char* s) {
-  f.print('"');
-  for (; *s; s++) {
-    if (*s == '"') f.print("\"\"");
-    else if (*s == '\n' || *s == '\r') f.print(' ');
-    else f.print(*s);
-  }
-  f.print('"');
-}
+// Um ficheiro de registo fica aberto (o último usado) e é despejado a cada
+// 10 s: abrir e fechar a cada pacote seria lento no cartão.
+static File g_log;
+static char g_logPath[48] = "";
 
-void storage::logPacket(const PacketLog& p) {
-  if (!g_ok || !config::get().sdLog) return;
-  if (!g_packets) {
-    bool fresh = !SD.exists("/meshdeck/packets.csv");
-    g_packets = SD.open("/meshdeck/packets.csv", FILE_APPEND);
-    if (!g_packets) return;
-    if (fresh) g_packets.println("epoch,uptime_ms,dir,from,to,id,port,channel,snr,rssi,hops,hop_limit,hop_start,relay,len,mqtt,dup,want_ack,summary");
+bool storage::appendLine(const char* path, const char* header, const char* line) {
+  if (!g_ok) return false;
+  if (!g_log || strcmp(g_logPath, path) != 0) {
+    if (g_log) g_log.close();
+    bool fresh = !SD.exists(path);
+    g_log = SD.open(path, FILE_APPEND);
+    if (!g_log) return false;
+    snprintf(g_logPath, sizeof(g_logPath), "%s", path);
+    if (fresh && header) g_log.println(header);
   }
-  char line[160];
-  snprintf(line, sizeof(line), "%u,%u,%s,!%08x,!%08x,%08x,%d,%d,%.2f,%d,%d,%u,%u,%02x,%u,%d,%d,%d,", unsigned(p.epoch),
-           unsigned(p.ms), p.tx ? "tx" : "rx", unsigned(p.from), unsigned(p.to), unsigned(p.id),
-           p.port == 0xFFFF ? -1 : int(p.port), p.channel, p.snr, p.rssi, p.hops, p.hopLimit, p.hopStart, p.relayNode,
-           p.len, p.viaMqtt, p.duplicate, p.wantAck);
-  g_packets.print(line);
-  csvText(g_packets, p.summary);
-  g_packets.println();
+  g_log.println(line);
   if (millis() - g_lastFlush > 10000) {
-    g_packets.flush();
+    g_log.flush();
     g_lastFlush = millis();
   }
-}
-
-void storage::logMessage(const Message& m, const char* fromLabel) {
-  if (!g_ok || !config::get().sdLog) return;
-  bool fresh = !SD.exists("/meshdeck/messages.csv");
-  File f = SD.open("/meshdeck/messages.csv", FILE_APPEND);
-  if (!f) return;
-  if (fresh) f.println("epoch,id,from,from_name,to,channel,dm,snr,rssi,hops,text");
-  char line[96];
-  snprintf(line, sizeof(line), "%u,%08x,!%08x,", unsigned(m.epoch), unsigned(m.id), unsigned(m.from));
-  f.print(line);
-  csvText(f, fromLabel);
-  snprintf(line, sizeof(line), ",!%08x,%d,%d,%.2f,%d,%d,", unsigned(m.to), m.channel, m.isDm, m.snr, m.rssi, m.hops);
-  f.print(line);
-  csvText(f, m.text);
-  f.println();
-  f.close();
+  return true;
 }
 
 void storage::flush() {
-  if (g_packets) g_packets.close();
+  if (g_log) g_log.close();
+  g_logPath[0] = 0;
 }
 
 bool storage::readText(const char* path, char* out, size_t cap) {
@@ -94,4 +69,17 @@ size_t storage::readFile(const char* path, uint8_t* out, size_t cap) {
   size_t n = f.size() <= cap ? f.read(out, f.size()) : 0;  // maior do que o buffer: ignora
   f.close();
   return n;
+}
+
+bool storage::writeFile(const char* path, const uint8_t* data, size_t len) {
+  if (!g_ok) return false;
+  char tmp[64];
+  snprintf(tmp, sizeof(tmp), "%s.new", path);
+  File f = SD.open(tmp, FILE_WRITE);
+  if (!f) return false;
+  bool ok = f.write(data, len) == len;
+  f.close();
+  if (!ok) return false;
+  SD.remove(path);
+  return SD.rename(tmp, path);
 }

@@ -21,7 +21,7 @@ struct Deps {
   void (*applyConfig)();  // guardar + reconfigurar o rádio
   void (*reboot)();
   bool (*rebootToLauncher)();  // false = não há Launcher instalado
-  int (*importChannels)(char* err, size_t cap);  // /meshdeck/channels.txt
+  int (*importChannels)(char* err, size_t cap);  // MD_SD_DIR/channels.txt
   bool (*radioOk)();
   bool (*sdOk)();
 };

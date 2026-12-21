@@ -1,0 +1,234 @@
+// mc_tests.cpp — o MeshDeck MeshCore numa rede simulada, com o código oficial
+// do MeshCore em todos os nós.
+//
+//   T-Deck (A) ── Repetidor R ── Rui (B)          A e B não se ouvem
+//        │            └── Room server
+//        └── Carla (C)                            vizinha direta de A
+#include <stdio.h>
+#include <string.h>
+
+#include "mc_sim.h"
+
+uint32_t g_simMs = 1000;
+uint32_t g_simEpoch0 = 1797757200;  // 20/12/2026 09:00 UTC
+
+static int g_fail = 0, g_pass = 0;
+#define CHECK(cond)                                                     \
+  do {                                                                  \
+    if (cond) g_pass++;                                                 \
+    else { g_fail++; printf("FALHOU %s:%d  %s\n", __FILE__, __LINE__, #cond); } \
+  } while (0)
+
+static sim::Air air;
+static sim::Env envA(air, 11);
+static mc::Node* A;
+static sim::ChatPeer* B;
+static sim::ChatPeer* C;
+static sim::Repeater* R;
+static sim::Repeater* ROOM;
+
+static void run(uint32_t ms) {
+  for (uint32_t t = 0; t < ms; t += 5) {
+    g_simMs += 5;
+    air.step();
+    A->loop();
+    B->loop();
+    C->loop();
+    R->loop();
+    ROOM->loop();
+  }
+}
+
+static uint32_t key(const mesh::LocalIdentity& id) { return mc::Node::keyOf(id.pub_key); }
+
+static const mc::Message* lastIn(mc::Node* n, uint8_t kind) {
+  for (size_t i = n->messageCount(); i-- > 0;) {
+    const mc::Message& m = n->messageAt(i);
+    if (m.conv.kind == kind && !m.mine) return &m;
+  }
+  return nullptr;
+}
+
+int main() {
+  mc::Config& cfg = mc::config();
+  mc::defaults(cfg);
+  cfg.channel[1].enabled = true;
+  strcpy(cfg.channel[1].name, "#teste");
+  mc::hashtagKey("#teste", cfg.channel[1].secret);
+
+  // ── utilidades ──
+  {
+    uint8_t k[16];
+    mc::hashtagKey("#test", k);
+    static const uint8_t expect[] = {0x9c, 0xd8, 0xfc, 0xf2, 0x2a, 0x47, 0x33, 0x3b,
+                                     0x59, 0x1d, 0x96, 0xa2, 0xb8, 0x48, 0xb7, 0x3f};
+    CHECK(memcmp(k, expect, 16) == 0);  // exemplo de docs/companion_protocol.md
+    uint8_t pub[16];
+    CHECK(mc::base64Decode("izOH6cXN6mrJ5e26oRXNcg==", pub, 16) == 16);
+    CHECK(pub[0] == 0x8b && pub[15] == 0x72);
+    char b64[32];
+    mc::base64Encode(pub, 16, b64, sizeof(b64));
+    CHECK(strcmp(b64, "izOH6cXN6mrJ5e26oRXNcg==") == 0);
+  }
+
+  A = new mc::Node(envA.radio, envA.clock, envA.rng, envA.rtc, envA.mgr, envA.tables);
+  A->begin(nullptr, 0);
+  A->setName("CT7BRA T-Deck");
+  B = new sim::ChatPeer(air, 22, "Rui Heltec", 38.75, -9.11);
+  C = new sim::ChatPeer(air, 33, "Carla", 38.71, -9.15);
+  R = new sim::Repeater(air, 44, "Monsanto Rpt", "segredo", 38.728, -9.188);
+  ROOM = new sim::Repeater(air, 55, "Sala Lisboa", "sala", 38.73, -9.14, ADV_TYPE_ROOM);
+  air.link(&envA.radio, &R->env.radio, 8.5f);
+  air.link(&envA.radio, &C->env.radio, 5.0f);
+  air.link(&R->env.radio, &B->env.radio, 6.0f);
+  air.link(&R->env.radio, &ROOM->env.radio, 9.0f);
+
+  // ── anúncios ──
+  R->advertise();
+  run(3000);
+  B->node->advertise(true);
+  run(3000);
+  C->node->advertise(true);
+  run(3000);
+  ROOM->advertise();
+  run(3000);
+  A->advertise(true);
+  run(4000);
+  CHECK(A->contactCount() == 4);
+  ContactInfo* cb = A->contactByKey(key(B->node->self_id));
+  ContactInfo* cr = A->contactByKey(key(R->self_id));
+  ContactInfo* cm = A->contactByKey(key(ROOM->self_id));
+  CHECK(cb && strcmp(cb->name, "Rui Heltec") == 0 && cb->type == ADV_TYPE_CHAT);
+  CHECK(cr && cr->type == ADV_TYPE_REPEATER);
+  CHECK(cm && cm->type == ADV_TYPE_ROOM);
+  CHECK(cb && cb->gps_lat == 38750000);
+  const mc::ContactExtra* xb = A->extra(key(B->node->self_id));
+  const mc::ContactExtra* xc = A->extra(key(C->node->self_id));
+  CHECK(xb && xb->hops == 1 && xb->advertPath[0] == R->self_id.pub_key[0]);
+  CHECK(xc && xc->hops == 0);
+  CHECK(B->node->contactByKey(key(A->self_id)) != nullptr);  // B ouviu-nos via R
+  CHECK(A->nameForHash(R->self_id.pub_key[0]) != nullptr);
+
+  // ── DM A → B: primeiro em inundação, ACK pelo caminho de volta ──
+  CHECK(cb && cb->out_path_len == OUT_PATH_UNKNOWN);
+  CHECK(A->sendDm(key(B->node->self_id), "Ola Rui, ouves-me?"));
+  run(8000);
+  const mc::Message* got = lastIn(B->node, mc::CONV_DM);
+  CHECK(got && strcmp(got->text, "Ola Rui, ouves-me?") == 0 && got->hops == 1);
+  const mc::Message& sent = A->messageAt(A->messageCount() - 1);
+  CHECK(sent.mine && sent.status == mc::ST_DELIVERED && sent.flood);
+  CHECK(sent.ackMs > 0);
+  cb = A->contactByKey(key(B->node->self_id));
+  CHECK(cb && (cb->out_path_len & 63) == 1 && cb->out_path[0] == R->self_id.pub_key[0]);  // caminho aprendido
+
+  // ── segunda DM: já vai pela rota direta ──
+  CHECK(A->sendDm(key(B->node->self_id), "Agora pela rota"));
+  run(6000);
+  const mc::Message& sent2 = A->messageAt(A->messageCount() - 1);
+  CHECK(!sent2.flood && sent2.status == mc::ST_DELIVERED);
+  got = lastIn(B->node, mc::CONV_DM);
+  CHECK(got && strcmp(got->text, "Agora pela rota") == 0);
+
+  // ── DM B → A ──
+  CHECK(B->node->sendDm(key(A->self_id), "Sim, 5 por 5!"));
+  run(6000);
+  got = lastIn(A, mc::CONV_DM);
+  CHECK(got && strcmp(got->text, "Sim, 5 por 5!") == 0 && got->unread);
+  mc::ConvKey kb;
+  kb.kind = mc::CONV_DM;
+  kb.key = key(B->node->self_id);
+  CHECK(A->unread(kb) == 1);
+  A->markRead(kb);
+  CHECK(A->unread(kb) == 0);
+
+  // ── canal público: B recebe "nome: texto"; A ouve o eco do repetidor ──
+  CHECK(A->sendChannel(0, "Bom dia rede"));
+  run(5000);
+  got = lastIn(B->node, mc::CONV_CHANNEL);
+  CHECK(got && strcmp(got->text, "Bom dia rede") == 0 && strcmp(got->authorName, "CT7BRA T-Deck") == 0);
+  CHECK(got && got->hops == 1);
+  const mc::Message& ch = A->messageAt(A->messageCount() - 1);
+  CHECK(ch.status == mc::ST_REPEATED && ch.repeats >= 1);
+  CHECK(lastIn(C->node, mc::CONV_CHANNEL) != nullptr);  // C (direto) também
+  // canal #teste
+  CHECK(B->node->sendChannel(1, "teste no hashtag"));
+  run(5000);
+  got = lastIn(A, mc::CONV_CHANNEL);
+  CHECK(got && got->conv.key == 1 && strcmp(got->authorName, "Rui Heltec") == 0);
+  CHECK(got && got->author == key(B->node->self_id));
+
+  // ── login no repetidor: palavra-passe errada, certa, e estado ──
+  CHECK(A->login(key(R->self_id), "errada"));
+  run(6000);
+  const mc::Session* s = A->session(key(R->self_id));
+  CHECK(s && s->state == mc::SS_FAILED);
+  CHECK(A->login(key(R->self_id), "segredo"));
+  run(6000);
+  s = A->session(key(R->self_id));
+  CHECK(s && s->state == mc::SS_OK && (s->perms & 1));
+  CHECK(A->requestStatus(key(R->self_id)));
+  run(6000);
+  s = A->session(key(R->self_id));
+  CHECK(s && s->hasStatus && s->st.batt_milli_volts == 4080 && s->st.n_packets_recv > 4810);
+
+  // ── room server: entra e recebe as publicações com o autor ──
+  sim::Repeater::Post p1;
+  memcpy(p1.author, B->node->self_id.pub_key, 4);
+  p1.ts = g_simEpoch0 + 100;
+  p1.text = "Encontro sabado as 10h";
+  ROOM->posts.push_back(p1);
+  CHECK(A->login(key(ROOM->self_id), "sala"));
+  run(9000);
+  s = A->session(key(ROOM->self_id));
+  CHECK(s && s->state == mc::SS_OK);
+  got = lastIn(A, mc::CONV_ROOM);
+  CHECK(got && strcmp(got->text, "Encontro sabado as 10h") == 0 && got->author == key(B->node->self_id));
+  CHECK(got && strcmp(got->authorName, "Rui Heltec") == 0);
+  // publicar na sala
+  CHECK(A->sendDm(key(ROOM->self_id), "La estarei"));
+  run(6000);
+  CHECK(ROOM->posts.size() == 2 && ROOM->posts.back().text == "La estarei");
+  CHECK(A->messageAt(A->messageCount() - 1).status == mc::ST_DELIVERED);
+
+  // ── DM para quem deixou de responder: 3 tentativas e falha ──
+  air.links.erase({&envA.radio, &C->env.radio});
+  air.links.erase({&C->env.radio, &envA.radio});
+  CHECK(A->sendDm(key(C->node->self_id), "Estas ai?"));
+  run(30000);
+  const mc::Message& lost = A->messageAt(A->messageCount() - 1);
+  CHECK(lost.status == mc::ST_FAILED && lost.attempt == mc::DM_ATTEMPTS - 1);
+  CHECK(A->metrics().dmFailed == 1);
+
+  // ── contactos: exportar e importar ──
+  static uint8_t buf[64 * 1024];
+  size_t n = A->exportContacts(buf, sizeof(buf));
+  CHECK(n > 6);
+  sim::Env envD(air, 66);
+  mc::Node D(envD.radio, envD.clock, envD.rng, envD.rtc, envD.mgr, envD.tables);
+  D.begin(nullptr, 0);
+  CHECK(D.importContacts(buf, n) == 4);
+  ContactInfo* db = D.contactByKey(key(B->node->self_id));
+  CHECK(db && strcmp(db->name, "Rui Heltec") == 0 && (db->out_path_len & 63) == 1);
+
+  // ── identidade: exportar e repor dá a mesma chave ──
+  uint8_t idb[96];
+  size_t il = A->exportIdentity(idb, sizeof(idb));
+  CHECK(il == 96);
+  sim::Env envE(air, 77);
+  mc::Node E(envE.radio, envE.clock, envE.rng, envE.rtc, envE.mgr, envE.tables);
+  E.begin(idb, il);
+  CHECK(memcmp(E.self_id.pub_key, A->self_id.pub_key, 32) == 0);
+
+  // ── métricas e sniffer ──
+  const mc::Metrics& m = A->metrics();
+  CHECK(m.rxTotal > 10 && m.txTotal > 5);
+  CHECK(m.dmAcked >= 3 && m.chHeard >= 1);
+  CHECK(A->logCount() > 10);
+  bool sawAdvert = false;
+  for (size_t i = 0; i < A->logCount(); i++)
+    if (A->logAt(i).type == PAYLOAD_TYPE_ADVERT && strcmp(A->logAt(i).summary, "Rui Heltec (chat)") == 0) sawAdvert = true;
+  CHECK(sawAdvert);
+
+  printf("MeshCore: %d passaram, %d falharam\n", g_pass, g_fail);
+  return g_fail ? 1 : 0;
+}

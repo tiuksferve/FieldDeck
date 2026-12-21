@@ -1,5 +1,6 @@
 // nodedb.h — os nós ouvidos (equivalente ao core/node_store.py do MeshDeckWeb).
 #pragma once
+#include "app/geo.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -97,5 +98,3 @@ class NodeDB {
 };
 
 // Geodesia (graus, km), como no core/automations.py.
-double haversineKm(double lat1, double lon1, double lat2, double lon2);
-double bearingDeg(double lat1, double lon1, double lat2, double lon2);

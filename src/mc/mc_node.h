@@ -1,0 +1,302 @@
+// mc_node.h — o nó MeshCore do MeshDeck.
+//
+// Assenta na camada de chat oficial (BaseChatMesh, em lib/MeshCore): contactos
+// com chave pública, mensagens diretas cifradas ponta a ponta com ACK, canais
+// de grupo, caminhos aprendidos e login em repetidores e room servers. Aqui
+// junta-se o que a interface precisa: histórico de mensagens, novas tentativas,
+// sessões, registo de pacotes (sniffer) e métricas.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <helpers/BaseChatMesh.h>
+#include <helpers/SimpleMeshTables.h>
+
+#include "mc/mc_config.h"
+
+namespace mc {
+
+constexpr int MAX_MSGS = 300;
+constexpr int LOG_SIZE = 128;
+constexpr int HOURS = 24;
+constexpr int MAX_DISCOVERED = 16;
+constexpr int MAX_SESSIONS = 8;
+constexpr int DM_ATTEMPTS = 3;
+
+enum ConvKind : uint8_t { CONV_CHANNEL, CONV_DM, CONV_ROOM };
+
+// Conversa: um canal (key = índice) ou um contacto (key = 4 primeiros bytes
+// da chave pública, que é como os nós MeshCore se reconhecem).
+struct ConvKey {
+  uint8_t kind = CONV_CHANNEL;
+  uint32_t key = 0;
+  bool operator==(const ConvKey& o) const { return kind == o.kind && key == o.key; }
+};
+
+enum MsgStatus : uint8_t {
+  ST_RECEIVED,
+  ST_SENT,       // enviada, à espera
+  ST_REPEATED,   // ouvimos um repetidor a retransmiti-la
+  ST_DELIVERED,  // ACK do destinatário
+  ST_FAILED,
+};
+
+struct Message {
+  uint32_t id = 0;
+  ConvKey conv;
+  bool mine = false;
+  bool unread = false;
+  bool cli = false;            // resposta de linha de comandos de um repetidor
+  uint32_t author = 0;         // prefixo de quem escreveu (0 = desconhecido)
+  char authorName[32] = "";    // canais: o nome antes de ":"
+  char text[MAX_TEXT_LEN + 1] = "";
+  uint32_t epoch = 0;          // hora de quem enviou
+  uint32_t ms = 0;             // millis() quando chegou ou saiu
+  float snr = 0;
+  int8_t hops = -1;            // -1 = desconhecido (rota direta)
+  uint8_t status = ST_RECEIVED;
+  uint8_t attempt = 0;
+  bool flood = false;          // saiu em inundação (sem caminho conhecido)
+  uint8_t repeats = 0;         // ecos ouvidos
+  uint32_t expectedAck[DM_ATTEMPTS] = {0};
+  uint32_t timeoutAt = 0;
+  uint32_t ackMs = 0;          // latência até ao ACK
+  uint8_t pktHash[4] = {0};    // para reconhecer o eco do nosso pacote
+};
+
+// O que ouvimos de cada contacto, além do que o MeshCore guarda.
+struct ContactExtra {
+  uint32_t key = 0;
+  uint32_t heardMs = 0;
+  float snr = 0;
+  int16_t rssi = 0;
+  int8_t hops = -1;           // saltos do último anúncio
+  uint32_t advertMs = 0;
+  uint8_t advertPath[8] = {0};
+  uint8_t advertPathLen = 0;
+};
+
+enum SessionState : uint8_t { SS_NONE, SS_LOGGING_IN, SS_OK, SS_FAILED, SS_TIMEOUT };
+
+// Estatísticas de um repetidor (resposta a REQ_TYPE_GET_STATUS, como no
+// examples/simple_repeater do MeshCore).
+struct RepeaterStats {
+  uint16_t batt_milli_volts;
+  uint16_t curr_tx_queue_len;
+  int16_t noise_floor;
+  int16_t last_rssi;
+  uint32_t n_packets_recv;
+  uint32_t n_packets_sent;
+  uint32_t total_air_time_secs;
+  uint32_t total_up_time_secs;
+  uint32_t n_sent_flood, n_sent_direct;
+  uint32_t n_recv_flood, n_recv_direct;
+  uint16_t err_events;
+  int16_t last_snr;  // × 4
+  uint16_t n_direct_dups, n_flood_dups;
+  uint32_t total_rx_air_time_secs;
+  uint32_t n_recv_errors;
+};
+
+struct Session {
+  uint32_t key = 0;
+  uint8_t state = SS_NONE;
+  uint8_t perms = 0;         // bit 0: administrador
+  uint32_t sinceMs = 0;
+  uint32_t timeoutAt = 0;
+  bool statusPending = false;
+  uint32_t statusTimeoutAt = 0;
+  bool hasStatus = false;
+  uint32_t statusMs = 0;
+  RepeaterStats st = {};
+};
+
+struct PacketLog {
+  uint32_t ms = 0, epoch = 0;
+  bool tx = false;
+  bool dup = false;
+  uint8_t type = 0, route = 0;
+  uint8_t hops = 0;
+  uint8_t len = 0;
+  uint8_t src = 0, dst = 0;  // hashes de 1 byte (quando o tipo os tem)
+  float snr = 0;
+  int16_t rssi = 0;
+  uint8_t path[8] = {0};
+  uint8_t pathN = 0;
+  char summary[56] = "";
+};
+
+struct HourBucket {
+  uint32_t hour = 0;
+  uint16_t rx = 0, tx = 0;
+};
+
+struct Metrics {
+  uint32_t rxTotal = 0, rxDup = 0, txTotal = 0;
+  uint32_t rxByType[16] = {0};
+  uint32_t txByType[16] = {0};
+  uint32_t rxFlood = 0, rxDirect = 0;
+  uint16_t snrHist[16] = {0};   // -20 … +12 dB, 2 dB por coluna
+  uint16_t rssiHist[10] = {0};  // -130 … -30 dBm
+  uint16_t hopsHist[8] = {0};
+  double snrSum = 0;
+  uint32_t snrN = 0;
+  uint32_t dmSent = 0, dmAcked = 0, dmFailed = 0;
+  uint32_t chSent = 0, chHeard = 0;
+  uint32_t advertsHeard = 0, pathUpdates = 0;
+  uint32_t lat[32] = {0};
+  uint8_t latN = 0, latHead = 0;
+  HourBucket hours[HOURS];
+  uint16_t relayCount[256] = {0};  // último salto (hash de 1 byte) dos pacotes ouvidos
+  float avgSnr() const { return snrN ? float(snrSum / snrN) : 0; }
+  bool latency(uint32_t& avg, uint32_t& med, uint32_t& p90) const;
+};
+
+class Node : public BaseChatMesh {
+ public:
+  Node(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::PacketManager& mgr,
+       SimpleMeshTables& tables);
+
+  // Arranque: identidade (nova se buf for vazio), canais e anúncio.
+  void begin(const uint8_t* identity, size_t idLen);
+  size_t exportIdentity(uint8_t* out, size_t cap);
+  void applyConfig();   // nome, canais
+  void loop();          // chamar sempre: rádio, tentativas, sessões
+
+  const char* name() const { return name_; }
+  void setName(const char* n);   // sobrepõe-se ao nome das definições (simulador)
+  uint32_t selfKey() const;
+  static uint32_t keyOf(const uint8_t* pub);
+  static void keyHex(uint32_t key, char* out);   // "a1b2c3d4"
+
+  // Contactos
+  int contactCount() const { return getNumContacts(); }
+  bool contactAt(int i, ContactInfo& out);       // 0 … contactCount()-1
+  ContactInfo* contactByKey(uint32_t key);
+  const ContactExtra* extra(uint32_t key) const;
+  bool removeContactByKey(uint32_t key);
+  bool setFavorite(uint32_t key, bool fav);
+  void resetPath(uint32_t key);
+  const char* contactName(uint32_t key);          // nome ou hex
+  const char* nameForHash(uint8_t hash);          // repetidor com este 1.º byte, ou nullptr
+  int discoveredCount() const { return nDiscovered_; }
+  const ContactInfo& discoveredAt(int i) const { return discovered_[i]; }
+  bool addDiscovered(int i);
+  uint32_t contactsVersion() const { return contactsVersion_; }
+  bool contactsDirty() const { return contactsDirty_; }
+  void clearContactsDirty() { contactsDirty_ = false; }
+  // Guardar/repor no cartão (lista de ContactInfo sem o segredo partilhado).
+  size_t exportContacts(uint8_t* out, size_t cap);
+  int importContacts(const uint8_t* in, size_t len);
+
+  // Mensagens
+  bool sendDm(uint32_t key, const char* text);
+  bool sendChannel(int idx, const char* text);
+  bool sendCli(uint32_t key, const char* command);   // repetidor (administrador)
+  size_t messageCount() const { return nMsgs_; }
+  const Message& messageAt(size_t i) const;           // 0 = mais antiga
+  uint32_t messagesVersion() const { return msgsVersion_; }
+  size_t unread(const ConvKey& k) const;
+  size_t unreadTotal() const;
+  void markRead(const ConvKey& k);
+  size_t conversations(ConvKey* out, size_t cap);     // canais activos e depois as mais recentes
+  const Message* lastOf(const ConvKey& k) const;
+  const char* channelName(int idx) const;
+
+  // Repetidores e rooms
+  bool login(uint32_t key, const char* password);
+  bool requestStatus(uint32_t key);
+  const Session* session(uint32_t key) const;
+  void logout(uint32_t key);
+
+  // Anúncio (advert): flood = toda a rede; senão só os vizinhos diretos.
+  bool advertise(bool flood);
+  uint32_t lastAdvertMs() const { return lastAdvertMs_; }
+  void setLocation(bool has, double lat, double lon);
+
+  // Sniffer e métricas
+  size_t logCount() const { return nLog_; }
+  const PacketLog& logAt(size_t i) const;   // 0 = mais recente
+  uint32_t logVersion() const { return logVersion_; }
+  const Metrics& metrics() const { return metrics_; }
+  const HourBucket* hour(uint32_t nowMs, int ago) const;
+  uint32_t airTxMs() const { return getTotalAirTime(); }
+  uint32_t airRxMs() const { return getReceiveAirTime(); }
+  uint32_t queueLength() const { return uint32_t(_mgr->getOutboundTotal()); }
+  uint32_t floodDups() const { return tables_.getNumFloodDups(); }
+  uint32_t directDups() const { return tables_.getNumDirectDups(); }
+  static const char* typeName(uint8_t payloadType);
+
+ protected:
+  // BaseChatMesh
+  bool isAutoAddEnabled() const override;
+  bool shouldAutoAddContactType(uint8_t type) const override;
+  bool shouldOverwriteWhenFull() const override { return true; }
+  void onDiscoveredContact(ContactInfo& contact, bool is_new, uint8_t path_len, const uint8_t* path) override;
+  ContactInfo* processAck(const uint8_t* data) override;
+  void onContactPathUpdated(const ContactInfo& contact) override;
+  void onMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char* text) override;
+  void onCommandDataRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char* text) override;
+  void onCLICommandRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char* text,
+                        char* reply) override {}
+  void onSignedMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp,
+                           const uint8_t* sender_prefix, const char* text) override;
+  uint32_t calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const override;
+  uint32_t calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const override;
+  void onSendTimeout() override {}
+  void onChannelMessageRecv(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t timestamp,
+                            const char* text) override;
+  uint8_t onContactRequest(const ContactInfo& contact, uint32_t sender_timestamp, const uint8_t* data, uint8_t len,
+                           uint8_t* reply) override { return 0; }
+  void onContactResponse(const ContactInfo& contact, const uint8_t* data, uint8_t len) override;
+  void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis) override;
+  void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) override;
+  // Dispatcher
+  int calcRxDelay(float score, uint32_t air_time) const override { return 0; }  // não somos repetidor
+  void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
+  void logRx(mesh::Packet* pkt, int len, float score) override;
+  void logTx(mesh::Packet* pkt, int len) override;
+
+ private:
+  SimpleMeshTables& tables_;
+  char name_[32] = "";
+  char nameOverride_[32] = "";
+  bool hasLoc_ = false;
+  double lat_ = 0, lon_ = 0;
+
+  Message* msgs_ = nullptr;  // anel de MAX_MSGS
+  size_t nMsgs_ = 0, headMsg_ = 0;
+  uint32_t nextMsgId_ = 1;
+  uint32_t msgsVersion_ = 0;
+  Message& pushMessage();
+  Message* findMessage(uint32_t id);
+  bool isDuplicate(const ConvKey& k, uint32_t author, uint32_t epoch, const char* text) const;
+  void resend(Message& m);
+
+  ContactExtra extras_[MAX_CONTACTS + MAX_ANON_CONTACTS];
+  int nExtras_ = 0;
+  ContactExtra& extraFor(uint32_t key);
+  uint32_t contactsVersion_ = 0;
+  bool contactsDirty_ = false;
+  ContactInfo discovered_[MAX_DISCOVERED];
+  int nDiscovered_ = 0;
+
+  Session sessions_[MAX_SESSIONS];
+  Session& sessionFor(uint32_t key);
+  uint32_t pendingLogin_ = 0, pendingStatus_ = 0;
+
+  PacketLog log_[LOG_SIZE];
+  size_t nLog_ = 0, headLog_ = 0;
+  uint32_t logVersion_ = 0;
+  PacketLog* curRx_ = nullptr;   // pacote a ser processado agora
+  float lastSnr_ = 0;
+  int16_t lastRssi_ = 0;
+  PacketLog& pushLog();
+
+  Metrics metrics_;
+  void countHour(bool tx);
+  uint32_t lastAdvertMs_ = 0;
+  uint32_t sendingMsgId_ = 0;    // a mensagem cujo pacote está a ser criado
+};
+
+}  // namespace mc

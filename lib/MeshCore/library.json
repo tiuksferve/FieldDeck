@@ -1,0 +1,10 @@
+{
+  "name": "MeshCore",
+  "version": "1.10.0",
+  "description": "Núcleo do protocolo MeshCore (cópia parcial de github.com/meshcore-dev/MeshCore, commit 0ec908371c9e3e6c9244edff323990cfcf794a88, licença MIT)",
+  "dependencies": {
+    "rweather/Crypto": "^0.4.0",
+    "densaugeo/base64": "~1.4.0"
+  },
+  "build": { "srcFilter": ["+<*.cpp>", "+<helpers/*.cpp>"] }
+}

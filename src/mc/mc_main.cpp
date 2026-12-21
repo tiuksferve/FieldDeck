@@ -1,0 +1,388 @@
+// MeshDeck MeshCore — nó MeshCore standalone para o LILYGO T-Deck Plus.
+//
+// O mesmo hardware, a mesma interface e o mesmo cartão SD do MeshDeck
+// Meshtastic, mas com o protocolo MeshCore (biblioteca oficial em
+// lib/MeshCore): identidade Ed25519, contactos por advert, mensagens diretas
+// com caminho aprendido e ACK, canais, repetidores e room servers.
+// Definições em NVS "md-meshcore"; contactos e registos em /meshdeck/meshcore.
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <esp_ota_ops.h>
+#include <esp_random.h>
+#include <sys/time.h>
+#include <time.h>
+
+#include <helpers/StaticPoolPacketManager.h>
+
+#include "app/appinfo.h"
+#include "app/platform.h"
+#include "app/tz.h"
+#include "board.h"
+#include "hw/gps.h"
+#include "hw/input.h"
+#include "hw/power.h"
+#include "hw/radio.h"
+#include "hw/storage.h"
+#include "mc/mc_config.h"
+#include "mc/mc_node.h"
+#include "mc/ui_mc.h"
+
+// A recepção + criptografia + interface encadeiam várias estruturas na pilha.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+
+static LoRaRadio g_radio;
+static mc::Node* g_node;
+
+// ── relógio ─────────────────────────────────────────────────────────────────
+// Hora do GPS (gps.cpp acerta o relógio do sistema). Antes disso: a hora da
+// compilação, ou a mais recente que ouvimos num advert (o relógio dos outros).
+static uint32_t buildEpoch() {
+  static const char* months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  char m[4] = {__DATE__[0], __DATE__[1], __DATE__[2], 0};
+  struct tm t = {};
+  t.tm_mon = int((strstr(months, m) - months) / 3);
+  t.tm_mday = atoi(__DATE__ + 4);
+  t.tm_year = atoi(__DATE__ + 7) - 1900;
+  t.tm_hour = atoi(__TIME__);
+  t.tm_min = atoi(__TIME__ + 3);
+  return uint32_t(mktime(&t));
+}
+
+static void setSystemTime(uint32_t e) {
+  struct timeval tv = {time_t(e), 0};
+  settimeofday(&tv, nullptr);
+}
+
+static bool clockValid() { return time(nullptr) > 1700000000; }
+
+uint32_t platform::millis32() { return millis(); }
+uint32_t platform::epoch() { return clockValid() ? uint32_t(time(nullptr)) : 0; }
+uint32_t platform::random32() { return esp_random(); }
+int16_t platform::tzOffsetMin() {
+  const mc::Config& c = mc::config();
+  return tz::offsetMin(c.tzMin, c.euDst, epoch());
+}
+
+struct McClock : mesh::MillisecondClock {
+  unsigned long getMillis() override { return millis(); }
+};
+struct McRtc : mesh::RTCClock {
+  uint32_t getCurrentTime() override {
+    if (!clockValid()) setSystemTime(buildEpoch());
+    return uint32_t(time(nullptr));
+  }
+  void setCurrentTime(uint32_t t) override { setSystemTime(t); }
+};
+struct McRng : mesh::RNG {
+  void random(uint8_t* dest, size_t sz) override { esp_fill_random(dest, sz); }
+};
+
+// ── rádio para o Dispatcher do MeshCore ─────────────────────────────────────
+// transmit() bloqueia até o pacote sair, por isso o envio "acaba" logo.
+struct McRadio : mesh::Radio {
+  float snr = 0;
+  int16_t rssi = 0;
+  int recvRaw(uint8_t* bytes, int sz) override {
+    size_t len = size_t(sz);
+    if (!g_radio.receive(bytes, len, snr, rssi, 2)) return 0;
+    return int(len);
+  }
+  uint32_t getEstAirtimeFor(int len) override { return g_radio.airtimeMs(size_t(len)); }
+  float packetScore(float s, int len) override {
+    static const float threshold[] = {-7.5f, -10, -12.5f, -15, -17.5f, -20};  // SF7 … SF12
+    const int sf = mc::config().sf;
+    if (sf < 7 || sf > 12 || s < threshold[sf - 7]) return 0;
+    float v = (s - threshold[sf - 7]) / 10.0f * (1 - len / 256.0f);
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+  bool startSendRaw(const uint8_t* bytes, int len) override { return g_radio.transmit(bytes, size_t(len)); }
+  bool isSendComplete() override { return true; }
+  void onSendFinished() override {}
+  bool isInRecvMode() const override { return true; }
+  bool isReceiving() override { return g_radio.channelBusy(); }
+  float getLastRSSI() const override { return rssi; }
+  float getLastSNR() const override { return snr; }
+};
+
+static McRadio g_mcRadio;
+static McClock g_clock;
+static McRtc g_rtc;
+static McRng g_rng;
+static StaticPoolPacketManager* g_mgr;
+static SimpleMeshTables* g_tables;
+
+static LoRaParams loraParams() {
+  const mc::Config& c = mc::config();
+  LoRaParams p;
+  p.freqMHz = c.freqMHz;
+  p.bwKHz = c.bwKHz;
+  p.sf = c.sf;
+  p.cr = c.cr;
+  p.syncWord = 0x12;  // RADIOLIB_SX126X_SYNC_WORD_PRIVATE, como o MeshCore
+  p.preamble = 16;
+  p.powerDbm = c.txPower > 22 ? 22 : c.txPower;
+  p.boostedGain = c.boostedGain;
+  return p;
+}
+
+// ── cartão SD ───────────────────────────────────────────────────────────────
+static constexpr const char* CONTACTS_FILE = MD_SD_DIR "/contacts.bin";
+static uint8_t* g_contactsBuf;
+static constexpr size_t CONTACTS_CAP = 6 + size_t(MAX_CONTACTS) * 160;
+
+static void saveContacts() {
+  if (!storage::ok() || !g_contactsBuf) return;
+  size_t n = g_node->exportContacts(g_contactsBuf, CONTACTS_CAP);
+  if (n && storage::writeFile(CONTACTS_FILE, g_contactsBuf, n)) g_node->clearContactsDirty();
+}
+
+static int loadContacts() {
+  if (!storage::ok() || !g_contactsBuf) return -1;
+  size_t n = storage::readFile(CONTACTS_FILE, g_contactsBuf, CONTACTS_CAP);
+  return n ? g_node->importContacts(g_contactsBuf, n) : 0;
+}
+
+static void csvText(const char* in, char* out, size_t cap) {
+  size_t o = 0;
+  out[o++] = '"';
+  for (; *in && o + 3 < cap; in++) {
+    if (*in == '"') out[o++] = '"';
+    out[o++] = *in == '\n' ? ' ' : *in;
+  }
+  out[o++] = '"';
+  out[o] = 0;
+}
+
+// Mensagens novas (recebidas e enviadas) para messages.csv.
+static void logMessages() {
+  static uint32_t lastId = 0;
+  if (!mc::config().sdLog || !storage::ok()) return;
+  for (size_t i = 0; i < g_node->messageCount(); i++) {
+    const mc::Message& m = g_node->messageAt(i);
+    if (m.id <= lastId) continue;
+    lastId = m.id;
+    char conv[48], who[48], text[MAX_TEXT_LEN * 2 + 4], line[MAX_TEXT_LEN * 2 + 160];
+    if (m.conv.kind == mc::CONV_CHANNEL) snprintf(conv, sizeof(conv), "#%s", g_node->channelName(int(m.conv.key)));
+    else snprintf(conv, sizeof(conv), "%s%s", m.conv.kind == mc::CONV_ROOM ? "room:" : "", g_node->contactName(m.conv.key));
+    csvText(m.mine ? g_node->name() : (m.authorName[0] ? m.authorName : "?"), who, sizeof(who));
+    csvText(m.text, text, sizeof(text));
+    char convQ[64];
+    csvText(conv, convQ, sizeof(convQ));
+    snprintf(line, sizeof(line), "%lu,%s,%s,%s,%.1f,%d,%s", (unsigned long)m.epoch, m.mine ? "tx" : "rx", convQ, who, m.snr,
+             m.hops, text);
+    storage::appendLine(MD_SD_DIR "/messages.csv", "epoch,dir,conv,from,snr,hops,text", line);
+  }
+}
+
+// ── acções da interface ─────────────────────────────────────────────────────
+static void applyConfig() {
+  mc::save();
+  g_node->applyConfig();
+  gps::setEnabled(mc::config().gpsEnabled);
+  if (!g_radio.reconfigure(loraParams())) ui::toast("Erro ao configurar o LoRa");
+}
+
+static void reboot() {
+  saveContacts();
+  storage::flush();
+  delay(100);
+  ESP.restart();
+}
+
+// O Launcher (bmorcelli) fica noutra partição de app: basta mudar a de arranque.
+static bool rebootToLauncher() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  const esp_partition_t* target =
+      esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+  if (!target) target = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_TEST, nullptr);
+  if (!target || target == running) return false;
+  if (esp_ota_set_boot_partition(target) != ESP_OK) return false;
+  reboot();
+  return true;
+}
+
+static bool radioOk() { return g_radio.ok(); }
+static bool sdOk() { return storage::ok(); }
+
+// ── consola série (USB, 115200) ─────────────────────────────────────────────
+static void printInfo() {
+  const mc::Config& c = mc::config();
+  const uint8_t* k = g_node->self_id.pub_key;
+  Serial.printf("%s  key %02x%02x%02x%02x…  %.3f MHz SF%u BW%.1f CR4/%u  %d dBm\n", g_node->name(), k[0], k[1], k[2], k[3],
+                c.freqMHz, c.sf, c.bwKHz, c.cr, c.txPower);
+  for (int i = 0; i < mc::CHANNELS; i++)
+    if (c.channel[i].enabled) Serial.printf("  canal %d: %s\n", i, c.channel[i].name);
+  const GpsState& g = gps::state();
+  Serial.printf("contactos %d  GPS %s fix=%d sats=%u  bat %.2fV  SD %s  LoRa %s rx=%u crc=%u\n", g_node->contactCount(),
+                g.present ? "ok" : "sem dados", g.fix, g.sats, power::voltage(), storage::ok() ? "ok" : "-",
+                g_radio.ok() ? "ok" : "ERRO", unsigned(g_radio.rxCount()), unsigned(g_radio.crcErrors()));
+}
+
+static bool parseKey(const char* hex, uint32_t& key) {
+  uint8_t b[4];
+  for (int i = 0; i < 4; i++) {
+    unsigned v;
+    if (sscanf(hex + i * 2, "%2x", &v) != 1) return false;
+    b[i] = uint8_t(v);
+  }
+  memcpy(&key, b, 4);
+  return true;
+}
+
+static void runCommand(char* line) {
+  char* arg = strchr(line, ' ');
+  if (arg) *arg++ = 0;
+  else arg = line + strlen(line);
+  if (!strcmp(line, "info")) {
+    printInfo();
+  } else if (!strcmp(line, "contacts")) {
+    ContactInfo c;
+    for (int i = 0; i < g_node->contactCount(); i++) {
+      if (!g_node->contactAt(i, c)) continue;
+      Serial.printf("%02x%02x%02x%02x type %u %-24s path %s%d\n", c.id.pub_key[0], c.id.pub_key[1], c.id.pub_key[2],
+                    c.id.pub_key[3], c.type, c.name, c.out_path_len == OUT_PATH_UNKNOWN ? "flood " : "",
+                    c.out_path_len == OUT_PATH_UNKNOWN ? 0 : (c.out_path_len & 63));
+    }
+  } else if (!strcmp(line, "send")) {  // send [canal] texto
+    int ch = 0;
+    if (arg[0] >= '0' && arg[0] <= '7' && arg[1] == ' ') { ch = arg[0] - '0'; arg += 2; }
+    Serial.println(g_node->sendChannel(ch, arg) ? "enviada" : "erro");
+  } else if (!strcmp(line, "dm")) {  // dm a1b2c3d4 texto
+    char* text = strchr(arg, ' ');
+    uint32_t key;
+    if (!text || !parseKey(arg, key)) { Serial.println("uso: dm <8 hex da chave> texto"); return; }
+    Serial.println(g_node->sendDm(key, text + 1) ? "enviada" : "contacto desconhecido");
+  } else if (!strcmp(line, "advert")) {
+    Serial.println(g_node->advertise(true) ? "advert enviado" : "erro");
+  } else if (!strcmp(line, "reboot")) {
+    reboot();
+  } else if (!strcmp(line, "launcher")) {
+    if (!rebootToLauncher()) Serial.println("Launcher n\xC3\xA3o encontrado");
+  } else {
+    Serial.println("comandos: info | contacts | send [canal] texto | dm <hex> texto | advert | reboot | launcher");
+  }
+}
+
+static void serialConsole() {
+  static char line[300];
+  static size_t n = 0;
+  while (Serial.available()) {
+    char c = char(Serial.read());
+    if (c == '\n' || c == '\r') {
+      if (n) {
+        line[n] = 0;
+        runCommand(line);
+        n = 0;
+      }
+    } else if (n < sizeof(line) - 1) {
+      line[n++] = c;
+    }
+  }
+}
+
+template <typename T, typename... A>
+static T* psramNew(A&&... args) {
+  void* p = heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!p) p = malloc(sizeof(T));
+  return new (p) T(static_cast<A&&>(args)...);
+}
+
+// ── arranque ────────────────────────────────────────────────────────────────
+void setup() {
+  pinMode(PIN_POWER_ON, OUTPUT);
+  digitalWrite(PIN_POWER_ON, HIGH);
+  Serial.begin(115200);
+  for (int cs : {PIN_TFT_CS, PIN_SD_CS, PIN_LORA_CS}) {
+    pinMode(cs, OUTPUT);
+    digitalWrite(cs, HIGH);
+  }
+  SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+
+  mc::load();
+  g_mgr = new StaticPoolPacketManager(24);
+  g_tables = psramNew<SimpleMeshTables>();
+  g_node = psramNew<mc::Node>(g_mcRadio, g_clock, g_rng, g_rtc, *g_mgr, *g_tables);
+  g_contactsBuf = (uint8_t*)heap_caps_malloc(CONTACTS_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+
+  ui::McDeps deps{g_node, applyConfig, reboot, rebootToLauncher, saveContacts, radioOk, sdOk};
+  ui::begin(deps);
+  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")");
+
+  // Identidade: guardada no NVS; a primeira vez cria-se uma nova.
+  uint8_t id[PRV_KEY_SIZE + PUB_KEY_SIZE];
+  size_t idLen = 0;
+  const bool hadId = mc::loadIdentity(id, sizeof(id), idLen);
+  g_node->begin(hadId ? id : nullptr, hadId ? idLen : 0);
+  if (!hadId) {
+    idLen = g_node->exportIdentity(id, sizeof(id));
+    mc::saveIdentity(id, idLen);
+  }
+  memset(id, 0, sizeof(id));
+
+  power::begin();
+  ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  const bool sd = storage::begin();
+  int loaded = sd ? loadContacts() : -1;
+  char line[96];
+  const uint8_t* k = g_node->self_id.pub_key;
+  snprintf(line, sizeof(line), "Identidade %02x%02x%02x%02x\xE2\x80\xA6 \xC2\xB7 %d contactos", k[0], k[1], k[2], k[3],
+           loaded > 0 ? loaded : 0);
+  ui::splash(line);
+  ui::splash(sd ? "Cart\xC3\xA3o SD OK (" MD_SD_DIR ")" : "Sem cart\xC3\xA3o SD (contactos s\xC3\xB3 na RAM)");
+  gps::begin(mc::config().gpsEnabled);
+
+  const mc::Config& c = mc::config();
+  if (g_radio.begin(loraParams()))
+    snprintf(line, sizeof(line), "LoRa %.3f MHz \xC2\xB7 SF%u \xC2\xB7 %g kHz \xC2\xB7 4/%u", c.freqMHz, c.sf, c.bwKHz, c.cr);
+  else
+    snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
+  ui::splash(line);
+  Serial.printf("MeshDeck MeshCore %s  %s\n", MESHDECK_VERSION, line);
+  delay(800);
+}
+
+void loop() {
+  static uint32_t lastGps = 0, lastSave = 0, lastClock = 0;
+  static bool bootAdvert = false;
+  const uint32_t now = millis();
+  serialConsole();
+  gps::poll();
+  InputEvent ev;
+  for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);
+  g_node->loop();
+
+  // posição para os adverts
+  if (now - lastGps > 30000) {
+    lastGps = now;
+    const GpsState& g = gps::state();
+    g_node->setLocation(g.fix, g.lat, g.lon);
+  }
+  // sem GPS: adopta a hora mais recente dos adverts ouvidos
+  if (now - lastClock > 60000 && !gps::state().timeSet) {
+    lastClock = now;
+    uint32_t newest = 0;
+    ContactInfo ci;
+    for (int i = 0; i < g_node->contactCount(); i++)
+      if (g_node->contactAt(i, ci) && ci.last_advert_timestamp > newest) newest = ci.last_advert_timestamp;
+    if (newest > uint32_t(time(nullptr)) + 60) setSystemTime(newest);
+  }
+  // adverts: um só para os vizinhos ao arrancar; em inundação a cada N horas
+  const uint8_t hours = mc::config().advertHours;
+  if (!bootAdvert && now > 15000) {
+    bootAdvert = true;
+    g_node->advertise(false);
+  } else if (hours && now - g_node->lastAdvertMs() > hours * 3600000UL) {
+    g_node->advertise(true);
+  }
+  // contactos para o SD, sem gastar o cartão a cada advert
+  if (g_node->contactsDirty() && now - lastSave > 60000) {
+    lastSave = now;
+    saveContacts();
+  }
+  logMessages();
+  power::update();
+  ui::loop();
+  delay(2);
+}

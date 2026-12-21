@@ -57,6 +57,7 @@ LGFX_TDeck* LGFX_TDeck::instance = nullptr;
 // Cartão SD falso: MESHDECK_SD aponta para uma pasta com maps/{z}/{x}/{y}.jpg.
 static std::string g_sdRoot;
 static bool g_sdMaps = true;
+bool storage::ok() { return true; }
 bool storage::exists(const char* path) {
   if (!g_sdMaps || g_sdRoot.empty()) return false;
   struct stat st;
@@ -510,7 +511,7 @@ int main() {
   ui::splash("Configura\xC3\xA7\xC3\xA3o carregada (NVS)");
   ui::splash("PSRAM 8 MB \xC2\xB7 n\xC3\xB3 !7bda3c2e");
   ui::splash("Teclado OK \xC2\xB7 trackball OK");
-  ui::splash("Cart\xC3\xA3o SD OK (/meshdeck)");
+  ui::splash("Cart\xC3\xA3o SD OK (/meshdeck/meshtastic)");
   ui::splash("GPS: u-blox a 38400 baud");
   ui::splash("LoRa SX1262: 869.525 MHz EU_868 LongFast");
   ui::splash("Pronto.");

@@ -1,0 +1,5 @@
+{
+  "name": "ed25519",
+  "description": "Ed25519 de Orson Peters (orlp/ed25519), como vem no MeshCore (licença zlib)",
+  "build": { "srcFilter": ["+<*.c>"] }
+}

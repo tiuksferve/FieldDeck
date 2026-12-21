@@ -8,6 +8,16 @@ não precisa de telemóvel, de PC nem do firmware Meshtastic.
 Fala o protocolo Meshtastic pelo ar e é compatível com os nós da rede: canais
 com PSK, NodeInfo, posição, telemetria, ACKs, traceroute e mensagens directas.
 
+Há dois firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
+O ecrã inicial diz qual está a correr:
+
+| Firmware | Ambiente | Ficheiro para o Launcher |
+|---|---|---|
+| **MeshDeck Meshtastic** | `pio run -e tdeck` | `dist/MeshDeck-TDeck.bin` |
+| **MeshDeck MeshCore** | `pio run -e tdeck-meshcore` | `dist/MeshDeck-MeshCore-TDeck.bin` |
+
+Ver [MeshDeck MeshCore](#meshdeck-meshcore).
+
 > Estado: compilado e testado no Linux (protocolo, rede simulada, automações).
 > **Ainda não correu no hardware.** A secção [Quando o T-Deck chegar](#quando-o-t-deck-chegar)
 > é a lista de verificação.
@@ -88,7 +98,7 @@ O ecrã de arranque mostra uma linha por componente:
 |---|---|---|
 | `Nó !xxxxxxxx` | o ID (últimos 4 bytes do MAC, como no Meshtastic) | — |
 | `Teclado OK` | ESP32-C3 do teclado em I2C 0x55 | desligar/ligar; o C3 demora a arrancar |
-| `Cartão SD OK` | cria `/meshdeck` | formatar FAT32 |
+| `Cartão SD OK` | cria `/meshdeck/meshtastic` | formatar FAT32 |
 | `LoRa 869.525 MHz EU_868 LongFast` | SX1262 a receber | `LoRa ERRO <código>`: ver os códigos do RadioLib |
 
 Na consola série, `info` mostra o estado de tudo (GPS, bateria, SD, contadores do LoRa).
@@ -114,7 +124,7 @@ os 8 canais e as chaves, importa o URL de canais por uma de duas vias:
 ~/PycharmProjects/MeshDeckWeb/.venv/bin/meshtastic --host localhost --info | grep "Complete URL"
 ```
 
-- **Pelo cartão**: guarda o URL em `/meshdeck/channels.txt` e escolhe
+- **Pelo cartão**: guarda o URL em `/meshdeck/meshtastic/channels.txt` e escolhe
   *Configuração → Importar URL do SD*.
 - **Pela consola série**: `url https://meshtastic.org/e/#…`
 
@@ -139,7 +149,7 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 2. *Nós*: o nó do Pi com SNR, bateria e posição.
 3. *Nós → menu → Traceroute* ao nó do Pi.
 4. *Automações*: ligar, e mandar `ping` do Pi por DM.
-5. *Sniffer* e `/meshdeck/packets.csv`: tudo o que se ouve.
+5. *Sniffer* e `/meshdeck/meshtastic/packets.csv`: tudo o que se ouve.
 
 ---
 
@@ -184,7 +194,16 @@ src/
   app/automations.*   porte do core/automations.py
   app/config.*        definições (NVS) e importação do URL de canais
   hw/                 radio (RadioLib), gps (TinyGPSPlus), input, power, storage (SD)
-  ui/                 LovyanGFX: display.h + ui.cpp (os 9 separadores)
+  app/appinfo.h       NVS e pasta do SD de cada app; versão
+  app/geo.h, app/tz.h distâncias/rumos; fuso e hora de verão da UE (comuns)
+  ui/kit.h            peças comuns da interface (paleta, cartões, mapa, bússola, balões)
+  ui/                 LovyanGFX: display.h + ui.cpp (os 9 separadores Meshtastic)
+  mc/                 MeshDeck MeshCore (só no ambiente tdeck-meshcore):
+    mc_main.cpp       arranque, rádio para o Dispatcher, relógio, SD, consola
+    mc_node.*         o nó MeshCore (BaseChatMesh): mensagens, ACKs, sessões, métricas
+    mc_config.*       definições (NVS md-meshcore), presets, canais #hashtag
+    ui_mc.cpp         os 8 separadores MeshCore
+lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
 tests/host/           testes no Linux (sem hardware)
 ```
 
@@ -207,10 +226,73 @@ make -C tests/host test
   DM com ACK por B (e latência), DM falhada após 3 tentativas, traceroute ida
   e volta com SNR, bot (pong com saltos, intervalo, frase ignorada, favoritos,
   ajuda), canal privado e CLIENT_MUTE.
+- **`mc_tests`** corre o MeshDeck MeshCore numa rede simulada com o código
+  oficial do MeshCore em todos os nós (T-Deck, repetidor, room server, outros
+  clientes): adverts e contactos, DM em inundação com ACK e caminho aprendido,
+  DM seguinte por rota direta, canal público com eco do repetidor, canal
+  #hashtag, login (errado/certo) e estado do repetidor, publicações da room com
+  autor, DM falhada após 3 tentativas, exportar/importar contactos e identidade.
 
 ### Capturas de ecrã
 
 `make -C tests/host screenshots` compila o `ui.cpp` com o LovyanGFX para Linux (sprite em memória, `tests/host/sim/`) e grava os PNG em `tests/host/sim/out/`. Com `MESHDECK_SD=pasta` (onde existe `pasta/maps/…`) o mapa usa mosaicos. Os nós, nomes e posições são inventados.
+
+`make -C tests/host screenshots-mc` faz o mesmo para a interface MeshCore (`tests/host/sim/out-mc/`), com uma rede MeshCore simulada e chaves geradas na hora.
+
+### Várias apps no mesmo T-Deck (Launcher)
+
+Cada app MeshDeck guarda as definições num namespace NVS próprio e os registos
+numa pasta própria do cartão (`src/app/appinfo.h`). Trocar de app no Launcher não
+apaga nem mistura os dados da outra:
+
+| App | NVS | Cartão SD |
+|---|---|---|
+| MeshDeck Meshtastic | `md-meshtastic` | `/meshdeck/meshtastic/` |
+| MeshDeck MeshCore | `md-meshcore` | `/meshdeck/meshcore/` |
+
+Os mosaicos do mapa em `/maps` são comuns.
+
+## MeshDeck MeshCore
+
+Nó [MeshCore](https://github.com/meshcore-dev/MeshCore) standalone (cliente,
+como a app companion, mas sem telemóvel). Usa a biblioteca oficial (MIT,
+copiada em `lib/MeshCore`), por isso a cifra, os pacotes, os ACKs e os caminhos
+são os mesmos dos outros nós MeshCore.
+
+![Ecrãs do MeshDeck MeshCore (simulação)](docs/screenshots/galeria-meshcore.jpg)
+
+O MeshCore organiza a rede de outra forma, e a interface acompanha:
+
+- **Contactos** em vez de nós: cada um tem uma chave pública e um tipo (chat,
+  repetidor, room, sensor) e aparece quando se ouve o advert dele. Filtro por
+  tipo (`T`), ordenação (`S`), favoritos, caminho de saída
+  ("inundação", "direto" ou `Mons › Sint`), repor caminho e remover. `A` envia o
+  nosso advert.
+- **Mensagens**: canais (Public, `#hashtag` com chave tirada do nome, privados
+  com chave aleatória), diretas e rooms. As diretas mostram *enviada →
+  retransmitida → entregue · 1,2 s* (ACK) ou *sem ACK* ao fim de 3 tentativas
+  (a última volta a inundação). Nos canais conta-se o eco dos repetidores.
+- **Repetidores**: entrar com palavra-passe (vazia = convidado), pedir o estado
+  (bateria, ruído, airtime, pacotes, duplicados) e abrir as rooms.
+- **Mapa** e **Navegação** como no Meshtastic; o mapa desenha o caminho até ao
+  contacto escolhido pelos repetidores com posição.
+- **Métricas** (visão geral, qualidade RF e latência do ACK, tipos de pacote e
+  repetidores do último salto) e **Sniffer** com os tipos MeshCore.
+- **Configuração**: nome, chave pública, adverts, presets de rádio da
+  comunidade (Portugal 868 = 869,618 MHz SF7 62,5 kHz 4/6, EU/UK Narrow e
+  Wide, EUA, Austrália, Nova Zelândia) ou personalizado, 8 canais, adicionar
+  contactos automaticamente, posição no advert, sistema e Launcher.
+
+A identidade (Ed25519) cria-se no primeiro arranque e fica no NVS. Os
+contactos vão para `/meshdeck/meshcore/contacts.bin` e as mensagens para
+`messages.csv`. Sem GPS, o relógio começa na hora da compilação e adopta a hora
+mais recente dos adverts ouvidos.
+
+Consola série: `info`, `contacts`, `send [canal] texto`, `dm <8 hex> texto`,
+`advert`, `reboot`, `launcher`.
+
+> Ainda não correu no hardware. Primeiro teste: arrancar, ver o advert dos
+> vizinhos em *Contactos*, enviar no canal Public e uma DM a um nó conhecido.
 
 ### Mapa offline (cartão SD)
 
