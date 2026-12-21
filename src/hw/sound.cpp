@@ -25,6 +25,8 @@ struct Note {
 // sem olhar para o ecrã).
 const Note MEL_CHANNEL[] = {{1319, 70}, {0, 35}, {1760, 90}, {0, 0}};
 const Note MEL_DM[] = {{988, 75}, {0, 30}, {1319, 75}, {0, 30}, {1976, 130}, {0, 0}};
+const Note MEL_OK[] = {{2093, 45}, {0, 0}};                    // um "tic" agudo
+const Note MEL_FAIL[] = {{392, 90}, {0, 40}, {330, 120}, {0, 0}};  // dois graves a descer
 
 Settings g_settings;
 QueueHandle_t g_queue = nullptr;
@@ -58,7 +60,7 @@ void task(void*) {
   uint8_t t;
   for (;;) {
     if (xQueueReceive(g_queue, &t, portMAX_DELAY) != pdTRUE) continue;
-    const Note* mel = t == TONE_DM ? MEL_DM : MEL_CHANNEL;
+    const Note* mel = t == TONE_DM ? MEL_DM : t == TONE_OK ? MEL_OK : t == TONE_FAIL ? MEL_FAIL : MEL_CHANNEL;
     const float v = g_settings.volume / 10.0f;
     const float amp = 16000.0f * v * v;  // o ouvido é logarítmico
     i2s_start(PORT);

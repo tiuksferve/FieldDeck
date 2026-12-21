@@ -80,7 +80,7 @@ void hashtagKey(const char* name, uint8_t out[16]) {
 bool mc::load() {
   defaults(g_cfg);
   Preferences p;
-  if (!p.begin(MD_NVS_NS, true)) return false;
+  if (!p.begin(MD_MC_NVS_NS, true)) return false;
   bool ok = false;
   if (p.getUShort("ver", 0) == CONFIG_VERSION && p.getBytesLength("cfg") == sizeof(Config)) {
     Config tmp;
@@ -93,7 +93,7 @@ bool mc::load() {
 
 bool mc::save() {
   Preferences p;
-  if (!p.begin(MD_NVS_NS, false)) return false;
+  if (!p.begin(MD_MC_NVS_NS, false)) return false;
   p.putUShort("ver", CONFIG_VERSION);
   bool ok = p.putBytes("cfg", &g_cfg, sizeof(Config)) == sizeof(Config);
   p.end();
@@ -102,7 +102,7 @@ bool mc::save() {
 
 bool mc::loadIdentity(uint8_t* buf, size_t cap, size_t& len) {
   Preferences p;
-  if (!p.begin(MD_NVS_NS, true)) return false;
+  if (!p.begin(MD_MC_NVS_NS, true)) return false;
   len = p.getBytesLength("id");
   bool ok = len > 0 && len <= cap && p.getBytes("id", buf, len) == len;
   p.end();
@@ -111,7 +111,7 @@ bool mc::loadIdentity(uint8_t* buf, size_t cap, size_t& len) {
 
 bool mc::saveIdentity(const uint8_t* buf, size_t len) {
   Preferences p;
-  if (!p.begin(MD_NVS_NS, false)) return false;
+  if (!p.begin(MD_MC_NVS_NS, false)) return false;
   bool ok = p.putBytes("id", buf, len) == len;
   p.end();
   return ok;

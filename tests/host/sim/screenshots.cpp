@@ -55,7 +55,7 @@ float power::voltage() { return 3.97f; }
 uint32_t input::lastActivityMs() { return g_simMs; }
 // Som: conta os avisos em vez de tocar.
 static sound::Settings g_snd;
-static int g_tones[3] = {0, 0, 0};
+static int g_tones[5] = {0, 0, 0, 0, 0};
 sound::Settings& sound::settings() { return g_snd; }
 void sound::saveSettings() {}
 void sound::play(sound::Tone t) { g_tones[t]++; }

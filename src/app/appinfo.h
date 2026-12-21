@@ -6,12 +6,25 @@
 //
 //   MeshDeck Meshtastic   NVS "md-meshtastic"   SD /meshdeck/meshtastic/
 //   MeshDeck MeshCore     NVS "md-meshcore"     SD /meshdeck/meshcore/
+//   MeshDeck Cobertura    NVS "md-mapper"       SD /meshdeck/mapper/
+//
+// A Cobertura lê (sem alterar) as definições das outras duas: rádio, canais e
+// identidade MeshCore são os mesmos (MD_MT_NVS_NS e MD_MC_NVS_NS).
 //
 // Os mosaicos do mapa (/maps) são comuns a todas.
 // Uma build pode mudar estes valores com -DMD_NVS_NS=... e -DMD_SD_DIR=...
 #pragma once
 
-#ifdef MD_MESHCORE
+#if defined(MD_MAPPER)
+#define MD_PROTOCOL "Cobertura"
+#define MD_APP_DIR "/mapper"
+#ifndef MD_NVS_NS
+#define MD_NVS_NS "md-mapper"
+#endif
+#define MD_MT_NVS_NS "md-meshtastic"
+#define MD_MC_NVS_NS "md-meshcore"
+#define MD_MC_SD_DIR "/meshdeck/meshcore"
+#elif defined(MD_MESHCORE)
 #define MD_PROTOCOL "MeshCore"
 #define MD_APP_DIR "/meshcore"
 #ifndef MD_NVS_NS
@@ -31,6 +44,17 @@
 
 #ifndef MD_SD_DIR
 #define MD_SD_DIR MD_SD_ROOT MD_APP_DIR
+#endif
+
+// Definições de cada protocolo: na app desse protocolo, o NVS dela.
+#ifndef MD_MT_NVS_NS
+#define MD_MT_NVS_NS MD_NVS_NS
+#endif
+#ifndef MD_MC_NVS_NS
+#define MD_MC_NVS_NS MD_NVS_NS
+#endif
+#ifndef MD_MC_SD_DIR
+#define MD_MC_SD_DIR MD_SD_DIR
 #endif
 
 #define MD_MAPS_DIR "/maps"

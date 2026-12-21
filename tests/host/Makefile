@@ -8,7 +8,7 @@ PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
 MCPY ?= $(PY)
 
-all: meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests
+all: meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests mapper_tests
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -25,12 +25,13 @@ test: all
 	ASAN_OPTIONS=detect_leaks=0 ./unit_tests
 	$(PY) -I test_interop.py
 	ASAN_OPTIONS=detect_leaks=0 ./mc_tests
+	ASAN_OPTIONS=detect_leaks=0 ./mapper_tests
 	$(PY) -I test_phoneapi.py ./phone_sim
 	@if $(MCPY) -I -c "import meshcore" 2>/dev/null; then $(MCPY) -I test_companion.py ./mc_phone_sim; \
 	 else echo "test_companion.py saltado: falta o pacote meshcore (MCPY=… com pip install meshcore)"; fi
 
 clean:
-	rm -f meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests sim/screenshots sim/screenshots_mc sim/lgfx_c.a mc_c.a
+	rm -f meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests mapper_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/lgfx_c.a mc_c.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -82,3 +83,19 @@ screenshots-mc: sim/screenshots_mc
 
 gesture_tests: gesture_tests.cpp ../../src/ui/gesture.h
 	$(CXX) -std=gnu++17 -O1 -g -Wall -fsanitize=address,undefined -I../../src -o $@ gesture_tests.cpp
+
+# Cobertura: as duas pilhas (Meshtastic e MeshCore) no mesmo programa, como no T-Deck.
+MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
+MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
+mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) mc_c.a
+	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MAPDEFS) $(MCINC) -o $@ mapper_tests.cpp \
+	  $(MAPPER_SRC) $(SRC) $(MC_SRC) sim/stub/rng_stub.cpp mc_c.a -lmbedcrypto
+
+# Capturas da Cobertura (as duas redes simuladas).
+sim/screenshots_mapper: sim/screenshots_mapper.cpp mc_sim.h ../../src/mapper/ui_map.cpp ../../src/ui/kit.h $(MAPPER_SRC) \
+                        $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a mc_c.a
+	$(CXX) $(SIMFLAGS) $(MAPDEFS) $(MCINC) -I$(LGFX) -DLGFX_LINUX_FB -o $@ sim/screenshots_mapper.cpp $(MAPPER_SRC) $(SRC) \
+	  $(MC_SRC) sim/stub/rng_stub.cpp $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread -lmbedcrypto
+
+screenshots-map: sim/screenshots_mapper
+	cd sim && rm -rf out-map && ./screenshots_mapper

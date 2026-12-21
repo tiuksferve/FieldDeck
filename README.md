@@ -8,15 +8,16 @@ não precisa de telemóvel, de PC nem do firmware Meshtastic.
 Fala o protocolo Meshtastic pelo ar e é compatível com os nós da rede: canais
 com PSK, NodeInfo, posição, telemetria, ACKs, traceroute e mensagens directas.
 
-Há dois firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
+Há três firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
 O ecrã inicial diz qual está a correr:
 
 | Firmware | Ambiente | Ficheiro para o Launcher |
 |---|---|---|
 | **MeshDeck Meshtastic** | `pio run -e tdeck` | `dist/MeshDeck-TDeck.bin` |
 | **MeshDeck MeshCore** | `pio run -e tdeck-meshcore` | `dist/MeshDeck-MeshCore-TDeck.bin` |
+| **MeshDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/MeshDeck-Cobertura-TDeck.bin` |
 
-Ver [MeshDeck MeshCore](#meshdeck-meshcore).
+Ver [MeshDeck MeshCore](#meshdeck-meshcore) e [MeshDeck Cobertura](#meshdeck-cobertura).
 
 > Estado: compilado e testado no Linux (protocolo, rede simulada, automações).
 > **Ainda não correu no hardware.** A secção [Quando o T-Deck chegar](#quando-o-t-deck-chegar)
@@ -239,6 +240,13 @@ src/
     mc_config.*       definições (NVS md-meshcore), presets, canais #hashtag
     mc_companion.*    a app MeshCore: protocolo Companion (frames)
     ui_mc.cpp         os 8 separadores MeshCore
+  mapper/             MeshDeck Cobertura (só no ambiente tdeck-mapper):
+    cov.*             amostras, anel, CSV e KML, relógio das sondas (portátil)
+    net.h             NetPort: o que o motor pede a cada rede
+    net_mt.*, net_mc.*  Meshtastic (router + traceroute) e MeshCore (Node + trace)
+    engine.*          escolhe a rede, junta o GPS, sonda, alterna
+    map_main.cpp      arranque com as duas pilhas e um rádio só
+    ui_map.cpp        os 4 separadores da Cobertura
 lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
 tests/host/           testes no Linux (sem hardware)
 ```
@@ -270,6 +278,13 @@ make -C tests/host test
   DM seguinte por rota direta, canal público com eco do repetidor, canal
   #hashtag, login (errado/certo) e estado do repetidor, publicações da room com
   autor, DM falhada após 3 tentativas, exportar/importar contactos e identidade.
+- **`mapper_tests`** junta as duas pilhas num programa, como no firmware da
+  Cobertura: rede Meshtastic A — B — C e rede MeshCore com o repetidor
+  Monsanto (vizinho) e Sintra (não). Verifica as amostras ouvidas (e quem
+  transmitiu de facto), o traceroute ao C com o SNR de ida e de volta, uma sonda
+  sem resposta, o trace ao Monsanto com os dois SNR, o trace a Sintra a falhar,
+  que a rede inactiva não entra, o alternar, sem GPS não há amostras, o CSV,
+  o KML e o relógio das sondas.
 - **`test_phoneapi.py`** liga a biblioteca oficial `meshtastic` (TCPInterface)
   ao `phone_sim`: configuração inicial, nós, canais, DM com ACK do destino e
   resposta, canal com ACK implícito, texto escrito no T-Deck a chegar à app,
@@ -286,6 +301,8 @@ make -C tests/host test
 
 `make -C tests/host screenshots-mc` faz o mesmo para a interface MeshCore (`tests/host/sim/out-mc/`), com uma rede MeshCore simulada e chaves geradas na hora.
 
+`make -C tests/host screenshots-map` faz o mesmo para a Cobertura (`tests/host/sim/out-map/`): as duas redes simuladas, sondas verdadeiras e um percurso inventado.
+
 ### Várias apps no mesmo T-Deck (Launcher)
 
 Cada app MeshDeck guarda as definições num namespace NVS próprio e os registos
@@ -296,8 +313,56 @@ apaga nem mistura os dados da outra:
 |---|---|---|
 | MeshDeck Meshtastic | `md-meshtastic` | `/meshdeck/meshtastic/` |
 | MeshDeck MeshCore | `md-meshcore` | `/meshdeck/meshcore/` |
+| MeshDeck Cobertura | `md-mapper` | `/meshdeck/mapper/` |
+
+A Cobertura também **lê** (sem alterar) as definições das outras duas: rádio e
+canais de `md-meshtastic`, e rádio, identidade e contactos de `md-meshcore` e
+`/meshdeck/meshcore/contacts.bin`. A única excepção: se a app MeshCore ainda não
+tiver identidade, a Cobertura cria-a e guarda-a lá, para as duas usarem a mesma.
 
 Os mosaicos do mapa em `/maps` são comuns.
+
+## MeshDeck Cobertura
+
+Mapeador de cobertura LoRa para as **duas redes na mesma app**. O T-Deck tem
+um rádio só, por isso ouve uma rede de cada vez. Em *Configuração › Rede* (ou
+com a tecla **R**) escolhe-se:
+
+- **Meshtastic**: frequência e preset da app Meshtastic;
+- **MeshCore**: frequência, SF e BW da app MeshCore;
+- **Alternar**: muda de rede a cada N segundos (60 por omissão). Nunca muda a
+  meio de uma sonda.
+
+Com GPS, cada pacote ouvido é uma **amostra**: posição, rede, quem transmitiu
+(o último repetidor, não a origem), SNR e RSSI. As **sondas** medem os dois
+sentidos. Escolhe-se um alvo por rede, e a sonda sai a cada N metros ou N
+segundos (**P** sonda já):
+
+- Meshtastic: traceroute (o router limita a um a cada 30 s);
+- MeshCore: trace a um repetidor dos contactos, pelo caminho conhecido.
+
+Uma sonda que responde dá ↓ (como o ouvimos) e ↑ (como ele nos ouviu); a que
+não responde fica no mapa como uma cruz vermelha.
+
+| Separador | |
+|---|---|
+| Mapa | amostras coloridas pelo SNR (5+, 0, −10, abaixo); círculo = Meshtastic, quadrado = MeshCore, anel = sonda. **F** filtra por rede |
+| Medição | as duas redes lado a lado: último ouvido, última sonda, respostas |
+| Amostras | lista; OK mostra a amostra no mapa |
+| Configuração | rede, alternar, alvos, distância/tempo das sondas, som, KML, apagar |
+
+Ficheiros em `/meshdeck/mapper/`: `samples.csv` (uma linha por amostra,
+carregado de novo no arranque) e `cobertura.kml` (*Exportar KML*, abre-se no
+Google Earth ou no QGIS). Sons: um "tic" por sonda com resposta e dois graves
+por sonda sem resposta.
+
+A Cobertura não guarda mensagens: para conversar usa-se a app Meshtastic ou a
+MeshCore. No MeshCore não manda adverts. No Meshtastic segue os intervalos de
+NodeInfo e de posição da app Meshtastic, enquanto essa rede está activa. Cada
+pilha só transmite com o rádio na sua frequência.
+
+Consola série: `info`, `mode mt|mc|alt`, `probe`, `export`, `touch`, `beep`,
+`reboot`, `launcher`.
 
 ## MeshDeck MeshCore
 

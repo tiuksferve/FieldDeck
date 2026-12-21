@@ -235,6 +235,9 @@ class Node : public BaseChatMesh {
   // Repetidores e rooms
   bool login(uint32_t key, const char* password);
   int login(ContactInfo& c, const char* password, uint32_t& estTimeout);
+  // Trace por um caminho de repetidores (hashes de 1 byte): cada um junta o SNR
+  // com que o recebeu; a resposta chega por onTrace do listener. 0 = erro.
+  uint32_t sendTrace(const uint8_t* path, uint8_t n, uint32_t tag);
   bool requestStatus(uint32_t key);
   const Session* session(uint32_t key) const;
   void logout(uint32_t key);

@@ -839,7 +839,12 @@ struct MapScene {
   int focus = -1;  // índice em pts, ou -1
   bool haveMe = false;
   double myLat = 0, myLon = 0;
+  bool haveCenter = false;  // centro dado (sem GPS: onde houver dados)
+  double cLat = 0, cLon = 0;
 };
+// Camada por baixo dos nós (a Cobertura desenha aqui as amostras).
+typedef std::function<bool(double, double, int&, int&)> MapProj;
+static void (*mapOverlay)(const MapProj& proj) = nullptr;
 
 // Deslocado com o dedo: o centro fica onde o deixaram até '0' (ou "centrar").
 static bool mapFree = false;
@@ -851,6 +856,7 @@ static double mapLastLat = 0, mapLastLon = 0;
 
 // Centro do mapa: a nossa posição; com um nó escolhido, o meio entre os dois.
 static bool mapCenter(const MapScene& s, double& lat, double& lon) {
+  if (s.haveCenter) { lat = s.cLat; lon = s.cLon; return true; }
   const MapPt* f = s.focus >= 0 ? &s.pts[s.focus] : nullptr;
   if (s.haveMe && f) { lat = (s.myLat + f->lat) / 2; lon = (s.myLon + f->lon) / 2; return true; }
   if (s.haveMe) { lat = s.myLat; lon = s.myLon; return true; }
@@ -923,6 +929,7 @@ static void distBearingAge(bool haveMe, double myLat, double myLon, bool hasPos,
 static void drawMapPins(const MapScene& s, const std::function<bool(double, double, int&, int&)>& proj, int& offscreen,
                         bool dots) {
   offscreen = 0;
+  if (mapOverlay) mapOverlay(proj);
   for (int i = 0; i < s.ns; i++) {
     const MapSeg& g = s.segs[i];
     int x1, y1, x2, y2;

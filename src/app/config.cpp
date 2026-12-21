@@ -49,7 +49,7 @@ int config::importChannelUrl(const char* url, char* err, size_t errCap) {
 // (firmware novo), volta aos valores por defeito em vez de ler lixo.
 bool config::load() {
   Preferences p;
-  if (!p.begin(MD_NVS_NS, true)) return false;
+  if (!p.begin(MD_MT_NVS_NS, true)) return false;
   bool ok = false;
   if (p.getUShort("ver", 0) == CONFIG_VERSION && p.getBytesLength("cfg") == sizeof(Config)) {
     Config tmp;
@@ -62,7 +62,7 @@ bool config::load() {
 
 bool config::save() {
   Preferences p;
-  if (!p.begin(MD_NVS_NS, false)) return false;
+  if (!p.begin(MD_MT_NVS_NS, false)) return false;
   p.putUShort("ver", CONFIG_VERSION);
   bool ok = p.putBytes("cfg", &g_config, sizeof(Config)) == sizeof(Config);
   p.end();

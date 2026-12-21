@@ -14,3 +14,6 @@ tests/host/sim/out-mc/
 tests/host/phone_sim
 tests/host/mc_phone_sim
 tests/host/gesture_tests
+tests/host/mapper_tests
+tests/host/sim/screenshots_mapper
+tests/host/sim/out-map/

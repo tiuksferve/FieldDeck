@@ -45,7 +45,7 @@ int power::percent() { return 81; }
 float power::voltage() { return 3.99f; }
 uint32_t input::lastActivityMs() { return g_simMs; }
 static sound::Settings g_snd;
-static int g_tones[3] = {0, 0, 0};
+static int g_tones[5] = {0, 0, 0, 0, 0};
 sound::Settings& sound::settings() { return g_snd; }
 void sound::saveSettings() {}
 void sound::play(sound::Tone t) { g_tones[t]++; }

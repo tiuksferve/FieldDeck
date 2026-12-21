@@ -1,0 +1,345 @@
+// mapper_tests.cpp — a Cobertura com as duas redes simuladas ao mesmo tempo.
+//
+// Meshtastic (router do MeshDeck):   T-Deck ── B ── C        (C só por B)
+// MeshCore (código oficial):         T-Deck ── Monsanto      Sintra (longe)
+//
+// O T-Deck tem um rádio só: quando uma rede está activa, a outra não chega.
+// Verifica as amostras passivas, as sondas (traceroute e trace) com o SNR nos
+// dois sentidos, as falhas, o alternar, o CSV e o KML.
+#include <stdio.h>
+#include <string.h>
+
+#include <memory>
+#include <vector>
+
+#include "mc_sim.h"
+
+#include "app/automations.h"
+#include "app/config.h"
+#include "app/messages.h"
+#include "app/metrics.h"
+#include "app/nodedb.h"
+#include "app/platform.h"
+#include "mapper/cov.h"
+#include "mapper/engine.h"
+#include "mapper/net_mc.h"
+#include "mapper/net_mt.h"
+#include "mesh/router.h"
+
+uint32_t g_simMs = 1000;
+uint32_t g_simEpoch0 = 1797757200;
+static uint32_t g_rng = 0x2545F491;
+uint32_t platform::millis32() { return g_simMs; }
+uint32_t platform::epoch() { return g_simEpoch0 + g_simMs / 1000; }
+uint32_t platform::random32() {
+  g_rng ^= g_rng << 13;
+  g_rng ^= g_rng >> 17;
+  g_rng ^= g_rng << 5;
+  return g_rng;
+}
+int16_t platform::tzOffsetMin() { return 0; }
+
+static int g_fail = 0, g_pass = 0;
+#define CHECK(c)                                                              \
+  do {                                                                        \
+    if (c) g_pass++;                                                          \
+    else { g_fail++; printf("FALHOU %s:%d  %s\n", __FILE__, __LINE__, #c); } \
+  } while (0)
+
+static uint8_t g_active = cov::NET_MT;  // o que o rádio do T-Deck está a ouvir
+
+// ── Meshtastic ───────────────────────────────────────────────────────────────
+struct MtSim;
+static std::vector<MtSim*> g_mt;
+static float g_mtLink[3][3];  // SNR (0 = não se ouvem)
+
+struct MtRadio : RadioIface {
+  int self = 0;
+  bool transmit(const uint8_t* buf, size_t len) override;
+};
+struct MtSim {
+  NodeDB db;
+  MessageStore msgs;
+  Metrics metrics;
+  autom::Engine bot;
+  MtRadio radio;
+  std::unique_ptr<Mesh> mesh;
+  struct Rx {
+    std::vector<uint8_t> d;
+    float snr;
+  };
+  std::vector<Rx> inbox;
+  MtSim(int idx, uint32_t num) {
+    radio.self = idx;
+    mesh.reset(new Mesh(db, msgs, metrics, bot));
+    mesh->begin(num, &radio, nullptr);
+  }
+  void deliver() {
+    std::vector<Rx> in;
+    in.swap(inbox);
+    for (auto& r : in) mesh->onReceive(r.d.data(), r.d.size(), r.snr, int16_t(-110 + r.snr));
+  }
+};
+bool MtRadio::transmit(const uint8_t* buf, size_t len) {
+  for (size_t j = 0; j < g_mt.size(); j++) {
+    if (!g_mtLink[self][j]) continue;
+    if (j == 0 && g_active != cov::NET_MT) continue;  // o T-Deck está noutra rede
+    g_mt[j]->inbox.push_back({std::vector<uint8_t>(buf, buf + len), g_mtLink[self][j]});
+  }
+  return true;
+}
+
+// ── MeshCore ─────────────────────────────────────────────────────────────────
+static sim::Air air;
+static sim::Env envM(air, 7);
+static mc::Node* M;
+static sim::Repeater* MONS;
+static sim::Repeater* SINT;
+
+// ── ganchos do rádio do T-Deck ──
+static int g_switches = 0;
+static void activateMt() {
+  g_active = cov::NET_MT;
+  g_mt[0]->inbox.clear();
+  g_switches++;
+}
+static void activateMc() {
+  g_active = cov::NET_MC;
+  envM.radio.inbox.clear();
+  g_switches++;
+}
+static void pollMt() { g_mt[0]->deliver(); }
+
+static cov::Sample g_buf[500];
+static cov::Store store(g_buf, 500);
+static cov::Engine* eng;
+static std::vector<cov::Sample> g_written;
+static void onSample(const cov::Sample& s) { g_written.push_back(s); }
+
+static void run(uint32_t ms) {
+  for (uint32_t t = 0; t < ms; t += 5) {
+    g_simMs += 5;
+    air.step();
+    if (g_active != cov::NET_MC) envM.radio.inbox.clear();  // rádio noutra rede: surdo ao MeshCore
+    MONS->loop();
+    SINT->loop();
+    for (size_t i = 1; i < g_mt.size(); i++) {
+      g_mt[i]->deliver();
+      g_mt[i]->mesh->loop();
+    }
+    if (g_active != cov::NET_MT) g_mt[0]->inbox.clear();
+    eng->loop(g_simMs);
+  }
+}
+
+static int count(uint8_t net, uint8_t kind) {
+  int n = 0;
+  for (size_t i = 0; i < store.count(); i++) n += store.at(i).net == net && store.at(i).kind == kind;
+  return n;
+}
+static const cov::Sample* last(uint8_t net, uint8_t kind) {
+  for (size_t i = 0; i < store.count(); i++)
+    if (store.at(i).net == net && store.at(i).kind == kind) return &store.at(i);
+  return nullptr;
+}
+
+int main() {
+  // ── CSV e KML ──
+  {
+    cov::Sample s;
+    s.epoch = 1797757200;
+    s.latE7 = 387139000;
+    s.lonE7 = -91394000;
+    s.net = cov::NET_MC;
+    s.kind = cov::K_PROBE_OK;
+    s.from = 0xA1B2C3D4;
+    snprintf(s.name, sizeof(s.name), "Mons, \"R1\"");
+    s.snr = 6.25f;
+    s.rssi = -97;
+    s.hops = 2;
+    s.snrUp = -3.5f;
+    s.hasUp = true;
+    char line[200];
+    cov::toCsv(s, line, sizeof(line));
+    cov::Sample b;
+    CHECK(cov::fromCsv(line, b));
+    CHECK(b.net == cov::NET_MC && b.kind == cov::K_PROBE_OK && b.from == 0xA1B2C3D4 && !strcmp(b.name, s.name));
+    CHECK(b.latE7 == s.latE7 && b.lonE7 == s.lonE7 && b.hops == 2 && b.rssi == -97);
+    CHECK(b.hasUp && b.snrUp == -3.5f && b.snr == 6.25f);
+    CHECK(!cov::fromCsv(cov::CSV_HEADER, b));
+    CHECK(!cov::fromCsv("lixo", b));
+    s.hasUp = false;
+    s.kind = cov::K_HEARD;
+    cov::toCsv(s, line, sizeof(line));
+    CHECK(cov::fromCsv(line, b) && !b.hasUp && b.kind == cov::K_HEARD);
+    char kml[1200];
+    size_t n = cov::kmlHeader(kml, sizeof(kml), "teste");
+    CHECK(n > 100 && strstr(kml, "<kml") && strstr(kml, "Style id=\"s3\""));
+    snprintf(s.name, sizeof(s.name), "A<B&C");
+    n = cov::kmlPlacemark(s, kml, sizeof(kml));
+    CHECK(strstr(kml, "A&lt;B&amp;C") && strstr(kml, "-9.1394000,38.7139000") && strstr(kml, "#s0"));
+    CHECK(cov::snrLevel(7) == 0 && cov::snrLevel(2) == 1 && cov::snrLevel(-4) == 2 && cov::snrLevel(-12) == 3);
+  }
+  // ── anel ──
+  {
+    cov::Sample tb[3];
+    cov::Store st(tb, 3);
+    for (int i = 0; i < 5; i++) {
+      cov::Sample s;
+      s.rssi = int16_t(i);
+      st.add(s);
+    }
+    CHECK(st.count() == 3 && st.at(0).rssi == 4 && st.at(2).rssi == 2);
+    CHECK(st.stats(cov::NET_MT).heard == 5);
+  }
+  // ── relógio das sondas ──
+  {
+    cov::ProbeClock pc;
+    cov::ProbePlan p;
+    p.everyM = 200;
+    p.everyS = 120;
+    p.minGapS = 30;
+    CHECK(pc.due(0, true, 38.7, -9.1, p));
+    pc.mark(0, true, 38.7, -9.1);
+    CHECK(!pc.due(20000, true, 38.71, -9.1, p));   // andou 1 km mas só passaram 20 s
+    CHECK(pc.due(31000, true, 38.71, -9.1, p));    // passou o mínimo e andou
+    CHECK(!pc.due(31000, true, 38.7005, -9.1, p)); // 55 m: ainda não
+    CHECK(pc.due(121000, false, 0, 0, p));         // sem GPS: pelo tempo
+  }
+
+  // ── as duas redes ──
+  config::reset();
+  config::get().role = mesh::ROLE_CLIENT;  // o B retransmite (por omissão o MeshDeck não)
+  g_mt.push_back(new MtSim(0, 0xA1A1A1A1));
+  g_mt.push_back(new MtSim(1, 0xB2B2B2B2));
+  g_mt.push_back(new MtSim(2, 0xC3C3C3C3));
+  g_mtLink[0][1] = 7.5f;
+  g_mtLink[1][0] = 6.0f;
+  g_mtLink[1][2] = 4.0f;
+  g_mtLink[2][1] = 4.25f;
+
+  mc::defaults(mc::config());
+  M = new mc::Node(envM.radio, envM.clock, envM.rng, envM.rtc, envM.mgr, envM.tables);
+  M->begin(nullptr, 0);
+  M->setName("T-Deck CT7");
+  MONS = new sim::Repeater(air, 101, "Monsanto", "x", 38.73, -9.19);
+  SINT = new sim::Repeater(air, 102, "Sintra", "x", 38.80, -9.38);
+  air.link(&envM.radio, &MONS->env.radio, 8.0f);  // Monsanto ouve-nos a 7,3 dB (link() tira 0,7 no regresso)
+  air.link(&MONS->env.radio, &SINT->env.radio, 5.0f);
+
+  cov::MtPort mt(*g_mt[0]->mesh, g_mt[0]->db, activateMt, pollMt);
+  cov::McPort mc(*M, activateMc);
+  cov::Engine engine(store, &mt, &mc);
+  eng = &engine;
+  engine.onSample = onSample;
+  engine.settings.mode = cov::MODE_MT;
+  engine.settings.plan.everyM = 0;
+  engine.settings.plan.everyS = 40;
+  engine.setPosition(true, 38.7139, -9.1394, 1797757200);
+  engine.begin(g_simMs);
+  CHECK(engine.active() == cov::NET_MT);
+
+  // 1. Meshtastic, passivo: o B e o C anunciam-se (o C chega por B).
+  g_mt[1]->mesh->sendNodeInfo();
+  run(3000);
+  g_mt[2]->mesh->sendNodeInfo();
+  run(5000);
+  CHECK(count(cov::NET_MT, cov::K_HEARD) >= 2);
+  const cov::Sample* h = last(cov::NET_MT, cov::K_HEARD);
+  CHECK(h && h->latE7 == 387139000 && h->epoch > 0);
+  CHECK(engine.lastHeard(cov::NET_MT).have);
+  // O MeshCore não chega enquanto estamos no Meshtastic.
+  MONS->advertise();
+  run(3000);
+  CHECK(count(cov::NET_MC, cov::K_HEARD) == 0);
+
+  // 2. Sonda Meshtastic: traceroute ao C (por B): SNR nos dois sentidos.
+  engine.settings.target[cov::NET_MT] = 0xC3C3C3C3;
+  run(20000);
+  const cov::Sample* pr = last(cov::NET_MT, cov::K_PROBE_OK);
+  CHECK(pr != nullptr);
+  if (pr) {
+    printf("  MT sonda: volta %.2f dB, ida %.2f dB, %d saltos, %s\n", pr->snr, pr->snrUp, pr->hops, pr->name);
+    CHECK(pr->from == 0xC3C3C3C3 && pr->hops == 1);
+    CHECK(pr->hasUp && pr->snrUp == 7.5f);  // o B ouviu-nos a 7,5
+    CHECK(pr->snr == 6.0f);                // ouvimos o B a 6,0
+  }
+  CHECK(engine.lastProbe(cov::NET_MT).ok == 1);
+  // O eco do nosso próprio traceroute (retransmitido pelo B) não é amostra.
+  for (size_t i = 0; i < store.count(); i++) CHECK(store.at(i).from != 0xA1A1A1A1);
+  // O C só chega por B: quem ouvimos foi o B.
+  CHECK(!strcmp(engine.lastHeard(cov::NET_MT).heard.name, "b2b2") || engine.lastHeard(cov::NET_MT).heard.from == 0xB2B2B2B2);
+
+  // 3. Sonda sem resposta.
+  engine.settings.target[cov::NET_MT] = 0xDEADBEEF;
+  run(90000);
+  CHECK(count(cov::NET_MT, cov::K_PROBE_FAIL) >= 1);
+
+  // 4. MeshCore: o advert do Monsanto entra (contacto) e é uma amostra.
+  engine.setMode(cov::MODE_MC, g_simMs);
+  CHECK(engine.active() == cov::NET_MC && g_active == cov::NET_MC);
+  engine.settings.target[cov::NET_MT] = 0;
+  MONS->advertise();
+  run(3000);
+  CHECK(count(cov::NET_MC, cov::K_HEARD) >= 1);
+  const cov::Sample* mh = last(cov::NET_MC, cov::K_HEARD);
+  CHECK(mh && !strcmp(mh->name, "Monsanto"));
+  // Enquanto isso o Meshtastic não chega.
+  const int mtHeard = count(cov::NET_MT, cov::K_HEARD);
+  g_mt[1]->mesh->sendNodeInfo();
+  run(3000);
+  CHECK(count(cov::NET_MT, cov::K_HEARD) == mtHeard);
+
+  // 5. Trace ao Monsanto: ele diz como nos ouviu, nós medimos a volta.
+  cov::Candidate cand[8];
+  const int nc = engine.port(cov::NET_MC).candidates(cand, 8);
+  CHECK(nc >= 1 && !strcmp(cand[0].name, "Monsanto"));
+  engine.settings.target[cov::NET_MC] = nc ? cand[0].id : 0;
+  run(8000);
+  const cov::Sample* mp = last(cov::NET_MC, cov::K_PROBE_OK);
+  CHECK(mp != nullptr);
+  if (mp) {
+    printf("  MC sonda: volta %.2f dB, ida %.2f dB, %d saltos, %s\n", mp->snr, mp->snrUp, mp->hops, mp->name);
+    CHECK(mp->hasUp && mp->snrUp == 8.0f);   // Monsanto ouviu-nos a 8 (×4 inteiro)
+    CHECK(mp->snr > 7.2f && mp->snr < 7.4f);  // nós ouvimo-lo a 7,3
+    CHECK(!strcmp(mp->name, "Monsanto"));
+  }
+  // A resposta ao trace não conta como "ouvido" (o caminho dela são SNRs).
+  CHECK(!strcmp(engine.lastHeard(cov::NET_MC).heard.name, "Monsanto"));
+  // 6. Sintra não é vizinho: o trace direto falha.
+  SINT->advertise();
+  run(4000);
+  ContactInfo ci;
+  uint32_t sintKey = 0;
+  for (int i = 0; i < M->contactCount(); i++)
+    if (M->contactAt(i, ci) && !strcmp(ci.name, "Sintra")) sintKey = mc::Node::keyOf(ci.id.pub_key);
+  CHECK(sintKey != 0);
+  const int okBefore = count(cov::NET_MC, cov::K_PROBE_OK);
+  engine.settings.target[cov::NET_MC] = sintKey;
+  engine.probeNow();
+  run(15000);
+  CHECK(count(cov::NET_MC, cov::K_PROBE_FAIL) >= 1);
+  CHECK(count(cov::NET_MC, cov::K_PROBE_OK) == okBefore);
+
+  // 7. Alternar: muda de rede de 20 em 20 s (sem cortar uma sonda a meio).
+  engine.settings.target[cov::NET_MC] = 0;
+  engine.settings.altSec = 20;
+  const int sw0 = g_switches;
+  engine.setMode(cov::MODE_ALT, g_simMs);
+  run(65000);
+  CHECK(g_switches - sw0 >= 3 && g_switches - sw0 <= 4);
+  CHECK(engine.switchInMs(g_simMs) <= 20000);
+
+  // 8. Sem GPS: não há amostras (não se sabe onde), mas o último ouvido actualiza.
+  engine.setMode(cov::MODE_MT, g_simMs);
+  engine.setPosition(false, 0, 0, 0);
+  const size_t before = store.count();
+  g_mt[1]->mesh->sendNodeInfo();
+  run(3000);
+  CHECK(store.count() == before);
+
+  // Tudo o que entrou no anel foi também para o "cartão".
+  CHECK(g_written.size() == store.count());
+  printf("cobertura: %d passaram, %d falharam (%u amostras)\n", g_pass, g_fail, unsigned(store.count()));
+  return g_fail ? 1 : 0;
+}

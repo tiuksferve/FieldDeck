@@ -750,6 +750,16 @@ void Node::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, u
   if (listener_) listener_->onTrace(packet, tag, auth_code, flags, path_snrs, path_hashes, path_len);
 }
 
+// ── trace ───────────────────────────────────────────────────────────────────
+uint32_t Node::sendTrace(const uint8_t* path, uint8_t n, uint32_t tag) {
+  if (!n || n > MAX_PATH_SIZE) return 0;
+  mesh::Packet* pkt = createTrace(tag, 0, 0);  // flags 0: hashes de 1 byte
+  if (!pkt) return 0;
+  sendDirect(pkt, path, n);
+  const uint32_t air = _radio->getEstAirtimeFor(pkt->payload_len + 2);
+  return calcDirectTimeoutMillisFor(air, n) + 2000;
+}
+
 // ── anúncio ─────────────────────────────────────────────────────────────────
 bool Node::advertise(bool flood) {
   mesh::Packet* pkt = hasLoc_ && config().shareLocation ? createSelfAdvert(name_, lat_, lon_) : createSelfAdvert(name_);

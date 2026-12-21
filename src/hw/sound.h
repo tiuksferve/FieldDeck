@@ -8,7 +8,7 @@
 
 namespace sound {
 
-enum Tone : uint8_t { TONE_CHANNEL, TONE_DM, TONE_TEST };
+enum Tone : uint8_t { TONE_CHANNEL, TONE_DM, TONE_TEST, TONE_OK, TONE_FAIL };  // OK/FAIL: sondas (Cobertura)
 
 struct Settings {
   bool on = true;

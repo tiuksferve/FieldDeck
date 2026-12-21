@@ -17,6 +17,13 @@ void flush();  // fecha os ficheiros abertos (antes de reiniciar)
 // Lê um ficheiro de texto pequeno inteiro; false se não existir.
 bool readText(const char* path, char* out, size_t cap);
 bool exists(const char* path);
+bool remove(const char* path);
 size_t readFile(const char* path, uint8_t* out, size_t cap);  // 0 = não existe, vazio ou maior que cap
 bool writeFile(const char* path, const uint8_t* data, size_t len);  // substitui de forma atómica
+// Ficheiros grandes, linha a linha (fn devolve false para parar). Devolve as linhas lidas.
+size_t forEachLine(const char* path, bool (*fn)(const char* line, void* ctx), void* ctx);
+// Escrever um ficheiro grande aos bocados (um de cada vez); substitui no fim.
+bool writeBegin(const char* path);
+bool writeChunk(const void* data, size_t len);
+bool writeEnd();
 }  // namespace storage

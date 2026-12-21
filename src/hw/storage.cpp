@@ -68,6 +68,12 @@ bool storage::readText(const char* path, char* out, size_t cap) {
 
 bool storage::exists(const char* path) { return g_ok && SD.exists(path); }
 
+bool storage::remove(const char* path) {
+  if (!g_ok) return false;
+  if (g_log && !strcmp(g_logPath, path)) flush();
+  return SD.remove(path);
+}
+
 size_t storage::readFile(const char* path, uint8_t* out, size_t cap) {
   if (!g_ok) return 0;
   File f = SD.open(path, FILE_READ);
@@ -88,4 +94,58 @@ bool storage::writeFile(const char* path, const uint8_t* data, size_t len) {
   if (!ok) return false;
   SD.remove(path);
   return SD.rename(tmp, path);
+}
+
+size_t storage::forEachLine(const char* path, bool (*fn)(const char* line, void* ctx), void* ctx) {
+  if (!g_ok || !SD.exists(path)) return 0;
+  if (g_log && !strcmp(g_logPath, path)) g_log.flush();  // o registo aberto também conta
+  File f = SD.open(path, FILE_READ);
+  if (!f) return 0;
+  static char line[256];
+  size_t n = 0, o = 0;
+  while (f.available()) {
+    const int c = f.read();
+    if (c < 0) break;
+    if (c == '\n' || o + 1 >= sizeof(line)) {
+      line[o] = 0;
+      o = 0;
+      n++;
+      if (!fn(line, ctx)) break;
+    } else if (c != '\r') {
+      line[o++] = char(c);
+    }
+  }
+  if (o) {
+    line[o] = 0;
+    n++;
+    fn(line, ctx);
+  }
+  f.close();
+  return n;
+}
+
+static File g_out;
+static char g_outPath[64] = "";
+
+bool storage::writeBegin(const char* path) {
+  if (!g_ok) return false;
+  if (g_out) g_out.close();
+  snprintf(g_outPath, sizeof(g_outPath), "%s", path);
+  char tmp[72];
+  snprintf(tmp, sizeof(tmp), "%s.new", path);
+  g_out = SD.open(tmp, FILE_WRITE);
+  return bool(g_out);
+}
+
+bool storage::writeChunk(const void* data, size_t len) {
+  return g_out && g_out.write((const uint8_t*)data, len) == len;
+}
+
+bool storage::writeEnd() {
+  if (!g_out) return false;
+  g_out.close();
+  char tmp[72];
+  snprintf(tmp, sizeof(tmp), "%s.new", g_outPath);
+  SD.remove(g_outPath);
+  return SD.rename(tmp, g_outPath);
 }
