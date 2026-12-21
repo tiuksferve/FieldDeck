@@ -26,8 +26,10 @@
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
+#include "hw/sound.h"
 #include "hw/radio.h"
 #include "hw/storage.h"
+#include "hw/touch.h"
 #include "mesh/phoneapi.h"
 #include "mesh/router.h"
 #include "ui/ui.h"
@@ -179,6 +181,8 @@ static void printInfo() {
                 unsigned(g_radio.crcErrors()));
 }
 
+static bool touchEnabled() { return touch::ok() && touch::enabled(); }
+
 static void runCommand(char* line) {
   char* arg = strchr(line, ' ');
   if (arg) *arg++ = 0;
@@ -186,6 +190,12 @@ static void runCommand(char* line) {
   char err[64];
   if (!strcmp(line, "info")) {
     printInfo();
+  } else if (!strcmp(line, "touch")) {  // para acertar a orientação do ecrã tátil
+    int16_t rx, ry;
+    if (!touch::rawDebug(rx, ry)) Serial.println("ecr\xC3\xA3 t\xC3\xA1til n\xC3\xA3o encontrado");
+    else Serial.printf("\xC3\xBAltimo toque em bruto x=%d y=%d \xE2\x86\x92 ecr\xC3\xA3 x=%d y=%d\n", rx, ry, ry, 239 - rx);
+  } else if (!strcmp(line, "beep")) {
+    sound::play(sound::TONE_DM);
   } else if (!strcmp(line, "nodes")) {
     for (size_t i = 0; i < g_nodes->count(); i++) {
       const Node& n = g_nodes->at(i);
@@ -224,7 +234,7 @@ static void runCommand(char* line) {
     if (!rebootToLauncher()) Serial.println("Launcher n\xC3\xA3o encontrado");
   } else {
     Serial.println("comandos: info | nodes | send [canal] texto | dm !id texto | trace !id | url <URL de canais> |"
-                   " nodeinfo | reboot | launcher");
+                   " nodeinfo | touch | beep | reboot | launcher");
   }
 }
 
@@ -329,7 +339,7 @@ void setup() {
       PhoneApi(*g_mesh, *g_nodes, phoneHooks);
 
   ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd,
-                radioOk, sdOk, bleState, setBle, blePin, newBlePin};
+                radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled};
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas");
   delay(400);
@@ -344,6 +354,14 @@ void setup() {
 
   power::begin();
   ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  touch::loadSettings();
+  sound::loadSettings();
+  {
+    const bool tp = touch::begin(), snd = sound::begin();
+    char l[80];
+    snprintf(l, sizeof(l), "Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", tp ? "OK" : "n\xC3\xA3o encontrado", snd ? "OK" : "erro");
+    ui::splash(l);
+  }
   ui::splash(storage::begin() ? "Cart\xC3\xA3o SD OK" : "Sem cart\xC3\xA3o SD");
   gps::begin(config::get().gpsEnabled);
 
@@ -372,6 +390,11 @@ void loop() {
   gps::poll();
   InputEvent ev;
   for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);
+  touch::Report tr;
+  if (touch::poll(tr)) {
+    input::noteActivity();
+    ui::touch(tr.n, tr.x, tr.y);
+  }
   g_mesh->loop();
   bleLoop();
   power::update();

@@ -37,6 +37,7 @@ bool input::begin() {
 
 bool input::keyboardOk() { return g_kbOk; }
 uint32_t input::lastActivityMs() { return g_lastActivity; }
+void input::noteActivity() { g_lastActivity = millis(); }
 
 static bool take(volatile int16_t& counter) {
   noInterrupts();

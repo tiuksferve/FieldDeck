@@ -21,6 +21,7 @@
 #include "hw/power.h"
 #include "hw/storage.h"
 #include "ui/display.h"
+#include "ui/gesture.h"
 #include "ui/fonts/inter_10.h"
 #include "ui/fonts/inter_12.h"
 #include "ui/fonts/interb_10.h"
@@ -96,6 +97,35 @@ static uint32_t toastUntil = 0;
 static constexpr int FIELD_VALUE_LEN = 190;
 static bool editing = false;
 static char editBuf[FIELD_VALUE_LEN] = "";
+
+// ── zonas tocáveis ──────────────────────────────────────────────────────────
+// Cada ecrã regista, enquanto desenha, onde estão as coisas em que se pode
+// tocar; o toque procura a última zona registada debaixo do dedo.
+enum HitKind : uint8_t { HK_ROW, HK_TAB, HK_KEY, HK_BACK, HK_GRID, HK_PIN };
+enum : uint8_t { HF_DIRECT = 1, HF_ADJ = 2, HF_CYCLE = 4 };  // abrir logo; ←→ a arrastar; toque = →
+struct Hit {
+  int16_t x, y, w, h;
+  uint8_t kind, flags;
+  int16_t value;  // linha, separador, pino; HK_KEY: tecla, ou 0x100 + InputKind
+  int* sel;       // HK_ROW: a selecção da lista
+};
+static Hit hits[72];
+static int nHits = 0;
+static bool touchUi = false;  // há ecrã tátil: desenhar os botões do mapa
+static bool tabGrid = false;  // grelha dos separadores aberta
+
+static void hitReset() { nHits = 0; }
+static void hitAdd(int x, int y, int w, int h, uint8_t kind, int value = 0, int* sel = nullptr, uint8_t flags = 0) {
+  if (nHits < int(sizeof(hits) / sizeof(hits[0])))
+    hits[nHits++] = Hit{int16_t(x), int16_t(y), int16_t(w), int16_t(h), kind, flags, int16_t(value), sel};
+}
+static const Hit* hitAt(int x, int y, int slop = 3) {
+  for (int i = nHits; i-- > 0;) {
+    const Hit& h = hits[i];
+    if (x >= h.x - slop && x < h.x + h.w + slop && y >= h.y - slop && y < h.y + h.h + slop) return &h;
+  }
+  return nullptr;
+}
 
 // ── utilidades ──────────────────────────────────────────────────────────────
 static uint32_t localEpoch() {
@@ -323,6 +353,13 @@ static void icBluetooth(int x, int y, uint16_t c) {  // 7×11, a runa do Bluetoo
   cv.drawLine(x + 6, y + 3, x, y + 8, c);
   cv.drawLine(x + 3, y + 10, x + 6, y + 7, c);
   cv.drawLine(x + 6, y + 7, x, y + 2, c);
+}
+static void icBellOff(int x, int y, uint16_t c) {  // 10×11, sino riscado (sem som)
+  cv.fillRoundRect(x + 2, y + 1, 6, 7, 3, c);
+  cv.drawFastHLine(x + 1, y + 7, 8, c);
+  cv.fillRect(x + 4, y + 9, 2, 2, c);
+  cv.drawLine(x, y, x + 9, y + 10, C_BG);
+  cv.drawLine(x, y + 1, x + 9, y + 11, c);
 }
 static void icStar(int x, int y, int r, uint16_t c) {  // centro em (x, y)
   float px[10], py[10];
@@ -607,6 +644,11 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
     get(idx, fv);
     const int y = y0 + i * RH;
     const bool s = idx == sel;
+    if (fv.type != FT_HEADER && fv.type != FT_INFO)
+      hitAdd(0, y, W, RH, HK_ROW, idx, &sel,
+             fv.type == FT_BOOL ? HF_DIRECT
+             : fv.type == FT_ENUM ? (HF_ADJ | HF_CYCLE)
+             : fv.type == FT_NUM ? HF_ADJ : 0);
     if (fv.type == FT_HEADER) {
       char h[48];
       fit(fv.label, W - 30, h, sizeof(h), F_SMALLB);
@@ -680,15 +722,29 @@ struct TopBarInfo {
   const char* alert = nullptr;  // ex.: "LoRa!" (vermelho) ou "DUTY"
   uint16_t alertColor = C_RED;
   uint8_t ble = 0;  // 0 desligado, 1 à espera da app, 2 a emparelhar, 3 app ligada
+  bool back = false;  // num sub-ecrã: "‹" volta atrás ao toque
 };
+static int topTab = 0, topTabs = 1;  // para os deslizes entre separadores
 
 static void drawTopBar(const TopBarInfo& tb) {
   cv.fillRect(0, 0, W, TOP - 1, C_PANEL);
   cv.drawFastHLine(0, TOP - 1, W, C_LINE);
   char buf[48];
-  txt(8, 11, tb.title, C_TEXT, F_BOLD, textdatum_t::middle_left);
+  topTab = tb.tab;
+  topTabs = tb.tabs;
+  int tx = 8;
+  if (tb.back) {
+    cv.drawLine(12, 11, 17, 6, C_ACCENT);
+    cv.drawLine(12, 11, 17, 16, C_ACCENT);
+    cv.drawLine(13, 11, 18, 6, C_ACCENT);
+    cv.drawLine(13, 11, 18, 16, C_ACCENT);
+    hitAdd(0, 0, 26, TOP + 6, HK_BACK);
+    tx = 26;
+  }
+  txt(tx, 11, tb.title, C_TEXT, F_BOLD, textdatum_t::middle_left);
   // pontos: em que separador estamos
-  int x = 8 + txtW(tb.title, F_BOLD) + 8;
+  int x = tx + txtW(tb.title, F_BOLD) + 8;
+  hitAdd(tx - 4, 0, x + tb.tabs * 6 + 10 - tx, TOP + 6, HK_GRID);
   for (int i = 0; i < tb.tabs; i++) {
     if (i == tb.tab) cv.fillRoundRect(x, 9, 9, 4, 2, C_ACCENT);
     else cv.fillCircle(x + 1, 11, 1, C_FAINT);
@@ -784,6 +840,14 @@ struct MapScene {
   bool haveMe = false;
   double myLat = 0, myLon = 0;
 };
+
+// Deslocado com o dedo: o centro fica onde o deixaram até '0' (ou "centrar").
+static bool mapFree = false;
+static double mapFreeLat = 0, mapFreeLon = 0;
+// O que foi desenhado da última vez (para converter píxeis em graus).
+static int mapLastZ = -1;  // 0 = radar
+static float mapLastKmpp = 0;
+static double mapLastLat = 0, mapLastLon = 0;
 
 // Centro do mapa: a nossa posição; com um nó escolhido, o meio entre os dois.
 static bool mapCenter(const MapScene& s, double& lat, double& lon) {
@@ -887,6 +951,8 @@ static void drawMapPins(const MapScene& s, const std::function<bool(double, doub
       if ((pass == 1) != p.focus) continue;
       int x, y;
       if (!proj(p.lat, p.lon, x, y)) { offscreen++; continue; }
+      if (dots) hitAdd(x - 12, y - 12, 24, 24, HK_PIN, i);
+      else hitAdd(x - 12, y - 30, 24, 34, HK_PIN, i);
       if (dots) {
         cv.fillCircle(x, y, 5, C_BG);
         cv.fillCircle(x, y, 4, p.color);
@@ -938,6 +1004,7 @@ static void drawRadar(const MapScene& s, double clat, double clon, float kmPerPx
     if (km < 80 && km > maxKm) maxKm = km;
   }
   float kmpp = kmPerPx > 0 ? kmPerPx : float(maxKm * 1.15 / radiusPx);
+  mapLastKmpp = kmpp;
   cv.fillCircle(cx, cy, radiusPx, C_PANEL);
   for (int r = 1; r <= 3; r++) {
     int rp = radiusPx * r / 3;
@@ -970,7 +1037,11 @@ static void drawRadar(const MapScene& s, double clat, double clon, float kmPerPx
 static bool drawMapScene(const MapScene& s, int& mapZoom, float kmPerPx) {
   checkMapZooms();
   double clat, clon;
-  if (!mapCenter(s, clat, clon)) {
+  mapLastZ = -1;
+  if (mapFree) {
+    clat = mapFreeLat;
+    clon = mapFreeLon;
+  } else if (!mapCenter(s, clat, clon)) {
     txt(W / 2, 96, L("Nenhum n\xC3\xB3 com posi\xC3\xA7\xC3\xA3o.", "No node has a position."), C_DIM, F_BODY,
         textdatum_t::top_center);
     txt(W / 2, 116, L("Espera pelo GPS ou por posi\xC3\xA7\xC3\xB5" "es da rede.", "Wait for GPS or mesh positions."), C_FAINT,
@@ -1033,7 +1104,51 @@ static bool drawMapScene(const MapScene& s, int& mapZoom, float kmPerPx) {
     cv.fillRect(0, MAP_TOP, W, MAP_BOTTOM - MAP_TOP, C_BG);
     drawRadar(s, clat, clon, kmPerPx);
   }
+  mapLastZ = drewTiles ? z : 0;
+  mapLastLat = clat;
+  mapLastLon = clon;
+  if (touchUi) {  // botões para o dedo: zoom e voltar a centrar
+    const int bx = W - 34, by = (MAP_TOP + MAP_BOTTOM) / 2 - 30;
+    for (int k = 0; k < 2; k++) {
+      const int yy = by + k * 34;
+      cv.fillRoundRect(bx, yy, 28, 28, 8, C_PANEL);
+      cv.drawRoundRect(bx, yy, 28, 28, 8, C_LINE);
+      cv.fillRect(bx + 8, yy + 13, 12, 2, C_TEXT);
+      if (k == 0) cv.fillRect(bx + 13, yy + 8, 2, 12, C_TEXT);
+      hitAdd(bx, yy, 28, 28, HK_KEY, 0x100 + (k == 0 ? IN_UP : IN_DOWN));
+    }
+    if (mapFree) {
+      const char* c = L("centrar", "recenter");
+      const int pw = txtW(c, F_SMALL) + 12;
+      pill(W - 6 - pw, by + 72, c, C_ACCENT, C_ACCENT_D);
+      hitAdd(W - 10 - pw, by + 68, pw + 8, 22, HK_KEY, '0');
+    }
+  }
   return true;
+}
+
+// Arrastar o mapa: fixa o zoom (ou a escala do radar) e muda o centro.
+static void mapPanBy(int dx, int dy, int& mapZoom, float& kmPerPx) {
+  if (mapLastZ < 0) return;
+  double lat = mapLastLat, lon = mapLastLon;
+  if (mapLastZ > 0) {
+    mapZoom = mapLastZ;
+    double px, py;
+    mercator(lat, lon, mapLastZ, px, py);
+    px -= dx;
+    py -= dy;
+    const double n = 256.0 * double(1UL << mapLastZ);
+    lon = px / n * 360.0 - 180.0;
+    lat = atan(sinh(M_PI * (1 - 2 * py / n))) * 180.0 / M_PI;
+  } else {
+    if (kmPerPx <= 0) kmPerPx = mapLastKmpp;
+    const double kx = 111.32 * cos(lat * M_PI / 180.0);
+    lon -= dx * kmPerPx / kx;
+    lat += dy * kmPerPx / 110.57;
+  }
+  mapFree = true;
+  mapFreeLat = mapLastLat = lat;
+  mapFreeLon = mapLastLon = lon;
 }
 
 // ↑↓ zoom (mosaicos: zooms que existem no cartão; radar: escala), '0' automático.
@@ -1053,7 +1168,7 @@ static bool handleMapZoom(const MapScene& s, const InputEvent& ev, int& mapZoom,
   if (kmPerPx <= 0 && (ev.kind == IN_UP || ev.kind == IN_DOWN)) kmPerPx = 10.0f / radiusPx;
   if (ev.kind == IN_UP) kmPerPx /= 1.5f;
   else if (ev.kind == IN_DOWN) kmPerPx *= 1.5f;
-  else if (ev.kind == IN_KEY && ev.key == '0') { kmPerPx = 0; mapZoom = 0; }
+  else if (ev.kind == IN_KEY && ev.key == '0') { kmPerPx = 0; mapZoom = 0; mapFree = false; }
   else used = false;
   if (kmPerPx > 0 && kmPerPx < 0.0005f) kmPerPx = 0.0005f;
   return used;
@@ -1249,6 +1364,146 @@ static void composeBox(int bottom, const char* compose, const char* replyLine, s
   snprintf(buf, sizeof(buf), "%u/%u", unsigned(strlen(compose)), unsigned(maxBytes));
   txt(W - 14, cy + 11, buf, strlen(compose) > maxBytes ? C_RED : C_FAINT, F_SMALL, textdatum_t::middle_right);
 }
+// ── toque ───────────────────────────────────────────────────────────────────
+// Grelha dos separadores: aparece ao tocar no título.
+static void drawTabGrid(int tabs, int cur, const char* (*name)(int)) {
+  cv.fillRect(0, TOP, W, H - TOP, C_BG);
+  const int cols = 3, rows = (tabs + cols - 1) / cols, gap = 6;
+  const int gw = (W - 12 - gap * (cols - 1)) / cols, gh = (H - TOP - 12 - gap * (rows - 1)) / rows;
+  char n[4];
+  for (int i = 0; i < tabs; i++) {
+    const int x = 6 + (i % cols) * (gw + gap), y = TOP + 6 + (i / cols) * (gh + gap);
+    cv.fillRoundRect(x, y, gw, gh, 9, i == cur ? C_ACCENT_D : C_PANEL);
+    cv.drawRoundRect(x, y, gw, gh, 9, i == cur ? C_ACCENT : C_LINE);
+    snprintf(n, sizeof(n), "%d", i + 1);
+    txt(x + 8, y + 6, n, C_FAINT, F_SMALLB);
+    char f[40];
+    fit(name(i), gw - 10, f, sizeof(f), F_BOLD);
+    txt(x + gw / 2, y + gh / 2 + 2, f, i == cur ? C_ACCENT : C_TEXT, F_BOLD, textdatum_t::middle_center);
+    hitAdd(x, y, gw, gh, HK_TAB, i);
+  }
+}
+
+// O que cada interface sabe fazer; o resto é comum.
+struct TouchHooks {
+  void (*key)(const InputEvent&);  // como se viesse do teclado / trackball
+  void (*setTab)(int);
+  void (*back)();
+  bool (*onMap)();
+  void (*mapPin)(int idx);            // tocou num nó do mapa
+  void (*mapPan)(int dx, int dy);
+  void (*longPress)(const Hit* h);    // opcional
+};
+
+static GestureDetector gestures;
+enum DragMode : uint8_t { DM_NONE, DM_PAN, DM_ADJ, DM_SCROLL, DM_HSWIPE };
+static DragMode dragMode = DM_NONE;
+static int dragAcc = 0;
+static float pinchAcc = 1;
+
+static void sendKind(const TouchHooks& h, InputKind k) {
+  InputEvent e;
+  e.kind = k;
+  h.key(e);
+}
+static void sendKey(const TouchHooks& h, char c) {
+  InputEvent e;
+  e.kind = IN_KEY;
+  e.key = c;
+  h.key(e);
+}
+
+static void touchTap(const TouchHooks& h, const Gesture& g) {
+  const Hit* hit = hitAt(g.x, g.y);
+  if (tabGrid) {
+    tabGrid = false;
+    if (hit && hit->kind == HK_TAB) h.setTab(hit->value);
+    return;
+  }
+  if (!hit) return;
+  if (editing && hit->kind == HK_ROW && *hit->sel != hit->value) return;  // a escrever: só ‹ ou Enter
+  switch (hit->kind) {
+    case HK_GRID: tabGrid = true; break;
+    case HK_BACK: h.back(); break;
+    case HK_TAB: h.setTab(hit->value); break;
+    case HK_KEY:
+      if (hit->value >= 0x100) sendKind(h, InputKind(hit->value - 0x100));
+      else sendKey(h, char(hit->value));
+      break;
+    case HK_PIN: h.mapPin(hit->value); break;
+    case HK_ROW:
+      if (*hit->sel != hit->value) {
+        *hit->sel = hit->value;
+        if (hit->flags & HF_DIRECT) sendKind(h, IN_CLICK);
+      } else {
+        sendKind(h, (hit->flags & HF_CYCLE) ? IN_RIGHT : IN_CLICK);
+      }
+      break;
+  }
+}
+
+static void touchGesture(const TouchHooks& h, const Gesture& g) {
+  const bool map = h.onMap && h.onMap() && !tabGrid;
+  switch (g.kind) {
+    case G_TAP: touchTap(h, g); break;
+    case G_DOUBLE_TAP:
+      if (map && !hitAt(g.x, g.y)) sendKind(h, IN_UP);  // duplo toque no mapa: aproximar
+      else touchTap(h, g);
+      break;
+    case G_LONG: {
+      if (tabGrid) break;
+      const Hit* hit = hitAt(g.x, g.y);
+      if (h.longPress && hit) h.longPress(hit);
+      break;
+    }
+    case G_DRAG:
+      if (tabGrid) break;
+      if (dragMode == DM_NONE) {
+        const bool horiz = abs(g.dx) > abs(g.dy);
+        const Hit* hit = hitAt(g.x, g.y, 0);
+        dragAcc = 0;
+        if (map) dragMode = DM_PAN;
+        else if (horiz && hit && hit->kind == HK_ROW && (hit->flags & HF_ADJ) && *hit->sel == hit->value) dragMode = DM_ADJ;
+        else dragMode = horiz ? DM_HSWIPE : DM_SCROLL;
+      }
+      if (dragMode == DM_PAN) {
+        h.mapPan(g.dx, g.dy);
+      } else if (dragMode == DM_ADJ) {
+        for (dragAcc += g.dx; dragAcc >= 26; dragAcc -= 26) sendKind(h, IN_RIGHT);
+        for (; dragAcc <= -26; dragAcc += 26) sendKind(h, IN_LEFT);
+      } else if (dragMode == DM_SCROLL) {
+        // dedo para cima = a lista sobe = a selecção desce
+        for (dragAcc += g.dy; dragAcc >= 24; dragAcc -= 24) sendKind(h, IN_UP);
+        for (; dragAcc <= -24; dragAcc += 24) sendKind(h, IN_DOWN);
+      }
+      break;
+    case G_SWIPE:
+      if (dragMode == DM_HSWIPE && abs(g.dx) > 50 && abs(g.dx) > 2 * abs(g.dy))
+        h.setTab((topTab + (g.dx < 0 ? 1 : -1) + topTabs) % topTabs);
+      dragMode = DM_NONE;
+      break;
+    case G_PINCH:
+      if (!map) break;
+      pinchAcc *= g.scale;
+      if (pinchAcc > 1.35f) { sendKind(h, IN_UP); pinchAcc = 1; }
+      else if (pinchAcc < 0.74f) { sendKind(h, IN_DOWN); pinchAcc = 1; }
+      break;
+  }
+}
+
+// Leitura do ecrã tátil → gestos → acções. Devolve true se fez alguma coisa.
+static bool touchFeed(const TouchHooks& h, uint32_t now, uint8_t n, const int16_t* xs, const int16_t* ys) {
+  bool any = false;
+  if (n == 0) pinchAcc = 1;
+  gestures.feed(now, n, xs, ys, [&](const Gesture& g) { touchGesture(h, g); any = true; });
+  return any;
+}
+static bool touchTick(const TouchHooks& h, uint32_t now) {
+  bool any = false;
+  gestures.tick(now, [&](const Gesture& g) { touchGesture(h, g); any = true; });
+  return any;
+}
+
 }  // namespace ui
 
 // ── retroiluminação por pulsos (exemplo LilyGO T-Deck) ──────────────────────

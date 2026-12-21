@@ -8,7 +8,8 @@
 #define PIN_I2C_SCL 8
 #define KB_I2C_ADDR 0x55  // ESP32-C3 do teclado
 #define PIN_KB_INT 46
-#define TOUCH_I2C_ADDR 0x5D  // GT911
+#define TOUCH_I2C_ADDR 0x5D  // GT911 (0x14 se o INT estiver alto no arranque)
+#define TOUCH_I2C_ADDR2 0x14
 #define PIN_TOUCH_INT 16
 
 #define PIN_TB_UP 3
@@ -34,6 +35,11 @@
 #define PIN_LORA_RST 17
 #define PIN_LORA_DIO1 45
 #define LORA_TCXO_V 1.8f  // DIO3 alimenta o TCXO; DIO2 comanda o switch RF
+
+// Altifalante: MAX98357A por I2S (o microfone ES7210 usa outros pinos)
+#define PIN_I2S_BCK 7
+#define PIN_I2S_WS 5
+#define PIN_I2S_DOUT 6
 
 #define PIN_BAT_ADC 4  // divisor 100k/100k
 

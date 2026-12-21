@@ -1,0 +1,31 @@
+// sound.h — avisos sonoros no altifalante do T-Deck (I2S → MAX98357A).
+//
+// Melodias curtas geradas na hora (sem ficheiros) numa tarefa própria, para o
+// loop() não parar. Definições à parte da Config (NVS da app, chaves "snd_*"):
+// geral, volume, diretas, rooms (MeshCore) e um bit por canal.
+#pragma once
+#include <stdint.h>
+
+namespace sound {
+
+enum Tone : uint8_t { TONE_CHANNEL, TONE_DM, TONE_TEST };
+
+struct Settings {
+  bool on = true;
+  uint8_t volume = 6;     // 1 … 10
+  bool dm = true;         // mensagens diretas
+  bool room = true;       // rooms (só MeshCore)
+  uint8_t channels = 0xFF;  // bit i = som no canal i
+  bool channelOn(int i) const { return i >= 0 && i < 8 && (channels >> i) & 1; }
+  void toggleChannel(int i) {
+    if (i >= 0 && i < 8) channels ^= uint8_t(1u << i);
+  }
+};
+Settings& settings();
+void loadSettings();
+void saveSettings();
+
+bool begin();       // false se o I2S não arrancar
+void play(Tone t);  // não bloqueia; ignora se o som estiver desligado (excepto TEST)
+
+}  // namespace sound

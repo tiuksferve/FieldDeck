@@ -23,8 +23,10 @@
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
+#include "hw/sound.h"
 #include "hw/radio.h"
 #include "hw/storage.h"
+#include "hw/touch.h"
 #include "mc/mc_companion.h"
 #include "mc/mc_config.h"
 #include "mc/mc_node.h"
@@ -232,12 +234,20 @@ static bool parseKey(const char* hex, uint32_t& key) {
   return true;
 }
 
+static bool touchEnabled() { return touch::ok() && touch::enabled(); }
+
 static void runCommand(char* line) {
   char* arg = strchr(line, ' ');
   if (arg) *arg++ = 0;
   else arg = line + strlen(line);
   if (!strcmp(line, "info")) {
     printInfo();
+  } else if (!strcmp(line, "touch")) {  // para acertar a orientação do ecrã tátil
+    int16_t rx, ry;
+    if (!touch::rawDebug(rx, ry)) Serial.println("ecr\xC3\xA3 t\xC3\xA1til n\xC3\xA3o encontrado");
+    else Serial.printf("\xC3\xBAltimo toque em bruto x=%d y=%d \xE2\x86\x92 ecr\xC3\xA3 x=%d y=%d\n", rx, ry, ry, 239 - rx);
+  } else if (!strcmp(line, "beep")) {
+    sound::play(sound::TONE_DM);
   } else if (!strcmp(line, "contacts")) {
     ContactInfo c;
     for (int i = 0; i < g_node->contactCount(); i++) {
@@ -262,7 +272,7 @@ static void runCommand(char* line) {
   } else if (!strcmp(line, "launcher")) {
     if (!rebootToLauncher()) Serial.println("Launcher n\xC3\xA3o encontrado");
   } else {
-    Serial.println("comandos: info | contacts | send [canal] texto | dm <hex> texto | advert | reboot | launcher");
+    Serial.println("comandos: info | contacts | send [canal] texto | dm <hex> texto | advert | touch | beep | reboot | launcher");
   }
 }
 
@@ -369,7 +379,7 @@ void setup() {
   g_companion = psramNew<mc::Companion>(*g_node, g_bleLink, ch);
 
   ui::McDeps deps{g_node,  applyConfig, reboot,    rebootToLauncher, saveContacts, radioOk, sdOk,
-                  bleState, setBle,     blePin,    newBlePin,        appName};
+                  bleState, setBle,     blePin,    newBlePin,        appName,      touchEnabled, touch::setEnabled};
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")");
 
@@ -386,6 +396,14 @@ void setup() {
 
   power::begin();
   ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  touch::loadSettings();
+  sound::loadSettings();
+  {
+    const bool tp = touch::begin(), snd = sound::begin();
+    char l[80];
+    snprintf(l, sizeof(l), "Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", tp ? "OK" : "n\xC3\xA3o encontrado", snd ? "OK" : "erro");
+    ui::splash(l);
+  }
   const bool sd = storage::begin();
   int loaded = sd ? loadContacts() : -1;
   char line[96];
@@ -421,6 +439,11 @@ void loop() {
   gps::poll();
   InputEvent ev;
   for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);
+  touch::Report tr;
+  if (touch::poll(tr)) {
+    input::noteActivity();
+    ui::touch(tr.n, tr.x, tr.y);
+  }
   g_node->loop();
   bleLoop();
 

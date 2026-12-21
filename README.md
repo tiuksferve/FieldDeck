@@ -172,7 +172,38 @@ Nas *Automações*: espaço liga/desliga, `w` alterna todos/favoritos, clique ed
 (com pré-visualização ao vivo). Os personalizados escrevem-se `palavra=resposta`.
 
 Consola série (115200): `info`, `nodes`, `send [canal] texto`, `dm !id texto`,
-`trace !id`, `url <URL>`, `nodeinfo`, `reboot`, `launcher`.
+`trace !id`, `url <URL>`, `nodeinfo`, `touch`, `beep`, `reboot`, `launcher`.
+
+### Ecrã tátil
+
+O teclado e o trackball continuam a fazer tudo; o toque é um atalho
+(Configuração → Sistema → Ecrã tátil, ligado por defeito).
+
+| Gesto | Acção |
+|---|---|
+| tocar no título | grelha com os separadores (seleção rápida) |
+| `‹` antes do título | voltar atrás (detalhe, conversa, edição) |
+| deslizar para o lado | separador seguinte / anterior |
+| arrastar para cima/baixo | percorrer a lista |
+| tocar numa linha | abre (nós, conversas, pacotes, menus); nas definições escolhe, e os interruptores mudam logo |
+| arrastar para o lado numa definição escolhida | mudar o valor (como ← →) |
+| toque longo numa conversa | som ligado / desligado |
+| **Mapa**: arrastar | deslocar; aparece "centrar" para voltar |
+| **Mapa**: pinça, duplo toque, `+` `−` | zoom |
+| **Mapa**: tocar num nó | escolhê-lo; segundo toque abre os detalhes |
+
+Se no T-Deck os toques saírem rodados ou espelhados, o comando `touch` da
+consola série mostra as coordenadas em bruto do último toque (a conversão está
+em `src/hw/touch.cpp`).
+
+### Som
+
+Avisos curtos no altifalante quando chega uma mensagem: duas notas num canal,
+três a subir numa direta (dá para distinguir sem olhar). Em Configuração → Som:
+geral, volume (toca um exemplo), diretas, rooms (MeshCore) e **um interruptor
+por canal**. Na lista de *Mensagens*, `M` (ou um toque longo) liga e desliga o
+som dessa conversa, e o sino riscado mostra as que estão sem som. Não toca
+para mensagens nossas, do bot, nem para a conversa que está aberta no ecrã.
 
 ---
 
@@ -194,7 +225,9 @@ src/
   app/automations.*   porte do core/automations.py
   app/config.*        definições (NVS) e importação do URL de canais
   hw/                 radio (RadioLib), gps (TinyGPSPlus), input, power, storage (SD),
-                      ble (NimBLE: serviço Meshtastic ou Nordic UART do MeshCore)
+                      ble (NimBLE: serviço Meshtastic ou Nordic UART do MeshCore),
+                      touch (GT911), sound (I2S → MAX98357A)
+  ui/gesture.h        gestos do ecrã tátil (portátil, testado no PC)
   mesh/phoneapi.*     a app Meshtastic: ToRadio/FromRadio, config, admin
   app/appinfo.h       NVS e pasta do SD de cada app; versão
   app/geo.h, app/tz.h distâncias/rumos; fuso e hora de verão da UE (comuns)
@@ -224,6 +257,8 @@ make -C tests/host test
   **byte a byte iguais** aos de referência. Hash `LongFast`/`AQ==` = 8;
   EU_868 LongFast = 869,525 MHz; US = 906,875 MHz. Cobre todos os tipos
   descodificados, a rejeição de chaves erradas e o URL de canais.
+- **`gesture_tests`** reconhece toques, duplo toque, toque longo, arrastos e
+  pinça a partir de leituras simuladas do ecrã tátil.
 - **`unit_tests`** monta uma rede simulada A — B — C (A e C não se ouvem):
   NodeInfo a 1 salto, mensagem de canal confirmada pela retransmissão de B,
   DM com ACK por B (e latência), DM falhada após 3 tentativas, traceroute ida
@@ -376,6 +411,7 @@ ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
 - **Administração remota** de outros nós (`ADMIN_APP`): não suportada.
 - **Nós e mensagens não sobrevivem a um reinício** (estão em PSRAM). O histórico
   fica nos CSV do SD. Guardar e recarregar fica para depois.
-- **Sem som e sem touchscreen** (GT911) por agora.
+- **Som e toque ainda não testados no hardware**: a orientação do GT911 e o
+  volume do altifalante seguem os exemplos da LilyGO e podem precisar de acerto.
 - Retransmissão (papel `CLIENT`) desligada por defeito (`CLIENT_MUTE`), para não
   gastar airtime enquanto não estiver validada no ar.

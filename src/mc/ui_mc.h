@@ -22,11 +22,15 @@ struct McDeps {
   uint32_t (*blePin)();
   void (*newBlePin)();
   const char* (*appName)();     // nome que a app deu ao ligar ("" = nenhuma)
+  // ecrã tátil
+  bool (*touchEnabled)();
+  void (*setTouch)(bool on);
 };
 
 void begin(const McDeps& deps);
 void splash(const char* line);
 void handle(const InputEvent& ev);
+void touch(uint8_t n, const int16_t* xs, const int16_t* ys);
 void loop();
 void toast(const char* text);
 

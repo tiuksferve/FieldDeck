@@ -13,4 +13,5 @@ bool begin();          // false se o teclado não responder
 bool keyboardOk();
 bool next(InputEvent& ev);  // um evento de cada vez
 uint32_t lastActivityMs();
+void noteActivity();  // o ecrã tátil também conta (não apagar o ecrã)
 }  // namespace input

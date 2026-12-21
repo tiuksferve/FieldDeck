@@ -8,7 +8,7 @@ PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
 MCPY ?= $(PY)
 
-all: meshtool unit_tests mc_tests phone_sim mc_phone_sim
+all: meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -21,6 +21,7 @@ phone_sim: phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp $(wildcard ../../src
 	$(CXX) $(CXXFLAGS) -o $@ phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp -lmbedcrypto
 
 test: all
+	./gesture_tests
 	ASAN_OPTIONS=detect_leaks=0 ./unit_tests
 	$(PY) -I test_interop.py
 	ASAN_OPTIONS=detect_leaks=0 ./mc_tests
@@ -29,7 +30,7 @@ test: all
 	 else echo "test_companion.py saltado: falta o pacote meshcore (MCPY=… com pip install meshcore)"; fi
 
 clean:
-	rm -f meshtool unit_tests mc_tests phone_sim mc_phone_sim sim/screenshots sim/screenshots_mc sim/lgfx_c.a mc_c.a
+	rm -f meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests sim/screenshots sim/screenshots_mc sim/lgfx_c.a mc_c.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -78,3 +79,6 @@ sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../..
 
 screenshots-mc: sim/screenshots_mc
 	cd sim && rm -rf out-mc && ./screenshots_mc
+
+gesture_tests: gesture_tests.cpp ../../src/ui/gesture.h
+	$(CXX) -std=gnu++17 -O1 -g -Wall -fsanitize=address,undefined -I../../src -o $@ gesture_tests.cpp

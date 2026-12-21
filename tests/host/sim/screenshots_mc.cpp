@@ -44,6 +44,11 @@ const GpsState& gps::state() { return g_gps; }
 int power::percent() { return 81; }
 float power::voltage() { return 3.99f; }
 uint32_t input::lastActivityMs() { return g_simMs; }
+static sound::Settings g_snd;
+static int g_tones[3] = {0, 0, 0};
+sound::Settings& sound::settings() { return g_snd; }
+void sound::saveSettings() {}
+void sound::play(sound::Tone t) { g_tones[t]++; }
 LGFX_TDeck* LGFX_TDeck::instance = nullptr;
 
 static std::string g_sdRoot;
@@ -182,11 +187,38 @@ static void type(const char* s) {
 }
 static uint8_t g_bleState = 0;
 
-static void shot(const char* name) {
+static void draw() {
   step(1200);
   ui::lastDraw = 0;
   ui::dirty = true;
   ui::loop();
+}
+static void tap(int x, int y) {
+  draw();
+  int16_t xs[1] = {int16_t(x)}, ys[1] = {int16_t(y)};
+  ui::touch(1, xs, ys);
+  g_simMs += 40;
+  ui::touch(0, xs, ys);
+  g_simMs += 400;
+}
+static void drag(int x0, int y0, int x1, int y1, int steps = 12) {
+  draw();
+  for (int i = 0; i <= steps; i++) {
+    int16_t xs[1] = {int16_t(x0 + (x1 - x0) * i / steps)}, ys[1] = {int16_t(y0 + (y1 - y0) * i / steps)};
+    ui::touch(1, xs, ys);
+    g_simMs += 16;
+  }
+  ui::touch(0, nullptr, nullptr);
+  g_simMs += 400;
+}
+static int g_checkFail = 0;
+static void check(bool ok, const char* what) {
+  printf("%s %s\n", ok ? "OK:" : "FALHOU:", what);
+  if (!ok) g_checkFail++;
+}
+
+static void shot(const char* name) {
+  draw();
   savePng(name);
 }
 
@@ -249,6 +281,7 @@ int main() {
   deps.bleState = [] { return g_bleState; };
   deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
   deps.appName = [] { return "MeshCore (Android)"; };
+  deps.touchEnabled = [] { return true; };
   ui::begin(deps);
 
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (md-meshcore)");
@@ -430,14 +463,32 @@ int main() {
   press(IN_CLICK);
   shot("sniffer-detalhe");
   key(0x08);
+  // ── som e toque ──
+  check(g_tones[sound::TONE_DM] > 0, "som das diretas tocou");
+  key('2');
+  ui::inChat = false;
+  ui::convSel = 0;
+  key('m');  // Public sem som
+  check(!g_snd.channelOn(0) && g_snd.channelOn(1), "M tira o som s\xC3\xB3 ao Public");
+  shot("mensagens-sem-som");
+  tap(40, 10);
+  shot("toque-separadores");
+  tap(260, 60);  // Mapa
+  check(ui::tab == ui::T_MAP, "grelha: toque no Mapa");
+  drag(160, 130, 90, 110);
+  check(ui::mapFree, "arrastar desloca o mapa");
+  tap(300, 170);  // centrar
+  check(!ui::mapFree, "centrar volta ao centro");
   key('8');
   shot("configuracao");
   press(IN_DOWN, 4);
   shot("configuracao-radio");
   press(IN_DOWN, 8);
   shot("configuracao-canais");
+  press(IN_DOWN, 27);
+  shot("configuracao-som");
   g_bleState = 3;  // app MeshCore ligada por Bluetooth
-  press(IN_DOWN, 23);
+  press(IN_DOWN, 8);
   shot("configuracao-app");
-  return 0;
+  return g_checkFail ? 1 : 0;
 }

@@ -12,6 +12,7 @@
 #include <helpers/AdvertDataHelpers.h>
 
 #include "mc/mc_config.h"
+#include "hw/sound.h"
 #include "ui/kit.h"
 
 namespace ui {
@@ -212,6 +213,8 @@ static void drawTopBar() {
   tb.unread = unsigned(NODE.unreadTotal());
   if (!D.radioOk()) tb.alert = "LoRa!";
   tb.ble = D.bleState ? D.bleState() : 0;
+  tb.back = (tab == T_CONTACTS && conDetail) || (tab == T_MSGS && inChat) || (tab == T_REPEATERS && rptDetail) ||
+            (tab == T_SNIFFER && snifDetail) || (tab == T_CONFIG && editing);
   drawTopBar(tb);
 }
 
@@ -374,6 +377,7 @@ static void drawContactDetail(ContactInfo& c) {
   for (int i = 0; i < CON_MENU_N; i++) {
     int ax = 6 + (i % 3) * (aw + 5), yy = y + (i / 3) * 25;
     bool sel = i == conMenuSel;
+    hitAdd(ax, yy, aw, 21, HK_ROW, i, &conMenuSel, HF_DIRECT);
     cv.fillRoundRect(ax, yy, aw, 21, 6, sel ? C_ACCENT_D : C_PANEL);
     if (sel) cv.drawRoundRect(ax, yy, aw, 21, 6, C_ACCENT);
     const char* label = "";
@@ -437,6 +441,7 @@ static void drawContacts() {
     const uint32_t key = conOrder[conTop + i];
     const int y = y0 + i * RH;
     const bool sel = conTop + i == conSel;
+    hitAdd(0, y, W, RH, HK_ROW, conTop + i, &conSel, HF_DIRECT);
     const uint32_t age = ageOf(ct);
     if (sel) {
       cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
@@ -559,6 +564,29 @@ static void channelIcon(int x, int y, int w, int h, int ch, const lgfx::IFont* f
   txt(x + w / 2, y + h / 2, "#", priv ? C_GOLD : C_ACCENT, f, textdatum_t::middle_center);
 }
 
+// Som por conversa: um bit por canal; diretas e rooms têm um interruptor cada.
+static bool convSounds(const ConvKey& k) {
+  const sound::Settings& s = sound::settings();
+  if (!s.on) return false;
+  if (k.kind == mc::CONV_DM) return s.dm;
+  if (k.kind == mc::CONV_ROOM) return s.room;
+  return s.channelOn(int(k.key));
+}
+static void toggleConvSound(const ConvKey& k) {
+  sound::Settings& s = sound::settings();
+  if (k.kind == mc::CONV_DM) s.dm = !s.dm;
+  else if (k.kind == mc::CONV_ROOM) s.room = !s.room;
+  else s.toggleChannel(int(k.key));
+  if (!s.on) s.on = true;
+  sound::saveSettings();
+  const bool on = convSounds(k);
+  char t[64];
+  if (k.kind == mc::CONV_DM) snprintf(t, sizeof(t), "%s", on ? L("Som nas diretas", "Sound for DMs") : L("Diretas sem som", "DMs muted"));
+  else if (k.kind == mc::CONV_ROOM) snprintf(t, sizeof(t), "%s", on ? L("Som nas rooms", "Sound for rooms") : L("Rooms sem som", "Rooms muted"));
+  else snprintf(t, sizeof(t), "%s: %s", convName(k), on ? L("com som", "sound on") : L("sem som", "muted"));
+  toast(t);
+}
+
 static void drawConvList() {
   ConvKey list[48];
   size_t n = buildConvList(list, 48);
@@ -585,13 +613,15 @@ static void drawConvList() {
     if (y + RH < viewTop || y > BOTTOM) continue;
     const ConvKey& k = list[i];
     const bool sel = int(i) == convSel;
+    hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
     if (sel) cv.fillRoundRect(3, y, W - 9, RH - 2, 6, C_PANEL2);
     if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 4, 40, 22, int(k.key), F_TITLE);
     else keyBadge(9, y + 7, k.key, 40, 17);
     fit(convName(k), W - 120, f, sizeof(f), F_BOLD);
     txt(56, y + 3, f, C_TEXT, F_BOLD);
     int ix = 56 + txtW(f, F_BOLD) + 6;
-    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) icLock(ix, y + 5, C_GOLD);
+    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) { icLock(ix, y + 5, C_GOLD); ix += 14; }
+    if (!convSounds(k)) { icBellOff(ix, y + 4, C_FAINT); ix += 16; }
     if (k.kind == mc::CONV_ROOM) {
       const mc::Session* s = NODE.session(k.key);
       if (s && s->state == mc::SS_OK) pill(ix, y + 2, L("ligado", "online"), C_ACCENT, C_ACCENT_D);
@@ -627,8 +657,8 @@ static void drawConvList() {
     if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
   }
   cv.clearClipRect();
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;nos Contactos: D = nova direta",
-             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;in Contacts: D = new DM"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;nos Contactos: D = nova direta",
+             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;in Contacts: D = new DM"));
 }
 
 static void statusText(const Message& m, char* out, size_t cap) {
@@ -749,6 +779,7 @@ static void handleMsgs(const InputEvent& ev) {
     if (ev.kind == IN_UP && convSel > 0) convSel--;
     else if (ev.kind == IN_DOWN && convSel + 1 < int(n)) convSel++;
     else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && n) openChat(list[convSel]);
+    else if (ev.kind == IN_KEY && (ev.key == 'm' || ev.key == 'M') && n) toggleConvSound(list[convSel]);
     return;
   }
   static uint16_t idx[mc::MAX_MSGS];
@@ -1076,6 +1107,7 @@ static void drawRepeaterDetail(ContactInfo& c) {
   for (int i = 0; i < RPT_MENU_N; i++) {
     int ax = 6 + i * (aw + 5);
     bool sel = i == rptMenuSel;
+    hitAdd(ax, y, aw, 21, HK_ROW, i, &rptMenuSel, HF_DIRECT);
     cv.fillRoundRect(ax, y, aw, 21, 6, sel ? C_ACCENT_D : C_PANEL);
     if (sel) cv.drawRoundRect(ax, y, aw, 21, 6, C_ACCENT);
     const char* label = "";
@@ -1129,6 +1161,7 @@ static void drawRepeaters() {
     const mc::Session* s = NODE.session(key);
     const int y = y0 + i * RH;
     const bool sel = rptTop + i == rptSel;
+    hitAdd(0, y, W, RH, HK_ROW, rptTop + i, &rptSel, HF_DIRECT);
     if (sel) {
       cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
       cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
@@ -1446,6 +1479,7 @@ static void drawSniffer() {
   for (int i = 0; i < visible && top + i < int(n); i++) {
     const mc::PacketLog& p = NODE.logAt(top + i);
     const int y = y0 + i * RH;
+    hitAdd(0, y, W, RH, HK_ROW, top + i, &snifSel, HF_DIRECT);
     if (top + i == snifSel) cv.fillRoundRect(3, y, W - 9, RH, 5, C_PANEL2);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
@@ -1487,8 +1521,10 @@ enum CfgField {
   CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST,
   CF_H_CH, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + mc::CHANNELS * 2 - 1,
   CF_H_NET, CF_AUTOADD, CF_DISCOVERED, CF_ADV_H, CF_GPS, CF_SHARE,
+  CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_ROOM, CF_SND_CH_FIRST,
+  CF_SND_CH_LAST = CF_SND_CH_FIRST + mc::CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
-  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_SDLOG,
+  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_COUNT
 };
@@ -1544,6 +1580,12 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_ADV_H: lab("Advert a cada (h, 0 = n\xC3\xA3o)", "Advert every (h, 0 = off)"); num(c.advertHours); break;
     case CF_GPS: lab("GPS", "GPS"); yes(c.gpsEnabled); break;
     case CF_SHARE: lab("Posi\xC3\xA7\xC3\xA3o no advert", "Position in advert"); yes(c.shareLocation); break;
+    case CF_H_SND: fv.type = FT_HEADER; lab("Som", "Sound"); break;
+    case CF_SND_ON: lab("Avisos sonoros", "Sound alerts"); yes(sound::settings().on); break;
+    case CF_SND_VOL: lab("Volume", "Volume"); num(sound::settings().volume, " / 10"); break;
+    case CF_SND_DM: lab("  Mensagens diretas", "  Direct messages"); yes(sound::settings().dm); break;
+    case CF_SND_ROOM: lab("  Rooms", "  Rooms"); yes(sound::settings().room); break;
+    case CF_TOUCH: lab("Ecr\xC3\xA3 t\xC3\xA1til", "Touchscreen"); yes(D.touchEnabled && D.touchEnabled()); break;
     case CF_H_APP: fv.type = FT_HEADER; lab("App MeshCore no telem\xC3\xB3vel (Companion)", "MeshCore phone app (Companion)"); break;
     case CF_BLE: lab("Bluetooth", "Bluetooth"); yes(D.bleState && D.bleState()); break;
     case CF_BLE_STATE: {
@@ -1579,6 +1621,18 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_REBOOT: fv.type = FT_ACTION; lab("Reiniciar", "Reboot"); break;
     case CF_LAUNCHER: fv.type = FT_ACTION; lab("Voltar ao Launcher", "Back to Launcher"); break;
     default:
+      if (i >= CF_SND_CH_FIRST && i <= CF_SND_CH_LAST) {
+        const int ch = i - CF_SND_CH_FIRST;
+        if (!c.channel[ch].enabled || !c.channel[ch].name[0]) {
+          fv.type = FT_INFO;
+          snprintf(fv.label, sizeof(fv.label), "  %s %d", L("Canal", "Channel"), ch);
+          snprintf(fv.value, sizeof(fv.value), "%s", L("desligado", "disabled"));
+        } else {
+          snprintf(fv.label, sizeof(fv.label), "  %s%s", c.channel[ch].name[0] == '#' ? "" : "# ", c.channel[ch].name);
+          yes(sound::settings().channelOn(ch));
+        }
+        break;
+      }
       if (!isChField(i)) break;
       {
         const int ch = chOf(i);
@@ -1762,6 +1816,25 @@ static void handleConfig(const InputEvent& ev) {
     case CF_BLE_PIN:
       changed = false;
       break;
+    case CF_SND_ON:
+    case CF_SND_DM:
+    case CF_SND_ROOM:
+    case CF_SND_VOL: {
+      sound::Settings& so = sound::settings();
+      if (cfgSel == CF_SND_ON) so.on = !so.on;
+      else if (cfgSel == CF_SND_DM) so.dm = !so.dm;
+      else if (cfgSel == CF_SND_ROOM) so.room = !so.room;
+      else if (!click) clampAdd(so.volume, delta, 1, 10);
+      else return;
+      sound::saveSettings();
+      if (cfgSel == CF_SND_VOL || (cfgSel == CF_SND_ON && so.on)) sound::play(sound::TONE_TEST);
+      changed = false;
+      break;
+    }
+    case CF_TOUCH:
+      if (D.setTouch) D.setTouch(!(D.touchEnabled && D.touchEnabled()));
+      changed = false;
+      break;
     case CF_BLE_RESET:
       if (!click) return;
       if (D.newBlePin) D.newBlePin();
@@ -1797,6 +1870,14 @@ static void handleConfig(const InputEvent& ev) {
       if (!D.rebootToLauncher()) toast(L("Launcher n\xC3\xA3o encontrado", "Launcher not found"));
       return;
     default:
+      if (cfgSel >= CF_SND_CH_FIRST && cfgSel <= CF_SND_CH_LAST) {
+        const int ch = cfgSel - CF_SND_CH_FIRST;
+        if (!c.channel[ch].enabled || !c.channel[ch].name[0]) return;
+        sound::settings().toggleChannel(ch);
+        sound::saveSettings();
+        changed = false;
+        break;
+      }
       if (!isChField(cfgSel)) { changed = false; break; }
       {
         mc::ChannelCfg& ch = c.channel[chOf(cfgSel)];
@@ -1846,6 +1927,7 @@ void handle(const InputEvent& ev) {
     return;
   }
   dirty = true;
+  tabGrid = false;
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !pwEditing &&
       !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;
@@ -1871,6 +1953,77 @@ void handle(const InputEvent& ev) {
   }
 }
 
+// ── toque ───────────────────────────────────────────────────────────────────
+static void setTab(int t) {
+  tab = Tab(t);
+  conDetail = snifDetail = false;
+  dirty = true;
+}
+
+static void goBack() {
+  if (editing) editing = false;
+  else if (pwEditing) { pwEditing = false; memset(password, 0, sizeof(password)); }
+  else if (tab == T_CONTACTS) conDetail = false;
+  else if (tab == T_MSGS) { inChat = false; msgSel = -1; }
+  else if (tab == T_REPEATERS) rptDetail = false;
+  else if (tab == T_SNIFFER) snifDetail = false;
+  dirty = true;
+}
+
+static const TouchHooks touchHooks = {
+    handle,
+    setTab,
+    goBack,
+    [] { return tab == T_MAP; },
+    [](int idx) {
+      MapScene s = buildScene();
+      if (idx < 0 || idx >= s.n) return;
+      if (focusKey == s.pts[idx].id) showContact(focusKey);  // segundo toque: detalhes
+      else focusKey = s.pts[idx].id;
+      dirty = true;
+    },
+    [](int dx, int dy) { mapPanBy(dx, dy, mapZoom, mapKmPerPx); dirty = true; },
+    [](const Hit* h) {
+      if (tab != T_MSGS || inChat || h->kind != HK_ROW || h->sel != &convSel) return;
+      ConvKey list[48];
+      const size_t n = buildConvList(list, 48);
+      if (h->value < int(n)) { convSel = h->value; toggleConvSound(list[h->value]); dirty = true; }
+    },
+};
+
+void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
+  langEn = mc::config().lang;
+  if (!screenOn) {
+    if (n) {
+      screenOn = true;
+      backlightSet(mc::config().brightness);
+      dirty = true;
+      gestures = GestureDetector();
+    }
+    return;
+  }
+  if (touchFeed(touchHooks, millis(), n, xs, ys)) dirty = true;
+}
+
+// ── som das mensagens novas ─────────────────────────────────────────────────
+static uint32_t soundMark = 0;
+
+static void soundCheck() {
+  uint32_t newest = soundMark;
+  int tone = -1;
+  for (size_t i = NODE.messageCount(); i-- > 0;) {
+    const Message& m = NODE.messageAt(i);
+    if (int32_t(m.ms - soundMark) <= 0) break;
+    if (int32_t(m.ms - newest) > 0) newest = m.ms;
+    if (m.mine || m.cli) continue;
+    if (screenOn && tab == T_MSGS && inChat && chatKey == m.conv) continue;
+    if (convSounds(m.conv))
+      tone = max(tone, m.conv.kind == mc::CONV_CHANNEL ? int(sound::TONE_CHANNEL) : int(sound::TONE_DM));
+  }
+  soundMark = newest;
+  if (tone >= 0) sound::play(sound::Tone(tone));
+}
+
 static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastContactsVersion = 0;
 
 void loop() {
@@ -1881,9 +2034,11 @@ void loop() {
     screenOn = false;
     backlightSet(0);
   }
+  if (touchTick(touchHooks, now)) dirty = true;
   if (NODE.messagesVersion() != lastMsgsVersion) {
     lastMsgsVersion = NODE.messagesVersion();
     dirty = true;
+    soundCheck();
     if (!screenOn && NODE.unreadTotal()) {
       screenOn = true;
       backlightSet(c.brightness);
@@ -1901,6 +2056,8 @@ void loop() {
   dirty = false;
   lastDraw = now;
   cv.fillScreen(C_BG);
+  hitReset();
+  touchUi = D.touchEnabled && D.touchEnabled();
   switch (tab) {
     case T_CONTACTS: drawContacts(); break;
     case T_MSGS: inChat ? drawChat() : drawConvList(); break;
@@ -1913,6 +2070,7 @@ void loop() {
     default: break;
   }
   drawTopBar();
+  if (tabGrid) drawTabGrid(T_COUNT, tab, tabName);
   drawToast();
   cv.pushSprite(0, 0);
 }
@@ -1924,6 +2082,7 @@ void splash(const char* line) {
 
 void begin(const McDeps& deps) {
   D = deps;
+  soundMark = millis();
   langEn = mc::config().lang;
   initDisplay(mc::config().brightness);
 }

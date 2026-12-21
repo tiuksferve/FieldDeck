@@ -29,11 +29,15 @@ struct Deps {
   void (*setBle)(bool on);
   uint32_t (*blePin)();
   void (*newBlePin)();
+  // ecrã tátil
+  bool (*touchEnabled)();
+  void (*setTouch)(bool on);
 };
 
 void begin(const Deps& deps);
 void splash(const char* line);  // mensagens de arranque
 void handle(const InputEvent& ev);
+void touch(uint8_t n, const int16_t* xs, const int16_t* ys);  // leitura do ecrã tátil (n = 0: levantou)
 void loop();                    // redesenha quando há mudanças; desliga o ecrã
 void toast(const char* text);
 

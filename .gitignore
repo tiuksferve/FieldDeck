@@ -13,3 +13,4 @@ tests/host/sim/screenshots_mc
 tests/host/sim/out-mc/
 tests/host/phone_sim
 tests/host/mc_phone_sim
+tests/host/gesture_tests
