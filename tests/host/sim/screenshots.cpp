@@ -424,6 +424,8 @@ static void draw() {
   step(1200);
   ui::loop();
 }
+static uint8_t g_bleState = 0;
+
 static void shot(const char* name) {
   draw();
   savePng(name);
@@ -505,6 +507,8 @@ int main() {
   deps.importChannels = [](char* err, size_t cap) { snprintf(err, cap, "-"); return -1; };
   deps.radioOk = [] { return true; };
   deps.sdOk = [] { return true; };
+  deps.bleState = [] { return g_bleState; };
+  deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
   ui::begin(deps);
 
   // Arranque.
@@ -629,5 +633,8 @@ int main() {
   shot("configuracao");
   press(IN_DOWN, 14);
   shot("configuracao-canais");
+  g_bleState = 3;  // app Meshtastic ligada por Bluetooth
+  press(IN_DOWN, 29);
+  shot("configuracao-app");
   return 0;
 }

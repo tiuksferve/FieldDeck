@@ -9,6 +9,7 @@
 #include <esp_mac.h>
 #include <esp_ota_ops.h>
 #include <esp_random.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "app/appinfo.h"
@@ -21,11 +22,13 @@
 #include "app/sdlog.h"
 #include "app/tz.h"
 #include "board.h"
+#include "hw/ble.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/radio.h"
 #include "hw/storage.h"
+#include "mesh/phoneapi.h"
 #include "mesh/router.h"
 #include "ui/ui.h"
 
@@ -39,6 +42,7 @@ static MessageStore* g_msgs;
 static Metrics* g_metrics;
 static autom::Engine* g_bot;
 static Mesh* g_mesh;
+static PhoneApi* g_phone;
 static LoRaRadio g_radio;
 
 // O router fala com o rádio através de RadioIface.
@@ -241,6 +245,49 @@ static void serialConsole() {
   }
 }
 
+// ── app Meshtastic no telemóvel (Bluetooth) ────────────────────────────────
+static void setSystemTime(uint32_t epoch) {
+  timeval tv{time_t(epoch), 0};
+  settimeofday(&tv, nullptr);
+}
+static uint32_t blePin() { return ble::settings().pin; }
+static uint8_t bleState() { return uint8_t(ble::state()); }
+
+static void bleName(char* out, size_t cap) {
+  snprintf(out, cap, "MeshDeck_%04x", unsigned(g_mesh->localNum() & 0xFFFF));
+}
+
+static void setBle(bool on) {
+  ble::settings().enabled = on;
+  ble::saveSettings();
+  if (on) {
+    char name[24];
+    bleName(name, sizeof(name));
+    if (!ble::begin(name, ble::MESHTASTIC)) ui::toast("Bluetooth: erro ao iniciar");
+  } else {
+    ble::setEnabled(false);
+    g_phone->onDisconnect();
+  }
+}
+
+static void newBlePin() { ble::resetPairing(); }
+
+static void bleLoop() {
+  if (ble::state() == ble::OFF) return;
+  static uint8_t buf[PhoneApi::MAX_FRAME];
+  size_t n;
+  for (int i = 0; i < 4 && (n = ble::read(buf, sizeof(buf))) > 0; i++) g_phone->handleToRadio(buf, n);
+  while (ble::fromRadioSpace() && (n = g_phone->getFromRadio(buf, sizeof(buf))) > 0) ble::pushFromRadio(buf, n);
+  if (ble::takeDisconnected()) g_phone->onDisconnect();
+  if (ble::takePairing()) {
+    char t[48];
+    snprintf(t, sizeof(t), "Bluetooth: PIN %06u", unsigned(ble::settings().pin));
+    ui::toast(t);
+  }
+  if (ble::takeConnected()) ui::toast("App ligada por Bluetooth");
+  ble::poll();
+}
+
 static bool radioOk() { return g_radio.ok(); }
 static bool sdOk() { return storage::ok(); }
 
@@ -272,8 +319,17 @@ void setup() {
   g_metrics = psramNew<Metrics>();
   g_bot = psramNew<autom::Engine>();
   g_mesh = new Mesh(*g_nodes, *g_msgs, *g_metrics, *g_bot);
+  PhoneHooks phoneHooks;
+  phoneHooks.applyConfig = applyConfig;
+  phoneHooks.reboot = reboot;
+  phoneHooks.setTime = setSystemTime;
+  phoneHooks.blePin = blePin;
+  phoneHooks.firmwareVersion = "2.7.0.meshdeck-" MESHDECK_VERSION;
+  g_phone = new (heap_caps_malloc(sizeof(PhoneApi), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
+      PhoneApi(*g_mesh, *g_nodes, phoneHooks);
 
-  ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd, radioOk, sdOk};
+  ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd,
+                radioOk, sdOk, bleState, setBle, blePin, newBlePin};
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas");
   delay(400);
@@ -299,6 +355,13 @@ void setup() {
     snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
   }
   ui::splash(line);
+  g_phone->begin();
+  ble::loadSettings();
+  if (ble::settings().enabled) {
+    char name[24];
+    bleName(name, sizeof(name));
+    ui::splash(ble::begin(name, ble::MESHTASTIC) ? "Bluetooth: \xC3\xA0 espera da app" : "Bluetooth: erro");
+  }
   Serial.printf("MeshDeck %s node !%08x %s\n", MESHDECK_VERSION, unsigned(nodeNum), line);
   delay(800);
 }
@@ -310,6 +373,7 @@ void loop() {
   InputEvent ev;
   for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);
   g_mesh->loop();
+  bleLoop();
   power::update();
   ui::loop();
   delay(2);

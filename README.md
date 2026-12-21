@@ -193,7 +193,9 @@ src/
   app/metrics.*       métricas (ChU, airtime, histogramas, latência, ligações)
   app/automations.*   porte do core/automations.py
   app/config.*        definições (NVS) e importação do URL de canais
-  hw/                 radio (RadioLib), gps (TinyGPSPlus), input, power, storage (SD)
+  hw/                 radio (RadioLib), gps (TinyGPSPlus), input, power, storage (SD),
+                      ble (NimBLE: serviço Meshtastic ou Nordic UART do MeshCore)
+  mesh/phoneapi.*     a app Meshtastic: ToRadio/FromRadio, config, admin
   app/appinfo.h       NVS e pasta do SD de cada app; versão
   app/geo.h, app/tz.h distâncias/rumos; fuso e hora de verão da UE (comuns)
   ui/kit.h            peças comuns da interface (paleta, cartões, mapa, bússola, balões)
@@ -202,6 +204,7 @@ src/
     mc_main.cpp       arranque, rádio para o Dispatcher, relógio, SD, consola
     mc_node.*         o nó MeshCore (BaseChatMesh): mensagens, ACKs, sessões, métricas
     mc_config.*       definições (NVS md-meshcore), presets, canais #hashtag
+    mc_companion.*    a app MeshCore: protocolo Companion (frames)
     ui_mc.cpp         os 8 separadores MeshCore
 lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
 tests/host/           testes no Linux (sem hardware)
@@ -232,6 +235,15 @@ make -C tests/host test
   DM seguinte por rota direta, canal público com eco do repetidor, canal
   #hashtag, login (errado/certo) e estado do repetidor, publicações da room com
   autor, DM falhada após 3 tentativas, exportar/importar contactos e identidade.
+- **`test_phoneapi.py`** liga a biblioteca oficial `meshtastic` (TCPInterface)
+  ao `phone_sim`: configuração inicial, nós, canais, DM com ACK do destino e
+  resposta, canal com ACK implícito, texto escrito no T-Deck a chegar à app,
+  `set_owner`, `set_config` e `set_channel`.
+- **`test_companion.py`** liga a biblioteca oficial `meshcore` ao
+  `mc_phone_sim`: SELF_INFO e DEVICE_INFO, contactos, DM com ACK e resposta,
+  canal, canais (#hashtag e novo), login e estado do repetidor, nome, potência,
+  bateria, hora, estatísticas e exportar contacto. Precisa de
+  `pip install meshcore` num Python indicado em `MCPY=…` (sem ele é saltado).
 
 ### Capturas de ecrã
 
@@ -317,6 +329,43 @@ cidade, z10–z14 cabe em poucas dezenas de MB.
 A interface usa a Inter (SIL Open Font License, `src/ui/fonts/LICENSE-Inter.txt`)
 em 10, 12, 16 e 34 px com anti-aliasing. `tools/mkvlw.py` gera os cabeçalhos VLW a partir
 de um TTF.
+
+## App do telemóvel por Bluetooth
+
+Os dois firmwares podem ligar-se à app oficial do protocolo, **ao mesmo tempo
+que o T-Deck continua a funcionar**: o rádio, o ecrã e o teclado não param. A
+app é só mais um cliente do mesmo nó: o que se escreve num lado aparece no
+outro, e os contactos, canais e definições são os mesmos.
+
+| Firmware | App | Protocolo | Nome no Bluetooth |
+|---|---|---|---|
+| Meshtastic | Meshtastic (Android/iOS) | PhoneAPI (ToRadio/FromRadio), como o firmware 2.7 | `MeshDeck_xxxx` |
+| MeshCore | MeshCore (Android/iOS) | Companion (frames do `companion_radio`, versão 14) | `MeshCore-<nome do nó>` |
+
+Liga-se em **Configuração → App … no telemóvel → Bluetooth** (vem desligado;
+ligar e desligar não obriga a reiniciar). O telemóvel emparelha com o **PIN
+de 6 dígitos** que aparece nessa página e num aviso no ecrã quando alguém tenta
+ligar; o PIN é aleatório, criado no primeiro arranque, e nunca é enviado à app.
+*Mudar o PIN* também esquece os telemóveis já emparelhados. A ligação é cifrada
+(LE Secure Connections) e só um telemóvel de cada vez. O ícone do Bluetooth na
+barra de cima fica cinzento à espera, amarelo a emparelhar e azul com a app
+ligada. Com o Bluetooth desligado o rádio BT nem arranca (não gasta RAM nem
+bateria).
+
+O que a app consegue fazer:
+
+- **Meshtastic**: lista de nós, mensagens de canal e diretas (com ACK, ACK
+  implícito e falha), traceroute, posição, e mudar o dono, os canais e as
+  configurações LoRa, dispositivo e posição. Os módulos (MQTT, telemetria…)
+  aparecem desligados.
+- **MeshCore**: contactos, mensagens diretas (as tentativas são da app),
+  canais, rooms, login e estado de repetidores, telemetria, descoberta de
+  caminho, trace, nome, posição, rádio e potência. A chave privada não sai do
+  T-Deck e o MeshDeck não repete pacotes.
+
+Testes no PC (sem telemóvel): `phone_sim` e `mc_phone_sim` servem o mesmo
+código por TCP, e as bibliotecas Python oficiais (`meshtastic` e `meshcore`)
+ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
 
 ## Limitações e próximos passos
 

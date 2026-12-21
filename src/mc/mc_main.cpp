@@ -19,11 +19,13 @@
 #include "app/platform.h"
 #include "app/tz.h"
 #include "board.h"
+#include "hw/ble.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/radio.h"
 #include "hw/storage.h"
+#include "mc/mc_companion.h"
 #include "mc/mc_config.h"
 #include "mc/mc_node.h"
 #include "mc/ui_mc.h"
@@ -288,6 +290,57 @@ static T* psramNew(A&&... args) {
   return new (p) T(static_cast<A&&>(args)...);
 }
 
+// ── app MeshCore no telemóvel (Companion por Bluetooth) ────────────────────
+struct BleLink : mc::FrameLink {
+  bool connected() const override { return ble::state() == ble::CONNECTED; }
+  bool writeBusy() const override { return ble::notifyFull(); }
+  bool writeFrame(const uint8_t* buf, size_t len) override { return ble::notify(buf, len); }
+  size_t readFrame(uint8_t* dest) override { return ble::read(dest, mc::FRAME_MAX); }
+};
+static BleLink g_bleLink;
+static mc::Companion* g_companion;
+
+static uint16_t batteryMv() { return uint16_t(power::voltage() * 1000); }
+static void storageKb(uint32_t& used, uint32_t& total) {
+  used = 0;
+  total = 0;
+  if (!storage::ok()) return;
+  total = uint32_t(storage::totalBytes() / 1024);
+  used = uint32_t(storage::usedBytesCached() / 1024);
+}
+static uint32_t blePin() { return ble::settings().pin; }
+static uint8_t bleState() { return uint8_t(ble::state()); }
+static const char* appName() { return g_companion ? g_companion->appName() : ""; }
+
+// Como o firmware oficial: a app procura nomes "MeshCore-…".
+static void bleName(char* out, size_t cap) { snprintf(out, cap, "MeshCore-%s", g_node->name()); }
+
+static void setBle(bool on) {
+  ble::settings().enabled = on;
+  ble::saveSettings();
+  if (on) {
+    char name[48];
+    bleName(name, sizeof(name));
+    if (!ble::begin(name, ble::NUS)) ui::toast("Bluetooth: erro ao iniciar");
+  } else {
+    ble::setEnabled(false);
+  }
+}
+static void newBlePin() { ble::resetPairing(); }
+
+static void bleLoop() {
+  if (ble::state() == ble::OFF) return;
+  g_companion->loop();
+  if (ble::takePairing()) {
+    char t[48];
+    snprintf(t, sizeof(t), "Bluetooth: PIN %06u", unsigned(ble::settings().pin));
+    ui::toast(t);
+  }
+  if (ble::takeConnected()) ui::toast("App ligada por Bluetooth");
+  ble::takeDisconnected();
+  ble::poll();
+}
+
 // ── arranque ────────────────────────────────────────────────────────────────
 void setup() {
   pinMode(PIN_POWER_ON, OUTPUT);
@@ -306,7 +359,17 @@ void setup() {
   g_node = psramNew<mc::Node>(g_mcRadio, g_clock, g_rng, g_rtc, *g_mgr, *g_tables);
   g_contactsBuf = (uint8_t*)heap_caps_malloc(CONTACTS_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
-  ui::McDeps deps{g_node, applyConfig, reboot, rebootToLauncher, saveContacts, radioOk, sdOk};
+  mc::CompanionHooks ch;
+  ch.applyConfig = applyConfig;
+  ch.reboot = reboot;
+  ch.batteryMv = batteryMv;
+  ch.storageKb = storageKb;
+  ch.firmwareVersion = "MeshDeck " MESHDECK_VERSION;
+  ch.buildDate = __DATE__;
+  g_companion = psramNew<mc::Companion>(*g_node, g_bleLink, ch);
+
+  ui::McDeps deps{g_node,  applyConfig, reboot,    rebootToLauncher, saveContacts, radioOk, sdOk,
+                  bleState, setBle,     blePin,    newBlePin,        appName};
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")");
 
@@ -339,6 +402,13 @@ void setup() {
   else
     snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
   ui::splash(line);
+  g_companion->begin();
+  ble::loadSettings();
+  if (ble::settings().enabled) {
+    char name[48];
+    bleName(name, sizeof(name));
+    ui::splash(ble::begin(name, ble::NUS) ? "Bluetooth: \xC3\xA0 espera da app MeshCore" : "Bluetooth: erro");
+  }
   Serial.printf("MeshDeck MeshCore %s  %s\n", MESHDECK_VERSION, line);
   delay(800);
 }
@@ -352,12 +422,13 @@ void loop() {
   InputEvent ev;
   for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);
   g_node->loop();
+  bleLoop();
 
   // posição para os adverts
   if (now - lastGps > 30000) {
     lastGps = now;
     const GpsState& g = gps::state();
-    g_node->setLocation(g.fix, g.lat, g.lon);
+    if (g.fix) g_node->setLocation(true, g.lat, g.lon);  // sem fix fica a última (ou a que a app deu)
   }
   // sem GPS: adopta a hora mais recente dos adverts ouvidos
   if (now - lastClock > 60000 && !gps::state().timeSet) {

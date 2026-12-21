@@ -243,6 +243,7 @@ void Node::onDiscoveredContact(ContactInfo& contact, bool is_new, uint8_t path_l
   if (path) memcpy(x.advertPath, path, x.advertPathLen);
   metrics_.advertsHeard++;
   contactsVersion_++;
+  if (listener_) listener_->onAdvert(contact, is_new);
   if (contactByKey(key)) {
     contactsDirty_ = true;
   } else {
@@ -267,6 +268,7 @@ void Node::onDiscoveredContact(ContactInfo& contact, bool is_new, uint8_t path_l
 }
 
 void Node::onContactPathUpdated(const ContactInfo& contact) {
+  if (listener_) listener_->onPathUpdated(contact);
   metrics_.pathUpdates++;
   contactsVersion_++;
   contactsDirty_ = true;
@@ -316,6 +318,7 @@ void Node::onMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t
   x.rssi = lastRssi_;
   if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "DM de %s", contact.name);
   if (isDuplicate(k, key, sender_timestamp, text)) return;
+  if (listener_) listener_->onContactMessage(contact, pkt, sender_timestamp, TXT_TYPE_PLAIN, nullptr, 0, text);
   Message& m = pushMessage();
   m.conv = k;
   m.author = key;
@@ -329,6 +332,7 @@ void Node::onMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t
 
 void Node::onCommandDataRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp, const char* text) {
   const uint32_t key = keyOf(contact.id.pub_key);
+  if (listener_) listener_->onContactMessage(contact, pkt, sender_timestamp, TXT_TYPE_CLI_DATA, nullptr, 0, text);
   Message& m = pushMessage();
   m.conv.kind = CONV_DM;
   m.conv.key = key;
@@ -351,6 +355,8 @@ void Node::onSignedMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, ui
   const uint32_t author = keyOf(sender_prefix);
   if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "room %s", contact.name);
   if (isDuplicate(k, author, sender_timestamp, text)) return;
+  if (listener_)
+    listener_->onContactMessage(contact, pkt, sender_timestamp, TXT_TYPE_SIGNED_PLAIN, sender_prefix, 4, text);
   Message& m = pushMessage();
   m.conv = k;
   m.author = author;
@@ -385,6 +391,7 @@ void Node::onChannelMessageRecv(const mesh::GroupChannel& channel, mesh::Packet*
   if (c && strcmp(c->name, who) == 0) author = keyOf(c->id.pub_key);
   if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "#%s %s", channelName(idx), who);
   if (isDuplicate(k, author, timestamp, body)) return;
+  if (listener_) listener_->onChannelMessage(idx, pkt, timestamp, text);
   Message& m = pushMessage();
   m.conv = k;
   m.author = author;
@@ -423,6 +430,47 @@ bool Node::sendDm(uint32_t key, const char* text) {
   return true;
 }
 
+int Node::sendDmFromApp(ContactInfo& c, uint32_t epoch, uint8_t attempt, const char* text, uint32_t& expectedAck,
+                        uint32_t& est) {
+  const uint32_t key = keyOf(c.id.pub_key);
+  ConvKey k;
+  k.kind = c.type == ADV_TYPE_ROOM ? CONV_ROOM : CONV_DM;
+  k.key = key;
+  // Uma nova tentativa da app é a mesma mensagem (mesma hora e texto).
+  Message* m = nullptr;
+  for (size_t i = nMsgs_, n = 0; i-- > 0 && n < 60 && !m; n++) {
+    Message& x = msgs_[(headMsg_ + MAX_MSGS - nMsgs_ + i) % MAX_MSGS];
+    if (x.mine && x.app && x.conv == k && x.epoch == epoch && strcmp(x.text, text) == 0) m = &x;
+  }
+  if (!m) {
+    m = &pushMessage();
+    m->conv = k;
+    m->mine = true;
+    m->app = true;
+    m->author = selfKey();
+    snprintf(m->authorName, sizeof(m->authorName), "%s", name_);
+    snprintf(m->text, sizeof(m->text), "%s", text);
+    m->epoch = epoch;
+    metrics_.dmSent++;
+  }
+  const uint8_t slot = attempt < DM_ATTEMPTS ? attempt : DM_ATTEMPTS - 1;
+  sendingMsgId_ = m->id;
+  int rc = sendMessage(c, epoch, attempt, text, expectedAck, est);
+  sendingMsgId_ = 0;
+  m->attempt = slot;
+  m->expectedAck[slot] = expectedAck;
+  if (rc == MSG_SEND_FAILED) {
+    m->status = ST_FAILED;
+    m->timeoutAt = 0;
+  } else {
+    m->status = ST_SENT;
+    m->flood = rc == MSG_SEND_SENT_FLOOD;
+    m->timeoutAt = _ms->getMillis() + est;
+  }
+  msgsVersion_++;
+  return rc;
+}
+
 void Node::resend(Message& m) {
   ContactInfo* c = contactByKey(m.conv.key);
   if (!c) { m.status = ST_FAILED; metrics_.dmFailed++; msgsVersion_++; return; }
@@ -459,7 +507,7 @@ bool Node::sendCli(uint32_t key, const char* command) {
   return true;
 }
 
-bool Node::sendChannel(int idx, const char* text) {
+bool Node::sendChannel(int idx, const char* text, uint32_t epoch) {
   ChannelDetails cd;
   if (!getChannel(idx, cd) || !cd.name[0] || !text[0]) return false;
   Message& m = pushMessage();
@@ -469,7 +517,7 @@ bool Node::sendChannel(int idx, const char* text) {
   m.author = selfKey();
   snprintf(m.authorName, sizeof(m.authorName), "%s", name_);
   snprintf(m.text, sizeof(m.text), "%s", text);
-  m.epoch = getRTCClock()->getCurrentTimeUnique();
+  m.epoch = epoch ? epoch : getRTCClock()->getCurrentTimeUnique();
   m.flood = true;
   sendingMsgId_ = m.id;
   bool ok = sendGroupMessage(m.epoch, cd.channel, name_, m.text, int(strlen(m.text)));
@@ -501,6 +549,7 @@ void Node::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt,
 }
 
 ContactInfo* Node::processAck(const uint8_t* data) {
+  if (listener_) listener_->onAckReceived(data);
   const uint32_t now = _ms->getMillis();
   for (size_t i = nMsgs_, n = 0; i-- > 0 && n < 80; n++) {
     Message& m = msgs_[(headMsg_ + MAX_MSGS - nMsgs_ + i) % MAX_MSGS];
@@ -609,15 +658,20 @@ const Session* Node::session(uint32_t key) const {
 
 bool Node::login(uint32_t key, const char* password) {
   ContactInfo* c = contactByKey(key);
-  if (!c) return false;
   uint32_t est = 0;
-  if (sendLogin(*c, password, est) == MSG_SEND_FAILED) return false;
+  return c && login(*c, password, est) != MSG_SEND_FAILED;
+}
+
+int Node::login(ContactInfo& c, const char* password, uint32_t& est) {
+  int rc = sendLogin(c, password, est);
+  if (rc == MSG_SEND_FAILED) return rc;
+  const uint32_t key = keyOf(c.id.pub_key);
   pendingLogin_ = key;
   Session& s = sessionFor(key);
   s.state = SS_LOGGING_IN;
   s.sinceMs = _ms->getMillis();
   s.timeoutAt = s.sinceMs + est + 2000;
-  return true;
+  return rc;
 }
 
 bool Node::requestStatus(uint32_t key) {
@@ -644,6 +698,7 @@ void Node::logout(uint32_t key) {
 }
 
 void Node::onContactResponse(const ContactInfo& contact, const uint8_t* data, uint8_t len) {
+  if (listener_) listener_->onResponse(contact, data, len);
   const uint32_t key = keyOf(contact.id.pub_key);
   ContactExtra& x = extraFor(key);
   x.heardMs = _ms->getMillis();
@@ -680,6 +735,21 @@ void Node::onContactResponse(const ContactInfo& contact, const uint8_t* data, ui
   }
 }
 
+bool Node::onContactPathRecv(ContactInfo& from, uint8_t* in_path, uint8_t in_path_len, uint8_t* out_path,
+                             uint8_t out_path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) {
+  if (listener_ &&
+      listener_->onPathResponse(from, in_path, in_path_len, out_path, out_path_len, extra_type, extra, extra_len))
+    return false;
+  return BaseChatMesh::onContactPathRecv(from, in_path, in_path_len, out_path, out_path_len, extra_type, extra,
+                                         extra_len);
+}
+
+void Node::onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs,
+                       const uint8_t* path_hashes, uint8_t path_len) {
+  if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "trace %08x", unsigned(tag));
+  if (listener_) listener_->onTrace(packet, tag, auth_code, flags, path_snrs, path_hashes, path_len);
+}
+
 // ── anúncio ─────────────────────────────────────────────────────────────────
 bool Node::advertise(bool flood) {
   mesh::Packet* pkt = hasLoc_ && config().shareLocation ? createSelfAdvert(name_, lat_, lon_) : createSelfAdvert(name_);
@@ -701,7 +771,7 @@ void Node::loop() {
     if (!m.mine || m.cli || m.conv.kind == CONV_CHANNEL || !m.timeoutAt) continue;
     if (m.status != ST_SENT && m.status != ST_REPEATED) continue;
     if (int32_t(now - m.timeoutAt) < 0) continue;
-    if (m.attempt + 1 < DM_ATTEMPTS) resend(m);
+    if (m.attempt + 1 < DM_ATTEMPTS && !m.app) resend(m);
     else {
       m.status = ST_FAILED;
       m.timeoutAt = 0;
@@ -788,6 +858,7 @@ static void fillAddresses(PacketLog& e, const mesh::Packet* pkt) {
 void Node::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
   lastSnr_ = snr;
   lastRssi_ = int16_t(rssi);
+  if (listener_) listener_->onRawRx(snr, rssi, raw, len);
 }
 
 void Node::logRx(mesh::Packet* pkt, int len, float score) {

@@ -16,6 +16,12 @@ struct McDeps {
   void (*saveContacts)();       // para MD_SD_DIR/contacts.bin
   bool (*radioOk)();
   bool (*sdOk)();
+  // app MeshCore por Bluetooth (Companion)
+  uint8_t (*bleState)();        // ble::State: 0 desligado, 1 à espera, 2 a emparelhar, 3 ligado
+  void (*setBle)(bool on);
+  uint32_t (*blePin)();
+  void (*newBlePin)();
+  const char* (*appName)();     // nome que a app deu ao ligar ("" = nenhuma)
 };
 
 void begin(const McDeps& deps);

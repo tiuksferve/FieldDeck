@@ -65,6 +65,19 @@ struct TraceState {
   float snrBackLocal = 0;  // o SNR com que ouvimos a resposta
 };
 
+// Quem quer ver o tráfego: a ligação à app Meshtastic do telemóvel (phoneapi).
+class MeshObserver {
+ public:
+  virtual ~MeshObserver() {}
+  // Pacote decifrado para nós ou para todos (não duplicado).
+  virtual void onPacket(const mesh::Header& h, const mesh::Data& d, int chIdx, float snr, int16_t rssi) {}
+  // Texto escrito no próprio T-Deck (ecrã, consola, automações).
+  virtual void onLocalText(uint32_t id, uint32_t to, int chIdx, const mesh::Data& d) {}
+  // Confirmação implícita (ouvimos o nosso pacote retransmitido) ou falha
+  // depois das tentativas (error 5 = MAX_RETRANSMIT).
+  virtual void onSendResult(uint32_t id, uint32_t to, uint8_t error, bool implicit) {}
+};
+
 class Mesh {
  public:
   Mesh(NodeDB& nodes, MessageStore& msgs, Metrics& metrics, autom::Engine& bot)
@@ -77,6 +90,10 @@ class Mesh {
   // Do rádio (fora de interrupções).
   void onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi);
   void loop();
+
+  void setObserver(MeshObserver* o) { observer_ = o; }
+  // Pacote pedido pela app: o id e o hop_limit são dela (0 = escolhe o nó).
+  bool sendFromApp(uint32_t to, int chIdx, mesh::Data& d, bool wantAck, uint32_t id, uint8_t hopLimit);
 
   // ── acções do utilizador ──
   Message* sendText(const ConvKey& conv, const char* text, uint32_t replyId = 0);
@@ -141,7 +158,8 @@ class Mesh {
   // enviar
   uint32_t newId();
   bool sendData(uint32_t to, int chIdx, mesh::Data& d, bool wantAck, uint32_t* outId = nullptr,
-                uint32_t delayMs = 0, uint8_t hopLimit = 0);
+                uint32_t delayMs = 0, uint8_t hopLimit = 0, uint32_t fixedId = 0);
+  Message* recordText(uint32_t id, uint32_t to, int chIdx, const mesh::Data& d, uint32_t replyId);
   bool enqueue(const uint8_t* buf, size_t len, uint32_t from, uint32_t id, uint32_t delayMs, bool rebroadcast,
                bool own);
   void cancelQueued(uint32_t from, uint32_t id);
@@ -159,6 +177,7 @@ class Mesh {
   Metrics& metrics_;
   autom::Engine& bot_;
   RadioIface* radio_ = nullptr;
+  MeshObserver* observer_ = nullptr;
   LocalInfoFn localInfo_ = nullptr;
   PacketLogFn logger_ = nullptr;
   uint32_t local_ = 0;

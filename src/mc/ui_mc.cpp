@@ -211,6 +211,7 @@ static void drawTopBar() {
   tb.tabs = T_COUNT;
   tb.unread = unsigned(NODE.unreadTotal());
   if (!D.radioOk()) tb.alert = "LoRa!";
+  tb.ble = D.bleState ? D.bleState() : 0;
   drawTopBar(tb);
 }
 
@@ -1486,6 +1487,7 @@ enum CfgField {
   CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST,
   CF_H_CH, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + mc::CHANNELS * 2 - 1,
   CF_H_NET, CF_AUTOADD, CF_DISCOVERED, CF_ADV_H, CF_GPS, CF_SHARE,
+  CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_COUNT
@@ -1542,6 +1544,25 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_ADV_H: lab("Advert a cada (h, 0 = n\xC3\xA3o)", "Advert every (h, 0 = off)"); num(c.advertHours); break;
     case CF_GPS: lab("GPS", "GPS"); yes(c.gpsEnabled); break;
     case CF_SHARE: lab("Posi\xC3\xA7\xC3\xA3o no advert", "Position in advert"); yes(c.shareLocation); break;
+    case CF_H_APP: fv.type = FT_HEADER; lab("App MeshCore no telem\xC3\xB3vel (Companion)", "MeshCore phone app (Companion)"); break;
+    case CF_BLE: lab("Bluetooth", "Bluetooth"); yes(D.bleState && D.bleState()); break;
+    case CF_BLE_STATE: {
+      fv.type = FT_INFO;
+      lab("Estado", "Status");
+      const uint8_t st = D.bleState ? D.bleState() : 0;
+      const char* app = D.appName ? D.appName() : "";
+      if (st == 3 && app[0]) snprintf(fv.value, sizeof(fv.value), "%s", app);
+      else
+        snprintf(fv.value, sizeof(fv.value), "%s", st == 3 ? L("app ligada", "app connected")
+                                                   : st == 2 ? L("a emparelhar (PIN)", "pairing (PIN)")
+                                                   : st == 1 ? L("\xC3\xA0 espera da app", "waiting for the app")
+                                                             : L("desligado", "off"));
+      break;
+    }
+    case CF_BLE_PIN: fv.type = FT_INFO; lab("PIN para emparelhar", "Pairing PIN");
+      snprintf(fv.value, sizeof(fv.value), "%06u", unsigned(D.blePin ? D.blePin() : 0)); break;
+    case CF_BLE_RESET: fv.type = FT_ACTION; lab("Mudar o PIN", "Change PIN");
+      snprintf(fv.value, sizeof(fv.value), "%s", L("esquece os telem\xC3\xB3veis", "forgets paired phones")); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
@@ -1732,6 +1753,21 @@ static void handleConfig(const InputEvent& ev) {
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
     case CF_SCREEN: clampAdd(c.screenOffS, delta * 30, 0, 3600); break;
     case CF_SDLOG: c.sdLog = !c.sdLog; break;
+    case CF_BLE:
+      if (!click && !delta) return;
+      if (D.setBle) D.setBle(!(D.bleState && D.bleState()));
+      changed = false;
+      break;
+    case CF_BLE_STATE:
+    case CF_BLE_PIN:
+      changed = false;
+      break;
+    case CF_BLE_RESET:
+      if (!click) return;
+      if (D.newBlePin) D.newBlePin();
+      toast(L("PIN novo: emparelhe outra vez", "New PIN: pair again"));
+      changed = false;
+      break;
     case CF_SAVE:
       if (!click) return;
       D.applyConfig();

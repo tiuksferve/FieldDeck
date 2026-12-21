@@ -57,6 +57,7 @@ struct Message {
   uint8_t status = ST_RECEIVED;
   uint8_t attempt = 0;
   bool flood = false;          // saiu em inundação (sem caminho conhecido)
+  bool app = false;            // enviada pela app do telemóvel (é ela que repete)
   uint8_t repeats = 0;         // ecos ouvidos
   uint32_t expectedAck[DM_ATTEMPTS] = {0};
   uint32_t timeoutAt = 0;
@@ -152,7 +153,30 @@ struct Metrics {
   bool latency(uint32_t& avg, uint32_t& med, uint32_t& p90) const;
 };
 
+// Quem quer saber do que chega (a ligação Companion à app do telemóvel).
+class NodeListener {
+ public:
+  virtual ~NodeListener() {}
+  virtual void onContactMessage(const ContactInfo& c, const mesh::Packet* pkt, uint32_t ts, uint8_t txtType,
+                                const uint8_t* extra, int extraLen, const char* text) {}
+  virtual void onChannelMessage(int idx, const mesh::Packet* pkt, uint32_t ts, const char* text) {}
+  virtual void onAckReceived(const uint8_t* ack) {}
+  virtual void onAdvert(const ContactInfo& c, bool isNew) {}
+  virtual void onPathUpdated(const ContactInfo& c) {}
+  virtual void onResponse(const ContactInfo& c, const uint8_t* data, uint8_t len) {}
+  virtual void onRawRx(float snr, float rssi, const uint8_t* raw, int len) {}
+  virtual void onTrace(const mesh::Packet* pkt, uint32_t tag, uint32_t auth, uint8_t flags, const uint8_t* snrs,
+                       const uint8_t* hashes, uint8_t pathLen) {}
+  // true = a resposta era para a app (não devolver o caminho)
+  virtual bool onPathResponse(const ContactInfo& c, const uint8_t* inPath, uint8_t inLen, const uint8_t* outPath,
+                              uint8_t outLen, uint8_t extraType, const uint8_t* extra, uint8_t extraLen) { return false; }
+};
+
+class Companion;
+
 class Node : public BaseChatMesh {
+  friend class Companion;
+
  public:
   Node(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::PacketManager& mgr,
        SimpleMeshTables& tables);
@@ -191,7 +215,12 @@ class Node : public BaseChatMesh {
 
   // Mensagens
   bool sendDm(uint32_t key, const char* text);
-  bool sendChannel(int idx, const char* text);
+  bool sendChannel(int idx, const char* text, uint32_t epoch = 0);
+  // DM pedida pela app: as novas tentativas são dela (attempt), aqui só se regista.
+  int sendDmFromApp(ContactInfo& c, uint32_t epoch, uint8_t attempt, const char* text, uint32_t& expectedAck,
+                    uint32_t& estTimeout);
+  void setListener(NodeListener* l) { listener_ = l; }
+  void markContactsChanged() { contactsVersion_++; contactsDirty_ = true; }
   bool sendCli(uint32_t key, const char* command);   // repetidor (administrador)
   size_t messageCount() const { return nMsgs_; }
   const Message& messageAt(size_t i) const;           // 0 = mais antiga
@@ -205,6 +234,7 @@ class Node : public BaseChatMesh {
 
   // Repetidores e rooms
   bool login(uint32_t key, const char* password);
+  int login(ContactInfo& c, const char* password, uint32_t& estTimeout);
   bool requestStatus(uint32_t key);
   const Session* session(uint32_t key) const;
   void logout(uint32_t key);
@@ -244,6 +274,10 @@ class Node : public BaseChatMesh {
   uint32_t calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const override;
   uint32_t calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const override;
   void onSendTimeout() override {}
+  bool onContactPathRecv(ContactInfo& from, uint8_t* in_path, uint8_t in_path_len, uint8_t* out_path,
+                         uint8_t out_path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
+  void onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs,
+                   const uint8_t* path_hashes, uint8_t path_len) override;
   void onChannelMessageRecv(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t timestamp,
                             const char* text) override;
   uint8_t onContactRequest(const ContactInfo& contact, uint32_t sender_timestamp, const uint8_t* data, uint8_t len,
@@ -259,6 +293,7 @@ class Node : public BaseChatMesh {
 
  private:
   SimpleMeshTables& tables_;
+  NodeListener* listener_ = nullptr;
   char name_[32] = "";
   char nameOverride_[32] = "";
   bool hasLoc_ = false;

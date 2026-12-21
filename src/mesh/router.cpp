@@ -190,6 +190,7 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
   pl.port = d.portnum;
   pl.channel = int8_t(chIdx);
   dispatch(h, d, chIdx, snr, rssi, pl);
+  if (observer_ && (h.to == local_ || h.to == BROADCAST)) observer_->onPacket(h, d, chIdx, snr, rssi);
   addLog(pl);
   maybeRebroadcast(h, buf, len, snr, chIdx, &d);
 }
@@ -371,6 +372,7 @@ void Mesh::handleRouting(const Header& h, const Data& d) {
 }
 
 void Mesh::handleOwnEcho(const Header& h) {
+  if (observer_ && h.to == BROADCAST) observer_->onSendResult(h.id, h.to, 0, true);
   Message* m = msgs_.findById(h.id, local_);
   if (m && !m->isDm && m->status == MSG_SENT) {
     m->status = MSG_RELAYED;
@@ -466,12 +468,12 @@ uint32_t Mesh::ackTimeoutMs() const {
 }
 
 bool Mesh::sendData(uint32_t to, int chIdx, Data& d, bool wantAck, uint32_t* outId, uint32_t delayMs,
-                    uint8_t hopLimit) {
+                    uint8_t hopLimit, uint32_t fixedId) {
   if (chIdx < 0 || chIdx >= MAX_CHANNELS || !chOn_[chIdx]) chIdx = 0;
   Header h;
   h.to = to;
   h.from = local_;
-  h.id = newId();
+  h.id = fixedId ? fixedId : newId();
   h.hopLimit = h.hopStart = hopLimit ? hopLimit : config::get().hopLimit;
   h.wantAck = wantAck;
   h.channelHash = hash_[chIdx];
@@ -563,21 +565,37 @@ Message* Mesh::sendText(const ConvKey& conv, const char* text, uint32_t replyId)
   // Respostas automáticas esperam um pouco para o ACK do pedido sair primeiro.
   uint32_t delay = replyId ? BOT_REPLY_DELAY_MS : 0;
   if (!sendData(to, conv.channel, d, conv.dm, &id, delay)) return nullptr;
+  if (observer_) observer_->onLocalText(id, to, conv.channel, d);
+  return recordText(id, to, conv.channel, d, replyId);
+}
+
+Message* Mesh::recordText(uint32_t id, uint32_t to, int chIdx, const Data& d, uint32_t replyId) {
   Message m;
   m.id = id;
   m.from = local_;
   m.to = to;
-  m.isDm = conv.dm;
-  m.channel = conv.channel;
+  m.isDm = to != BROADCAST;
+  m.channel = int8_t(chIdx);
   m.ms = platform::millis32();
   m.epoch = platform::epoch();
   m.replyId = replyId;
   m.status = MSG_QUEUED;
-  memcpy(m.text, text, len);
+  const size_t len = d.payloadLen < MAX_TEXT - 1 ? d.payloadLen : MAX_TEXT - 1;
+  memcpy(m.text, d.payload, len);
   m.text[len] = 0;
-  if (conv.dm) metrics_.onDmSent();
+  if (m.isDm) metrics_.onDmSent();
   else metrics_.onChannelSent();
   return &msgs_.add(m);
+}
+
+bool Mesh::sendFromApp(uint32_t to, int chIdx, Data& d, bool wantAck, uint32_t id, uint8_t hopLimit) {
+  if (chIdx < 0 || chIdx >= MAX_CHANNELS || !chOn_[chIdx]) chIdx = 0;
+  if (hopLimit > 7) hopLimit = 7;
+  uint32_t outId = 0;
+  if (!sendData(to, chIdx, d, wantAck, &outId, 0, hopLimit, id)) return false;
+  // As mensagens de texto da app aparecem também no ecrã do T-Deck.
+  if (d.portnum == PORT_TEXT && d.payloadLen) recordText(outId, to, chIdx, d, d.replyId);
+  return true;
 }
 
 bool Mesh::startTraceroute(uint32_t dest) {
@@ -702,6 +720,7 @@ void Mesh::loop() {
         }
       }
       metrics_.onDmResult(false, 0);
+      if (observer_) observer_->onSendResult(p.id, p.to, 5, false);
       p.used = false;
       continue;
     }

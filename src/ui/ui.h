@@ -24,6 +24,11 @@ struct Deps {
   int (*importChannels)(char* err, size_t cap);  // MD_SD_DIR/channels.txt
   bool (*radioOk)();
   bool (*sdOk)();
+  // app Meshtastic por Bluetooth
+  uint8_t (*bleState)();     // ble::State: 0 desligado, 1 à espera, 2 a emparelhar, 3 ligado
+  void (*setBle)(bool on);
+  uint32_t (*blePin)();
+  void (*newBlePin)();
 };
 
 void begin(const Deps& deps);

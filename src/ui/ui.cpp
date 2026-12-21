@@ -136,6 +136,7 @@ static void drawTopBar() {
   tb.unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
   if (!D.radioOk()) tb.alert = "LoRa!";
   else if (D.mesh->dutyCycleBlocked()) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
+  tb.ble = D.bleState ? D.bleState() : 0;
   drawTopBar(tb);
 }
 
@@ -1435,6 +1436,7 @@ enum CfgField {
   CF_H_LORA, CF_REGION, CF_PRESET, CF_SLOT, CF_POWER, CF_HOPS, CF_ROLE, CF_BOOST,
   CF_H_CH, CF_IMPORT, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + MAX_CHANNELS * 3 - 1,
   CF_H_POS, CF_GPS, CF_PREC, CF_NI_MIN, CF_POS_MIN, CF_TEL_MIN,
+  CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_COUNT
@@ -1484,6 +1486,22 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_NI_MIN: lab("NodeInfo a cada (min)", "NodeInfo every (min)"); num(c.nodeInfoMin); break;
     case CF_POS_MIN: lab("Posi\xC3\xA7\xC3\xA3o a cada (min)", "Position every (min)"); num(c.positionMin); break;
     case CF_TEL_MIN: lab("Telemetria a cada (min)", "Telemetry every (min)"); num(c.telemetryMin); break;
+    case CF_H_APP: fv.type = FT_HEADER; lab("App Meshtastic no telem\xC3\xB3vel", "Meshtastic phone app"); break;
+    case CF_BLE: lab("Bluetooth", "Bluetooth"); yes(D.bleState && D.bleState()); break;
+    case CF_BLE_STATE: {
+      fv.type = FT_INFO;
+      lab("Estado", "Status");
+      const uint8_t st = D.bleState ? D.bleState() : 0;
+      snprintf(fv.value, sizeof(fv.value), "%s", st == 3 ? L("app ligada", "app connected")
+                                                 : st == 2 ? L("a emparelhar (PIN)", "pairing (PIN)")
+                                                 : st == 1 ? L("\xC3\xA0 espera da app", "waiting for the app")
+                                                           : L("desligado", "off"));
+      break;
+    }
+    case CF_BLE_PIN: fv.type = FT_INFO; lab("PIN para emparelhar", "Pairing PIN");
+      snprintf(fv.value, sizeof(fv.value), "%06u", unsigned(D.blePin ? D.blePin() : 0)); break;
+    case CF_BLE_RESET: fv.type = FT_ACTION; lab("Mudar o PIN", "Change PIN");
+      snprintf(fv.value, sizeof(fv.value), "%s", L("esquece os telem\xC3\xB3veis", "forgets paired phones")); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
@@ -1641,6 +1659,21 @@ static void handleConfig(const InputEvent& ev) {
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
     case CF_SCREEN: clampAdd(c.screenOffS, delta * 30, 0, 3600); break;
     case CF_SDLOG: c.sdLog = !c.sdLog; break;
+    case CF_BLE:
+      if (!click && !delta) return;
+      if (D.setBle) D.setBle(!(D.bleState && D.bleState()));
+      changed = false;
+      break;
+    case CF_BLE_STATE:
+    case CF_BLE_PIN:
+      changed = false;
+      break;
+    case CF_BLE_RESET:
+      if (!click) return;
+      if (D.newBlePin) D.newBlePin();
+      toast(L("PIN novo: emparelhe outra vez", "New PIN: pair again"));
+      changed = false;
+      break;
     case CF_SAVE:
       if (!click) return;
       D.applyConfig();

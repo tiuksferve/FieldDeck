@@ -21,6 +21,12 @@ bool storage::begin() {
 bool storage::ok() { return g_ok; }
 
 uint64_t storage::freeBytes() { return g_ok ? SD.totalBytes() - SD.usedBytes() : 0; }
+uint64_t storage::totalBytes() { return g_ok ? SD.totalBytes() : 0; }
+uint64_t storage::usedBytesCached() {
+  static uint64_t used = UINT64_MAX;
+  if (used == UINT64_MAX && g_ok) used = SD.usedBytes();
+  return used == UINT64_MAX ? 0 : used;
+}
 
 // Um ficheiro de registo fica aberto (o último usado) e é despejado a cada
 // 10 s: abrir e fechar a cada pacote seria lento no cartão.

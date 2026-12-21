@@ -5,8 +5,10 @@ PROTO = ../../src/mesh/meshproto.cpp ../../src/app/config.cpp
 SRC = $(PROTO) ../../src/mesh/router.cpp ../../src/app/automations.cpp ../../src/app/nodedb.cpp \
       ../../src/app/messages.cpp ../../src/app/metrics.cpp
 PY ?= $(HOME)/.venvs/pio/bin/python
+# Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
+MCPY ?= $(PY)
 
-all: meshtool unit_tests mc_tests
+all: meshtool unit_tests mc_tests phone_sim mc_phone_sim
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -14,13 +16,20 @@ meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 unit_tests: unit_tests.cpp $(SRC) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ unit_tests.cpp $(SRC) -lmbedcrypto
 
+# PhoneAPI: o protocolo da app Meshtastic por TCP, testado com a biblioteca Python oficial.
+phone_sim: phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp $(wildcard ../../src/*/*.h)
+	$(CXX) $(CXXFLAGS) -o $@ phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp -lmbedcrypto
+
 test: all
 	ASAN_OPTIONS=detect_leaks=0 ./unit_tests
 	$(PY) -I test_interop.py
 	ASAN_OPTIONS=detect_leaks=0 ./mc_tests
+	$(PY) -I test_phoneapi.py ./phone_sim
+	@if $(MCPY) -I -c "import meshcore" 2>/dev/null; then $(MCPY) -I test_companion.py ./mc_phone_sim; \
+	 else echo "test_companion.py saltado: falta o pacote meshcore (MCPY=… com pip install meshcore)"; fi
 
 clean:
-	rm -f meshtool unit_tests mc_tests sim/screenshots sim/screenshots_mc sim/lgfx_c.a mc_c.a
+	rm -f meshtool unit_tests mc_tests phone_sim mc_phone_sim sim/screenshots sim/screenshots_mc sim/lgfx_c.a mc_c.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -55,6 +64,11 @@ mc_c.a: $(wildcard ../../lib/ed25519/src/*.c)
 
 mc_tests: mc_tests.cpp mc_sim.h $(MC_SRC) $(wildcard ../../src/mc/*.h) mc_c.a sim/stub/rng_stub.cpp
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MCDEFS) $(MCINC) -o $@ mc_tests.cpp $(MC_SRC) sim/stub/rng_stub.cpp mc_c.a
+
+# Companion: o protocolo da app MeshCore por TCP, testado com a biblioteca Python oficial.
+mc_phone_sim: mc_phone_sim.cpp mc_sim.h $(MC_SRC) ../../src/mc/mc_companion.cpp $(wildcard ../../src/mc/*.h) mc_c.a
+	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MCDEFS) $(MCINC) -o $@ mc_phone_sim.cpp $(MC_SRC) \
+	  ../../src/mc/mc_companion.cpp sim/stub/rng_stub.cpp mc_c.a
 
 # Capturas da interface MeshCore (rede simulada com o código oficial do MeshCore).
 sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/kit.h $(MC_SRC) \

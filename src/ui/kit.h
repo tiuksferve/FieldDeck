@@ -317,6 +317,13 @@ static void icGps(int x, int y, uint16_t c) {  // 12×12, centro em (x+5, y+5)
   cv.drawFastHLine(x - 1, y + 5, 2, c);
   cv.drawFastHLine(x + 10, y + 5, 2, c);
 }
+static void icBluetooth(int x, int y, uint16_t c) {  // 7×11, a runa do Bluetooth
+  cv.drawFastVLine(x + 3, y, 11, c);
+  cv.drawLine(x + 3, y, x + 6, y + 3, c);
+  cv.drawLine(x + 6, y + 3, x, y + 8, c);
+  cv.drawLine(x + 3, y + 10, x + 6, y + 7, c);
+  cv.drawLine(x + 6, y + 7, x, y + 2, c);
+}
 static void icStar(int x, int y, int r, uint16_t c) {  // centro em (x, y)
   float px[10], py[10];
   for (int i = 0; i < 10; i++) {
@@ -578,7 +585,7 @@ static void kpi(int x, int y, int w, int h, const char* k, const char* v, const 
 }
 
 // ── campos editáveis (definições) ───────────────────────────────────────────
-enum FieldType : uint8_t { FT_BOOL, FT_NUM, FT_ENUM, FT_TEXT, FT_ACTION, FT_HEADER };
+enum FieldType : uint8_t { FT_BOOL, FT_NUM, FT_ENUM, FT_TEXT, FT_ACTION, FT_HEADER, FT_INFO };  // INFO: só leitura
 struct FieldView {
   FieldType type;
   char label[40];
@@ -653,7 +660,7 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
     }
     const bool arrows = fv.type == FT_NUM || fv.type == FT_ENUM;
     fit(fv.value, maxV - (arrows ? 18 : 0), f, sizeof(f), F_BODY);
-    uint16_t vc = arrows ? C_ACCENT : C_DIM;
+    uint16_t vc = arrows ? C_ACCENT : fv.type == FT_INFO ? C_TEXT : C_DIM;
     if (s && editing) vc = C_TEXT;
     if (arrows) {
       txt(vr, y + RH / 2, "\xE2\x86\x94", C_FAINT, F_SMALL, textdatum_t::middle_right);
@@ -672,6 +679,7 @@ struct TopBarInfo {
   unsigned unread = 0;
   const char* alert = nullptr;  // ex.: "LoRa!" (vermelho) ou "DUTY"
   uint16_t alertColor = C_RED;
+  uint8_t ble = 0;  // 0 desligado, 1 à espera da app, 2 a emparelhar, 3 app ligada
 };
 
 static void drawTopBar(const TopBarInfo& tb) {
@@ -705,6 +713,10 @@ static void drawTopBar(const TopBarInfo& tb) {
   r -= txtW(buf, F_SMALL) + 14;
   icGps(r, 6, gc);
   r -= 8;
+  if (tb.ble) {
+    icBluetooth(r - 7, 5, tb.ble == 3 ? C_BLUE : tb.ble == 2 ? C_GOLD : C_FAINT);
+    r -= 15;
+  }
   if (tb.unread && r > x + 30) {
     snprintf(buf, sizeof(buf), "%u", tb.unread);
     txt(r, 11, buf, C_GOLD, F_BOLD, textdatum_t::middle_right);

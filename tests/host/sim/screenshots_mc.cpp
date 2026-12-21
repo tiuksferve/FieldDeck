@@ -180,6 +180,8 @@ static void press(InputKind k, int times = 1) {
 static void type(const char* s) {
   for (; *s; s++) key(*s);
 }
+static uint8_t g_bleState = 0;
+
 static void shot(const char* name) {
   step(1200);
   ui::lastDraw = 0;
@@ -244,6 +246,9 @@ int main() {
   deps.saveContacts = [] {};
   deps.radioOk = [] { return true; };
   deps.sdOk = [] { return true; };
+  deps.bleState = [] { return g_bleState; };
+  deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
+  deps.appName = [] { return "MeshCore (Android)"; };
   ui::begin(deps);
 
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (md-meshcore)");
@@ -431,5 +436,8 @@ int main() {
   shot("configuracao-radio");
   press(IN_DOWN, 8);
   shot("configuracao-canais");
+  g_bleState = 3;  // app MeshCore ligada por Bluetooth
+  press(IN_DOWN, 23);
+  shot("configuracao-app");
   return 0;
 }
