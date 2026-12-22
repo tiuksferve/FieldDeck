@@ -20,6 +20,8 @@
 #include "app/tz.h"
 #include "board.h"
 #include "hw/ble.h"
+#include "hw/clock.h"
+#include "hw/sdpersist.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
@@ -76,7 +78,10 @@ struct McRtc : mesh::RTCClock {
     if (!clockValid()) setSystemTime(buildEpoch());
     return uint32_t(time(nullptr));
   }
-  void setCurrentTime(uint32_t t) override { setSystemTime(t); }
+  void setCurrentTime(uint32_t t) override {  // só a app do telemóvel (CMD_SET_DEVICE_TIME)
+    setSystemTime(t);
+    clk::markTrusted();
+  }
 };
 struct McRng : mesh::RNG {
   void random(uint8_t* dest, size_t sz) override { esp_fill_random(dest, sz); }
@@ -187,7 +192,65 @@ static void applyConfig() {
   if (!g_radio.reconfigure(loraParams())) ui::toast("Erro ao configurar o LoRa");
 }
 
+// ── persistência: mensagens e o que ouvimos de cada contacto ───────────────
+static constexpr const char* MSGS_FILE = MD_SD_DIR "/messages.bin";
+static constexpr const char* EXTRAS_FILE = MD_SD_DIR "/heard.bin";
+static persist::Pending g_pendMsgs, g_pendExtras;
+static uint32_t g_msgsSavedVer = 0, g_msgsSeenVer = 0, g_msgsChangedMs = 0;
+static uint32_t g_extrasSavedVer = 0, g_extrasSavedMs = 0;
+
+static uint32_t saveEpoch(const persist::Pending& p) {
+  if (uint32_t e = clk::trustedEpoch()) return e;
+  return p.active() ? p.savedEpoch + (millis() - p.loadMs) / 1000 : 0;
+}
+
+static void saveMessages() {
+  if (!storage::ok()) return;
+  sdpersist::save(MSGS_FILE, [](persist::Sink& s) { return g_node->saveMessages(s, millis(), saveEpoch(g_pendMsgs)); });
+  g_msgsSavedVer = g_msgsSeenVer = g_node->messagesVersion();
+}
+
+static void saveExtras() {
+  if (!storage::ok()) return;
+  sdpersist::save(EXTRAS_FILE, [](persist::Sink& s) { return g_node->saveExtras(s, millis(), saveEpoch(g_pendExtras)); });
+  g_extrasSavedVer = g_node->extrasVersion();
+  g_extrasSavedMs = millis();
+}
+
+static void loadState(int& msgs, int& extras) {
+  const uint32_t e = clk::trustedEpoch();
+  msgs = sdpersist::load(MSGS_FILE, [e](persist::Source& s) { return g_node->loadMessages(s, millis(), e, &g_pendMsgs); });
+  extras = sdpersist::load(EXTRAS_FILE, [e](persist::Source& s) { return g_node->loadExtras(s, millis(), e, &g_pendExtras); });
+  g_msgsSavedVer = g_msgsSeenVer = g_node->messagesVersion();
+  g_extrasSavedVer = g_node->extrasVersion();
+  g_extrasSavedMs = millis();
+}
+
+static void persistLoop() {
+  const uint32_t now = millis();
+  clk::poll();
+  if (const uint32_t e = clk::trustedEpoch()) {
+    if (g_pendMsgs.active()) {
+      g_node->ageLoadedMessages(g_pendMsgs.loadMs, g_pendMsgs.missingMs(e, now));
+      g_pendMsgs = persist::Pending();
+    }
+    if (g_pendExtras.active()) {
+      g_node->ageLoadedExtras(g_pendExtras.loadMs, g_pendExtras.missingMs(e, now));
+      g_pendExtras = persist::Pending();
+    }
+  }
+  if (!storage::ok()) return;
+  if (g_node->messagesVersion() != g_msgsSeenVer) {
+    g_msgsSeenVer = g_node->messagesVersion();
+    g_msgsChangedMs = now;
+  }
+  if (g_node->messagesVersion() != g_msgsSavedVer && now - g_msgsChangedMs > 5000) saveMessages();
+  if (g_node->extrasVersion() != g_extrasSavedVer && now - g_extrasSavedMs > 300000) saveExtras();
+}
+
 static void reboot() {
+  saveMessages();
+  saveExtras();
   saveContacts();
   storage::flush();
   delay(100);
@@ -267,12 +330,18 @@ static void runCommand(char* line) {
     Serial.println(g_node->sendDm(key, text + 1) ? "enviada" : "contacto desconhecido");
   } else if (!strcmp(line, "advert")) {
     Serial.println(g_node->advertise(true) ? "advert enviado" : "erro");
+  } else if (!strcmp(line, "save")) {
+    saveMessages();
+    saveExtras();
+    saveContacts();
+    Serial.printf("guardados %u mensagens e %d contactos (hora %s)\n", unsigned(g_node->messageCount()),
+                  g_node->contactCount(), clk::trusted() ? "de confian\xC3\xA7" "a" : "desconhecida");
   } else if (!strcmp(line, "reboot")) {
     reboot();
   } else if (!strcmp(line, "launcher")) {
     if (!rebootToLauncher()) Serial.println("Launcher n\xC3\xA3o encontrado");
   } else {
-    Serial.println("comandos: info | contacts | send [canal] texto | dm <hex> texto | advert | touch | beep | reboot | launcher");
+    Serial.println("comandos: info | contacts | send [canal] texto | dm <hex> texto | advert | save | touch | beep | reboot | launcher");
   }
 }
 
@@ -356,6 +425,7 @@ void setup() {
   pinMode(PIN_POWER_ON, OUTPUT);
   digitalWrite(PIN_POWER_ON, HIGH);
   Serial.begin(115200);
+  clk::begin();  // antes de o MeshCore pedir a hora (que põe a da compilação)
   for (int cs : {PIN_TFT_CS, PIN_SD_CS, PIN_LORA_CS}) {
     pinMode(cs, OUTPUT);
     digitalWrite(cs, HIGH);
@@ -412,6 +482,13 @@ void setup() {
            loaded > 0 ? loaded : 0);
   ui::splash(line);
   ui::splash(sd ? "Cart\xC3\xA3o SD OK (" MD_SD_DIR ")" : "Sem cart\xC3\xA3o SD (contactos s\xC3\xB3 na RAM)");
+  if (sd) {
+    int nm = 0, nx = 0;
+    loadState(nm, nx);
+    snprintf(line, sizeof(line), "Do cart\xC3\xA3o: %d mensagens \xC2\xB7 sinal de %d contactos%s", nm > 0 ? nm : 0,
+             nx > 0 ? nx : 0, nm < 0 || nx < 0 ? " (antigo ignorado)" : "");
+    ui::splash(line);
+  }
   gps::begin(mc::config().gpsEnabled);
 
   const mc::Config& c = mc::config();
@@ -476,6 +553,7 @@ void loop() {
     saveContacts();
   }
   logMessages();
+  persistLoop();
   power::update();
   ui::loop();
   delay(2);

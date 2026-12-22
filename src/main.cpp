@@ -23,6 +23,8 @@
 #include "app/tz.h"
 #include "board.h"
 #include "hw/ble.h"
+#include "hw/clock.h"
+#include "hw/sdpersist.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
@@ -129,7 +131,77 @@ static void applyConfig() {
     ui::toast("Erro ao configurar o LoRa");
 }
 
+// ── persistência: nós e mensagens no cartão (sobrevivem a reinícios) ──────
+static constexpr const char* NODES_FILE = MD_SD_DIR "/nodes.bin";
+static constexpr const char* MSGS_FILE = MD_SD_DIR "/messages.bin";
+static persist::Pending g_pendNodes, g_pendMsgs;
+static uint32_t g_msgsSavedVer = 0, g_msgsSeenVer = 0, g_msgsChangedMs = 0;
+static uint32_t g_nodesSavedMs = 0, g_nodesSavedRx = 0;
+static size_t g_nodesSavedCount = 0;
+
+// Hora para o cabeçalho: a de confiança; sem ela, a estimada a partir do que
+// se repôs (o tempo desligado de antes fica por contar, mas não se perde o resto).
+static uint32_t saveEpoch(const persist::Pending& p) {
+  if (uint32_t e = clk::trustedEpoch()) return e;
+  return p.active() ? p.savedEpoch + (millis() - p.loadMs) / 1000 : 0;
+}
+
+static void saveNodes() {
+  if (!storage::ok()) return;
+  sdpersist::save(NODES_FILE, [](persist::Sink& s) { return g_nodes->save(s, millis(), saveEpoch(g_pendNodes)); });
+  g_nodesSavedMs = millis();
+  g_nodesSavedRx = g_radio.rxCount();
+  g_nodesSavedCount = g_nodes->count();
+}
+
+static void saveMessages() {
+  if (!storage::ok()) return;
+  sdpersist::save(MSGS_FILE, [](persist::Sink& s) { return g_msgs->save(s, millis(), saveEpoch(g_pendMsgs)); });
+  g_msgsSavedVer = g_msgsSeenVer = g_msgs->version();
+}
+
+static void saveState() {
+  saveMessages();
+  saveNodes();
+}
+
+static void loadState(int& nodes, int& msgs) {
+  const uint32_t e = clk::trustedEpoch();
+  nodes = sdpersist::load(NODES_FILE, [e](persist::Source& s) { return g_nodes->load(s, millis(), e, &g_pendNodes); });
+  msgs = sdpersist::load(MSGS_FILE, [e](persist::Source& s) { return g_msgs->load(s, millis(), e, &g_pendMsgs); });
+  g_msgsSavedVer = g_msgsSeenVer = g_msgs->version();
+  g_nodesSavedCount = g_nodes->count();
+  g_nodesSavedMs = millis();
+}
+
+// Mensagens: 5 s depois da última alteração. Nós: a cada 5 min se houve
+// pacotes, ou já se foram esquecidos. A hora chegou: envelhece o reposto.
+static void persistLoop() {
+  const uint32_t now = millis();
+  clk::poll();
+  if (const uint32_t e = clk::trustedEpoch()) {
+    if (g_pendNodes.active()) {
+      g_nodes->ageLoaded(g_pendNodes.loadMs, g_pendNodes.missingMs(e, now));
+      g_pendNodes = persist::Pending();
+    }
+    if (g_pendMsgs.active()) {
+      g_msgs->ageLoaded(g_pendMsgs.loadMs, g_pendMsgs.missingMs(e, now));
+      g_pendMsgs = persist::Pending();
+    }
+  }
+  if (!storage::ok()) return;
+  if (g_msgs->version() != g_msgsSeenVer) {
+    g_msgsSeenVer = g_msgs->version();
+    g_msgsChangedMs = now;
+  }
+  if (g_msgs->version() != g_msgsSavedVer && now - g_msgsChangedMs > 5000) saveMessages();
+  if (g_nodes->count() < g_nodesSavedCount ||
+      (g_radio.rxCount() != g_nodesSavedRx && now - g_nodesSavedMs > 300000))
+    saveNodes();
+}
+
 static void reboot() {
+  saveState();
   storage::flush();
   delay(100);
   ESP.restart();
@@ -228,13 +300,17 @@ static void runCommand(char* line) {
   } else if (!strcmp(line, "nodeinfo")) {
     g_mesh->sendNodeInfo();
     Serial.println("NodeInfo na fila");
+  } else if (!strcmp(line, "save")) {
+    saveState();
+    Serial.printf("guardados %u n\xC3\xB3s e %u mensagens (hora %s)\n", unsigned(g_nodes->count()), unsigned(g_msgs->count()),
+                  clk::trusted() ? "de confian\xC3\xA7" "a" : "desconhecida");
   } else if (!strcmp(line, "reboot")) {
     reboot();
   } else if (!strcmp(line, "launcher")) {
     if (!rebootToLauncher()) Serial.println("Launcher n\xC3\xA3o encontrado");
   } else {
     Serial.println("comandos: info | nodes | send [canal] texto | dm !id texto | trace !id | url <URL de canais> |"
-                   " nodeinfo | touch | beep | reboot | launcher");
+                   " nodeinfo | save | touch | beep | reboot | launcher");
   }
 }
 
@@ -259,6 +335,7 @@ static void serialConsole() {
 static void setSystemTime(uint32_t epoch) {
   timeval tv{time_t(epoch), 0};
   settimeofday(&tv, nullptr);
+  clk::markTrusted();  // só o telemóvel chama isto
 }
 static uint32_t blePin() { return ble::settings().pin; }
 static uint8_t bleState() { return uint8_t(ble::state()); }
@@ -314,6 +391,7 @@ void setup() {
   pinMode(PIN_POWER_ON, OUTPUT);
   digitalWrite(PIN_POWER_ON, HIGH);
   Serial.begin(115200);
+  clk::begin();
 
   // Todos os CS do barramento partilhado em alto antes de qualquer SPI.
   for (int cs : {PIN_TFT_CS, PIN_SD_CS, PIN_LORA_CS}) {
@@ -367,6 +445,13 @@ void setup() {
 
   g_mesh->begin(nodeNum, &g_meshRadio, localInfo);
   g_mesh->setPacketLogger(sdlog::packet);
+  if (storage::ok()) {
+    int nn = 0, nm = 0;
+    loadState(nn, nm);
+    snprintf(line, sizeof(line), "Do cart\xC3\xA3o: %d n\xC3\xB3s \xC2\xB7 %d mensagens%s", nn > 0 ? nn : 0, nm > 0 ? nm : 0,
+             nn < 0 || nm < 0 ? " (antigo ignorado)" : "");
+    ui::splash(line);
+  }
   if (g_radio.begin(loraParams())) {
     snprintf(line, sizeof(line), "LoRa %.3f MHz %s %s", g_mesh->frequency(), g_mesh->region().name, g_mesh->preset().name);
   } else {
@@ -397,6 +482,7 @@ void loop() {
   }
   g_mesh->loop();
   bleLoop();
+  persistLoop();
   power::update();
   ui::loop();
   delay(2);

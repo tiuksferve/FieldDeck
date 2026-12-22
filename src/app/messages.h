@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "app/persist.h"
+
 constexpr int MAX_MESSAGES = 300;
 constexpr int MAX_TEXT = 234;  // 233 bytes de texto + '\0'
 
@@ -57,6 +59,10 @@ class MessageStore {
   size_t unreadTotal(uint32_t localNum) const;
   void markRead(const ConvKey& k, uint32_t localNum);
   uint32_t version() const { return version_; }  // muda a cada alteração (redesenhar)
+  // Cartão SD: as mensagens e se foram lidas. load devolve quantas, -1 = inválido.
+  bool save(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const;
+  int load(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending = nullptr);
+  void ageLoaded(uint32_t loadMs, uint32_t extraMs);
   void touch() { version_++; }
 
  private:

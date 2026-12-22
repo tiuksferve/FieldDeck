@@ -3,7 +3,7 @@ CXX ?= g++
 CXXFLAGS = -std=gnu++17 -O1 -g -Wall -Wextra -Wno-unused-parameter -I../../src -fsanitize=address,undefined
 PROTO = ../../src/mesh/meshproto.cpp ../../src/app/config.cpp
 SRC = $(PROTO) ../../src/mesh/router.cpp ../../src/app/automations.cpp ../../src/app/nodedb.cpp \
-      ../../src/app/messages.cpp ../../src/app/metrics.cpp
+      ../../src/app/messages.cpp ../../src/app/metrics.cpp ../../src/app/persist.cpp
 PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
 MCPY ?= $(PY)
@@ -56,7 +56,7 @@ MCLIB = ../../lib/MeshCore/src
 CRYPTO = ../../.pio/libdeps/tdeck-meshcore/Crypto
 B64 = ../../.pio/libdeps/tdeck-meshcore/base64/src
 MC_SRC = $(wildcard $(MCLIB)/*.cpp) $(wildcard $(MCLIB)/helpers/*.cpp) ../../src/mc/mc_node.cpp ../../src/mc/mc_config.cpp \
-         $(filter-out $(CRYPTO)/RNG.cpp $(CRYPTO)/NoiseSource.cpp $(CRYPTO)/AESEsp32.cpp,$(wildcard $(CRYPTO)/*.cpp))
+         ../../src/app/persist.cpp $(filter-out $(CRYPTO)/RNG.cpp $(CRYPTO)/NoiseSource.cpp $(CRYPTO)/AESEsp32.cpp,$(wildcard $(CRYPTO)/*.cpp))
 MCDEFS = -include sim/stub/mc_compat.h -DMD_MESHCORE -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
 MCINC = -Isim/stub -I../../src -I$(MCLIB) -I../../lib/ed25519/src -I$(CRYPTO) -I$(B64)
 
@@ -89,13 +89,13 @@ MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/mapp
 MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
 mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) mc_c.a
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MAPDEFS) $(MCINC) -o $@ mapper_tests.cpp \
-	  $(MAPPER_SRC) $(SRC) $(MC_SRC) sim/stub/rng_stub.cpp mc_c.a -lmbedcrypto
+	  $(MAPPER_SRC) $(sort $(SRC) $(MC_SRC)) sim/stub/rng_stub.cpp mc_c.a -lmbedcrypto
 
 # Capturas da Cobertura (as duas redes simuladas).
 sim/screenshots_mapper: sim/screenshots_mapper.cpp mc_sim.h ../../src/mapper/ui_map.cpp ../../src/ui/kit.h $(MAPPER_SRC) \
                         $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a mc_c.a
-	$(CXX) $(SIMFLAGS) $(MAPDEFS) $(MCINC) -I$(LGFX) -DLGFX_LINUX_FB -o $@ sim/screenshots_mapper.cpp $(MAPPER_SRC) $(SRC) \
-	  $(MC_SRC) sim/stub/rng_stub.cpp $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread -lmbedcrypto
+	$(CXX) $(SIMFLAGS) $(MAPDEFS) $(MCINC) -I$(LGFX) -DLGFX_LINUX_FB -o $@ sim/screenshots_mapper.cpp $(MAPPER_SRC) \
+	  $(sort $(SRC) $(MC_SRC)) sim/stub/rng_stub.cpp $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread -lmbedcrypto
 
 screenshots-map: sim/screenshots_mapper
 	cd sim && rm -rf out-map && ./screenshots_mapper

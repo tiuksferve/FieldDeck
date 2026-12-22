@@ -109,7 +109,7 @@ ContactExtra& Node::extraFor(uint32_t key) {
   }
   int old = 0;
   for (int i = 1; i < nExtras_; i++)
-    if (extras_[i].heardMs < extras_[old].heardMs) old = i;
+    if (int32_t(extras_[i].heardMs - extras_[old].heardMs) < 0) old = i;
   extras_[old] = ContactExtra();
   extras_[old].key = key;
   return extras_[old];
@@ -284,6 +284,89 @@ Message& Node::pushMessage() {
   m.ms = _ms->getMillis();
   msgsVersion_++;
   return m;
+}
+
+static constexpr uint32_t MC_MSGS_MAGIC = 0x434D534D;    // "MSMC"
+static constexpr uint32_t MC_EXTRAS_MAGIC = 0x43585345;  // "ESXC"
+static constexpr uint16_t MC_PERSIST_VERSION = 1;
+
+bool Node::saveMessages(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const {
+  if (!persist::writeHeader(s, MC_MSGS_MAGIC, MC_PERSIST_VERSION, sizeof(Message), uint32_t(nMsgs_), nowMs, epoch))
+    return false;
+  for (size_t i = 0; i < nMsgs_; i++)
+    if (!s.write(&messageAt(i), sizeof(Message))) return false;
+  return true;
+}
+
+void Node::ageLoadedMessages(uint32_t loadMs, uint32_t extra) {
+  for (size_t i = 0; i < nMsgs_; i++) {
+    Message& m = msgs_[(headMsg_ + MAX_MSGS - nMsgs_ + i) % MAX_MSGS];
+    m.ms = persist::older(m.ms, loadMs, extra);
+  }
+  msgsVersion_++;
+}
+
+void Node::ageLoadedExtras(uint32_t loadMs, uint32_t extra) {
+  for (int i = 0; i < nExtras_; i++) {
+    extras_[i].heardMs = persist::older(extras_[i].heardMs, loadMs, extra);
+    extras_[i].advertMs = persist::older(extras_[i].advertMs, loadMs, extra);
+  }
+}
+
+int Node::loadMessages(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending) {
+  persist::Header h;
+  if (!persist::readHeader(s, MC_MSGS_MAGIC, MC_PERSIST_VERSION, sizeof(Message), h)) return -1;
+  if (pending) pending->set(h, nowMs, epoch);
+  const persist::Rebase rb(h, nowMs, epoch);
+  int n = 0;
+  Message m;
+  for (uint32_t i = 0; i < h.count; i++) {
+    if (s.read(&m, sizeof(Message)) != sizeof(Message)) break;
+    m.ms = rb(m.ms);
+    // As novas tentativas e as sessões não sobrevivem: uma DM sem ACK fica falhada.
+    if (m.timeoutAt) {
+      m.timeoutAt = 0;
+      if (m.mine && m.conv.kind != CONV_CHANNEL && (m.status == ST_SENT || m.status == ST_REPEATED)) m.status = ST_FAILED;
+    }
+    Message& slot = msgs_[headMsg_];
+    headMsg_ = (headMsg_ + 1) % MAX_MSGS;
+    if (nMsgs_ < MAX_MSGS) nMsgs_++;
+    slot = m;
+    if (m.id >= nextMsgId_) nextMsgId_ = m.id + 1;
+    n++;
+  }
+  msgsVersion_++;
+  return n;
+}
+
+bool Node::saveExtras(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const {
+  if (!persist::writeHeader(s, MC_EXTRAS_MAGIC, MC_PERSIST_VERSION, sizeof(ContactExtra), uint32_t(nExtras_), nowMs,
+                            epoch))
+    return false;
+  for (int i = 0; i < nExtras_; i++)
+    if (!s.write(&extras_[i], sizeof(ContactExtra))) return false;
+  return true;
+}
+
+int Node::loadExtras(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending) {
+  persist::Header h;
+  if (!persist::readHeader(s, MC_EXTRAS_MAGIC, MC_PERSIST_VERSION, sizeof(ContactExtra), h)) return -1;
+  if (pending) pending->set(h, nowMs, epoch);
+  const persist::Rebase rb(h, nowMs, epoch);
+  int n = 0;
+  static ContactExtra x;  // grande (~1 KB): fora da pilha
+  for (uint32_t i = 0; i < h.count; i++) {
+    if (s.read(&x, sizeof(ContactExtra)) != sizeof(ContactExtra)) break;
+    if (!x.key) continue;
+    bool have = false;
+    for (int k = 0; k < nExtras_ && !have; k++) have = extras_[k].key == x.key;
+    if (have || nExtras_ >= int(sizeof(extras_) / sizeof(extras_[0]))) continue;
+    x.heardMs = rb(x.heardMs);
+    x.advertMs = rb(x.advertMs);
+    extras_[nExtras_++] = x;
+    n++;
+  }
+  return n;
 }
 
 const Message& Node::messageAt(size_t i) const { return msgs_[(headMsg_ + MAX_MSGS - nMsgs_ + i) % MAX_MSGS]; }

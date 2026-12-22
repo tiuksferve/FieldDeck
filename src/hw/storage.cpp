@@ -141,11 +141,30 @@ bool storage::writeChunk(const void* data, size_t len) {
   return g_out && g_out.write((const uint8_t*)data, len) == len;
 }
 
-bool storage::writeEnd() {
+bool storage::writeEnd(bool commit) {
   if (!g_out) return false;
   g_out.close();
   char tmp[72];
   snprintf(tmp, sizeof(tmp), "%s.new", g_outPath);
+  if (!commit) {
+    SD.remove(tmp);
+    return false;
+  }
   SD.remove(g_outPath);
   return SD.rename(tmp, g_outPath);
+}
+
+static File g_in;
+
+bool storage::readBegin(const char* path) {
+  if (!g_ok || !SD.exists(path)) return false;
+  if (g_in) g_in.close();
+  g_in = SD.open(path, FILE_READ);
+  return bool(g_in);
+}
+
+size_t storage::readChunk(void* data, size_t len) { return g_in ? g_in.read((uint8_t*)data, len) : 0; }
+
+void storage::readEnd() {
+  if (g_in) g_in.close();
 }

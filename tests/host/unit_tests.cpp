@@ -13,6 +13,7 @@
 #include "app/messages.h"
 #include "app/metrics.h"
 #include "app/nodedb.h"
+#include "app/persist.h"
 #include "app/platform.h"
 #include "mesh/router.h"
 
@@ -20,7 +21,9 @@
 static uint32_t g_ms = 1000;
 static uint32_t g_rng = 0x12345678;
 uint32_t platform::millis32() { return g_ms; }
-uint32_t platform::epoch() { return 1766200000 + g_ms / 1000; }
+static uint32_t g_epochBase = 1766200000;  // muda para simular um T-Deck desligado
+static bool g_noClock = false;
+uint32_t platform::epoch() { return g_noClock ? 0 : g_epochBase + g_ms / 1000; }
 uint32_t platform::random32() {
   g_rng ^= g_rng << 13;
   g_rng ^= g_rng >> 17;
@@ -288,11 +291,134 @@ static void testFrequencyAndAirtime() {
   CHECK(mesh::airtimeMs(*mesh::presetByCode(8), 20) < mesh::airtimeMs(*mesh::presetByCode(1), 20), "turbo < slow");
 }
 
+// ── persistência: guardar, "desligar" uma hora, repor ───────────────────────
+static void testPersistence() {
+  config::reset();
+  Config& c = config::get();
+  c.role = mesh::ROLE_CLIENT;
+  c.nodeInfoMin = c.positionMin = c.telemetryMin = 0;
+  memset(g_link, 0, sizeof(g_link));
+  g_link[0][1] = g_link[1][0] = true;
+  g_ms = 100000;
+  Node3 A(0, 0xA1A1A1A1), B(1, 0xB2B2B2B2);
+  g_nodes = {&A, &B};
+  B.mesh->sendNodeInfo();
+  run(5000);
+  ConvKey ch;
+  const size_t k0 = B.radio.sent.size();
+  B.mesh->sendText(ch, "mensagem do canal");
+  run(5000);
+  const std::vector<uint8_t> chPkt = B.radio.sent.at(k0);  // para a "ouvir" outra vez depois
+  ConvKey dm;
+  dm.dm = true;
+  dm.peer = 0xA1A1A1A1;
+  B.mesh->sendText(dm, "direta para A");
+  run(5000);
+  A.msgs.markRead(ch, 0xA1A1A1A1);             // o canal lido, a DM não
+  ConvKey toB;
+  toB.dm = true;
+  toB.peer = 0xB2B2B2B2;
+  run(60000);                                  // passa um minuto
+  A.mesh->sendText(toB, "ainda na fila");      // não chega a sair: fica QUEUED
+  const Node* bA = A.db.get(0xB2B2B2B2);
+  CHECK(bA && bA->hasUser, "B conhecido em A");
+  const uint32_t ageB = g_ms - bA->lastHeardMs;
+  const uint32_t savedEpoch = platform::epoch();
+  const size_t nNodes = A.db.count(), nMsgs = A.msgs.count();
+
+  static uint8_t nodesBuf[MAX_NODES * sizeof(Node) + 64], msgsBuf[400000];
+  persist::MemSink ns(nodesBuf, sizeof(nodesBuf)), ms(msgsBuf, sizeof(msgsBuf));
+  CHECK(A.db.save(ns, g_ms, savedEpoch) && A.msgs.save(ms, g_ms, savedEpoch), "guardou");
+  g_nodes.clear();
+
+  // Reinício uma hora depois: millis() volta ao princípio, a hora é conhecida.
+  g_ms = 4000;
+  g_epochBase = savedEpoch + 3600 - g_ms / 1000;
+  {
+    Node3 A2(0, 0xA1A1A1A1), B2(1, 0xB2B2B2B2);
+    g_nodes = {&A2, &B2};
+    persist::MemSource nsrc(nodesBuf, ns.len), msrc(msgsBuf, ms.len);
+    const int nn = A2.db.load(nsrc, g_ms, platform::epoch());
+    const int nm = A2.msgs.load(msrc, g_ms, platform::epoch());
+    CHECK(nn == int(nNodes) - 1 && A2.db.count() == nNodes, "n\xC3\xB3s repostos: %d (o local j\xC3\xA1 existia)", nn);
+    CHECK(nm == int(nMsgs) && A2.msgs.count() == nMsgs, "mensagens repostas: %d", nm);
+    const Node* b = A2.db.get(0xB2B2B2B2);
+    CHECK(b && !strcmp(b->longName, "MeshDeck b2b2"), "nome de B");
+    CHECK(b && g_ms - b->lastHeardMs == ageB + 3600000, "idade de B = antes + 1 h: %u", b ? g_ms - b->lastHeardMs : 0);
+    CHECK(A2.msgs.unread(ch, 0xA1A1A1A1) == 0, "canal continua lido");
+    CHECK(A2.msgs.unread(toB, 0xA1A1A1A1) == 1, "DM continua por ler");
+    const Message* q = nullptr;
+    for (size_t i = 0; i < A2.msgs.count(); i++)
+      if (!strcmp(A2.msgs.at(i).text, "ainda na fila")) q = &A2.msgs.at(i);
+    CHECK(q && q->status == MSG_FAILED, "a da fila passa a falhada: %d", q ? q->status : -1);
+    // O mesmo pacote outra vez (retransmitido por alguém): não duplica.
+    const size_t before = A2.msgs.count();
+    A2.mesh->onReceive(chPkt.data(), chPkt.size(), 5.0f, -90);
+    CHECK(A2.msgs.count() == before, "pacote repetido depois do rein\xC3\xADcio n\xC3\xA3o duplica");
+    // A rede continua a funcionar: B fala e é actualizado.
+    B2.mesh->sendText(ch, "depois de reiniciar");
+    run(5000);
+    CHECK(A2.msgs.count() == before + 1 && g_ms - A2.db.get(0xB2B2B2B2)->lastHeardMs < 6000, "nova mensagem e B fresco");
+    g_nodes.clear();
+  }
+
+  // Reinício sem hora (sem GPS ainda): repõe sem o tempo desligado e corrige
+  // quando a hora chega. O que se ouviu entretanto não envelhece.
+  g_ms = 4000;
+  g_noClock = true;
+  {
+    Node3 A3(0, 0xA1A1A1A1), C3(1, 0xC3C3C3C3);
+    g_nodes = {&A3, &C3};
+    persist::MemSource nsrc(nodesBuf, ns.len), msrc(msgsBuf, ms.len);
+    persist::Pending pend, pendM;
+    CHECK(A3.db.load(nsrc, g_ms, platform::epoch(), &pend) > 0 && pend.active(), "pendente");
+    A3.msgs.load(msrc, g_ms, platform::epoch(), &pendM);
+    const Node* b = A3.db.get(0xB2B2B2B2);
+    CHECK(b && g_ms - b->lastHeardMs == ageB, "sem hora: s\xC3\xB3 a idade de antes");
+    C3.mesh->sendNodeInfo();   // um nó novo depois do arranque
+    run(10000);
+    g_noClock = false;         // chegou a hora do GPS: esteve desligado 1 h
+    g_epochBase = savedEpoch + 3600 - 4;
+    const uint32_t extra = pend.missingMs(platform::epoch(), g_ms);
+    CHECK(extra >= 3599000 && extra <= 3601000, "falta somar ~1 h: %u", extra);
+    A3.db.ageLoaded(pend.loadMs, extra);
+    A3.msgs.ageLoaded(pendM.loadMs, pendM.missingMs(platform::epoch(), g_ms));
+    b = A3.db.get(0xB2B2B2B2);
+    const uint32_t want = ageB + 3600000 + 10000;
+    CHECK(b && (g_ms - b->lastHeardMs) - want + 1000 <= 2000, "B corrigido: %u (quero %u)", g_ms - b->lastHeardMs, want);
+    const Node* cn = A3.db.get(0xC3C3C3C3);
+    CHECK(cn && g_ms - cn->lastHeardMs < 11000, "o n\xC3\xB3 ouvido depois n\xC3\xA3o envelhece");
+    g_nodes.clear();
+  }
+
+  // Ficheiro de outra versão / estragado: ignorado.
+  nodesBuf[0] ^= 0xFF;
+  {
+    NodeDB db;
+    persist::MemSource bad(nodesBuf, ns.len);
+    CHECK(db.load(bad, 1000, 0) == -1 && db.count() == 0, "magia errada");
+    persist::MemSource shortSrc(msgsBuf, 10);
+    MessageStore st;
+    CHECK(st.load(shortSrc, 1000, 0) == -1, "cabe\xC3\xA7" "alho cortado");
+    persist::MemSource half(msgsBuf, sizeof(persist::Header) + sizeof(Message) + 50);
+    CHECK(st.load(half, 1000, 0) == 0 || st.count() <= 1, "ficheiro cortado: s\xC3\xB3 o que est\xC3\xA1 inteiro");
+  }
+  // Instantes: muito velhos ficam com 20 dias; 0 continua 0.
+  persist::Header h;
+  h.savedMs = 50000;
+  h.savedEpoch = 1000;
+  const persist::Rebase rb(h, 3000, 1000 + 40 * 86400);
+  CHECK(rb(0) == 0 && 3000 - rb(40000) == persist::MAX_AGE_MS, "limite de 20 dias");
+  g_noClock = false;
+  g_epochBase = 1766200000;
+}
+
 int main() {
   testAutomationsPure();
   testFrequencyAndAirtime();
   testMesh();
   testPrivateChannel();
+  testPersistence();
   printf("%d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

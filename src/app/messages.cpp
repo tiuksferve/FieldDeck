@@ -63,3 +63,50 @@ void MessageStore::markRead(const ConvKey& c, uint32_t localNum) {
   }
   if (changed) version_++;
 }
+
+static constexpr uint32_t MSGS_MAGIC = 0x4D47534D;  // "MSGM"
+static constexpr uint16_t MSGS_VERSION = 1;
+
+struct SavedMsg {
+  Message m;
+  bool read;
+};
+
+bool MessageStore::save(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const {
+  if (!persist::writeHeader(s, MSGS_MAGIC, MSGS_VERSION, sizeof(SavedMsg), uint32_t(count_), nowMs, epoch)) return false;
+  for (size_t i = 0; i < count_; i++) {
+    SavedMsg r;
+    r.m = at(i);
+    r.read = read_[slotOf(i)];
+    if (!s.write(&r, sizeof(r))) return false;
+  }
+  return true;
+}
+
+void MessageStore::ageLoaded(uint32_t loadMs, uint32_t extra) {
+  for (size_t i = 0; i < count_; i++) at(i).ms = persist::older(at(i).ms, loadMs, extra);
+  version_++;
+}
+
+int MessageStore::load(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending) {
+  persist::Header h;
+  if (!persist::readHeader(s, MSGS_MAGIC, MSGS_VERSION, sizeof(SavedMsg), h)) return -1;
+  if (pending) pending->set(h, nowMs, epoch);
+  const persist::Rebase rb(h, nowMs, epoch);
+  int n = 0;
+  SavedMsg r;
+  for (uint32_t i = 0; i < h.count; i++) {
+    if (s.read(&r, sizeof(r)) != sizeof(r)) break;
+    r.m.ms = rb(r.m.ms);
+    // A fila do rádio não sobrevive ao reinício: o que ainda não tinha saído, não sai.
+    if (r.m.status == MSG_QUEUED) r.m.status = MSG_FAILED;
+    const size_t slot = head_;
+    ring_[slot] = r.m;
+    read_[slot] = r.read;
+    head_ = (head_ + 1) % MAX_MESSAGES;
+    if (count_ < MAX_MESSAGES) count_++;
+    n++;
+  }
+  version_++;
+  return n;
+}

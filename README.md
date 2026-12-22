@@ -173,7 +173,39 @@ Nas *Automações*: espaço liga/desliga, `w` alterna todos/favoritos, clique ed
 (com pré-visualização ao vivo). Os personalizados escrevem-se `palavra=resposta`.
 
 Consola série (115200): `info`, `nodes`, `send [canal] texto`, `dm !id texto`,
-`trace !id`, `url <URL>`, `nodeinfo`, `touch`, `beep`, `reboot`, `launcher`.
+`trace !id`, `url <URL>`, `nodeinfo`, `save`, `touch`, `beep`, `reboot`, `launcher`.
+
+### Reinícios (persistência no cartão)
+
+Os dois firmwares guardam o estado na pasta da app no cartão e repõem-no ao
+arrancar:
+
+| | Meshtastic | MeshCore |
+|---|---|---|
+| Nós / contactos | `nodes.bin`, a cada 5 min se houve pacotes | `contacts.bin` (já existia) e `heard.bin` (SNR, RSSI, saltos, caminho do último anúncio), a cada 5 min |
+| Mensagens | `messages.bin`, 5 s depois de cada alteração (lidas e por ler incluídas) | `messages.bin`, igual |
+
+Também se guarda tudo ao reiniciar, ao voltar ao Launcher e com o comando
+`save`. Desligar no interruptor perde no máximo os últimos 5 s de mensagens e
+5 min de nós.
+
+Ao repor:
+
+- **as idades continuam certas**: "ouvido há 2 h" depois de uma hora desligado
+  passa a "há 3 h". O tempo desligado só se conhece com hora de confiança (GPS
+  ou telemóvel). Se ela ainda não existir ao arrancar, a correcção é feita
+  quando chegar, só para o que veio do cartão;
+- **o que estava a meio não continua**: uma mensagem na fila do rádio
+  (Meshtastic) ou uma DM à espera de ACK (MeshCore) passa a falhada;
+- **sem duplicados**: uma mensagem que já temos e volte a chegar
+  (retransmitida por outro nó) é ignorada;
+- **um ficheiro de outra versão** (estrutura mudada numa actualização) é
+  ignorado, nunca lido como lixo. O ecrã de arranque diz quantos nós e
+  mensagens vieram do cartão.
+
+A hora "de confiança" (`hw/clock.*`) existe porque a app MeshCore, sem GPS,
+acerta o relógio para a data da compilação, e esse relógio sobrevive a um
+reinício e à troca de app.
 
 ### Ecrã tátil
 
@@ -232,6 +264,7 @@ src/
   mesh/phoneapi.*     a app Meshtastic: ToRadio/FromRadio, config, admin
   app/appinfo.h       NVS e pasta do SD de cada app; versão
   app/geo.h, app/tz.h distâncias/rumos; fuso e hora de verão da UE (comuns)
+  app/persist.*       formato dos ficheiros de estado e a deslocação dos instantes
   ui/kit.h            peças comuns da interface (paleta, cartões, mapa, bússola, balões)
   ui/                 LovyanGFX: display.h + ui.cpp (os 9 separadores Meshtastic)
   mc/                 MeshDeck MeshCore (só no ambiente tdeck-meshcore):
@@ -272,13 +305,17 @@ make -C tests/host test
   NodeInfo a 1 salto, mensagem de canal confirmada pela retransmissão de B,
   DM com ACK por B (e latência), DM falhada após 3 tentativas, traceroute ida
   e volta com SNR, bot (pong com saltos, intervalo, frase ignorada, favoritos,
-  ajuda), canal privado e CLIENT_MUTE.
+  ajuda), canal privado e CLIENT_MUTE. Persistência: guardar, "desligar" uma
+  hora e repor (idades, lidas/por ler, fila → falhada, sem duplicar um pacote
+  repetido), repor sem hora e corrigir quando ela chega, e ficheiros inválidos.
 - **`mc_tests`** corre o MeshDeck MeshCore numa rede simulada com o código
   oficial do MeshCore em todos os nós (T-Deck, repetidor, room server, outros
   clientes): adverts e contactos, DM em inundação com ACK e caminho aprendido,
   DM seguinte por rota direta, canal público com eco do repetidor, canal
   #hashtag, login (errado/certo) e estado do repetidor, publicações da room com
-  autor, DM falhada após 3 tentativas, exportar/importar contactos e identidade.
+  autor, DM falhada após 3 tentativas, exportar/importar contactos e identidade,
+  e as mensagens e o sinal dos contactos depois de um reinício (a DM pendente
+  passa a falhada e não é reenviada).
 - **`mapper_tests`** junta as duas pilhas num programa, como no firmware da
   Cobertura: rede Meshtastic A — B — C e rede MeshCore com o repetidor
   Monsanto (vizinho) e Sintra (não). Verifica as amostras ouvidas (e quem
@@ -505,8 +542,9 @@ ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
   trocadas entre terceiros (aparecem no Sniffer como "PKI"). Próximo passo:
   Curve25519 + AES-CCM com o mbedtls do ESP32.
 - **Administração remota** de outros nós (`ADMIN_APP`): não suportada.
-- **Nós e mensagens não sobrevivem a um reinício** (estão em PSRAM). O histórico
-  fica nos CSV do SD. Guardar e recarregar fica para depois.
+- **Sem cartão SD não há persistência**: nós e mensagens ficam só na PSRAM.
+- Gravar no cartão bloqueia o ciclo principal uns 0,1–0,3 s (ficheiros até
+  ~84 KB). Um pacote que chegue nesse instante pode perder-se.
 - **Som e toque ainda não testados no hardware**: a orientação do GT911 e o
   volume do altifalante seguem os exemplos da LilyGO e podem precisar de acerto.
 - Retransmissão (papel `CLIENT`) desligada por defeito (`CLIENT_MUTE`), para não

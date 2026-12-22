@@ -12,6 +12,7 @@
 #include <helpers/BaseChatMesh.h>
 #include <helpers/SimpleMeshTables.h>
 
+#include "app/persist.h"
 #include "mc/mc_config.h"
 
 namespace mc {
@@ -212,6 +213,16 @@ class Node : public BaseChatMesh {
   // Guardar/repor no cartão (lista de ContactInfo sem o segredo partilhado).
   size_t exportContacts(uint8_t* out, size_t cap);
   int importContacts(const uint8_t* in, size_t len);
+
+  // Cartão SD: mensagens e o que ouvimos de cada contacto (os contactos em si
+  // vão em exportContacts). load devolve quantos, -1 = ficheiro inválido.
+  bool saveMessages(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const;
+  int loadMessages(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending = nullptr);
+  bool saveExtras(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const;
+  int loadExtras(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending = nullptr);
+  void ageLoadedMessages(uint32_t loadMs, uint32_t extraMs);
+  void ageLoadedExtras(uint32_t loadMs, uint32_t extraMs);
+  uint32_t extrasVersion() const { return logVersion_; }  // muda a cada pacote
 
   // Mensagens
   bool sendDm(uint32_t key, const char* text);

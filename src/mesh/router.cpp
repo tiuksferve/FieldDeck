@@ -280,6 +280,8 @@ void Mesh::dispatch(const Header& h, const Data& d, int chIdx, float snr, int16_
 }
 
 void Mesh::handleText(const Header& h, const Data& d, int chIdx, float snr, int16_t rssi) {
+  // Já a temos (p. ex. retransmitida por outro nó depois de reiniciarmos).
+  if (msgs_.findById(h.id, h.from)) return;
   Message m;
   m.id = h.id;
   m.from = h.from;

@@ -23,6 +23,49 @@ void NodeDB::clear() {
   count_ = 0;
 }
 
+static constexpr uint32_t NODES_MAGIC = 0x4E44444D;  // "MDDN"
+static constexpr uint16_t NODES_VERSION = 1;
+
+void NodeDB::ageLoaded(uint32_t loadMs, uint32_t extra) {
+  for (size_t i = 0; i < count_; i++) {
+    Node& n = nodes_[i];
+    n.firstHeardMs = persist::older(n.firstHeardMs, loadMs, extra);
+    n.lastHeardMs = persist::older(n.lastHeardMs, loadMs, extra);
+    n.posMs = persist::older(n.posMs, loadMs, extra);
+    n.metricsMs = persist::older(n.metricsMs, loadMs, extra);
+    for (SignalSample& ss : n.signal) ss.ms = persist::older(ss.ms, loadMs, extra);
+  }
+}
+
+bool NodeDB::save(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const {
+  if (!persist::writeHeader(s, NODES_MAGIC, NODES_VERSION, sizeof(Node), uint32_t(count_), nowMs, epoch)) return false;
+  for (size_t i = 0; i < count_; i++)
+    if (!s.write(&nodes_[i], sizeof(Node))) return false;
+  return true;
+}
+
+int NodeDB::load(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending) {
+  persist::Header h;
+  if (!persist::readHeader(s, NODES_MAGIC, NODES_VERSION, sizeof(Node), h)) return -1;
+  if (pending) pending->set(h, nowMs, epoch);
+  const persist::Rebase rb(h, nowMs, epoch);
+  int n = 0;
+  Node nd;
+  for (uint32_t i = 0; i < h.count; i++) {
+    if (s.read(&nd, sizeof(Node)) != sizeof(Node)) break;
+    if (!nd.num || get(nd.num)) continue;  // o que já cá está (o nó local) fica
+    if (count_ >= MAX_NODES) break;
+    nd.firstHeardMs = rb(nd.firstHeardMs);
+    nd.lastHeardMs = rb(nd.lastHeardMs);
+    nd.posMs = rb(nd.posMs);
+    nd.metricsMs = rb(nd.metricsMs);
+    for (SignalSample& ss : nd.signal) ss.ms = rb(ss.ms);
+    nodes_[count_++] = nd;
+    n++;
+  }
+  return n;
+}
+
 Node* NodeDB::touch(uint32_t num, uint32_t nowMs) {
   if (Node* n = get(num)) return n;
   size_t slot = count_;

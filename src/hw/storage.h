@@ -25,5 +25,9 @@ size_t forEachLine(const char* path, bool (*fn)(const char* line, void* ctx), vo
 // Escrever um ficheiro grande aos bocados (um de cada vez); substitui no fim.
 bool writeBegin(const char* path);
 bool writeChunk(const void* data, size_t len);
-bool writeEnd();
+bool writeEnd(bool commit = true);  // commit = false: deita fora (o ficheiro antigo fica)
+// Ler um ficheiro grande aos bocados (um de cada vez).
+bool readBegin(const char* path);
+size_t readChunk(void* data, size_t len);
+void readEnd();
 }  // namespace storage

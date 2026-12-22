@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "app/persist.h"
 #include "mesh/meshproto.h"
 
 constexpr int MAX_NODES = 250;
@@ -74,6 +75,11 @@ class NodeDB {
   Node& at(size_t i) { return nodes_[i]; }
   const Node& at(size_t i) const { return nodes_[i]; }
   void clear();
+  // Cartão SD: todos os nós (o local também). load devolve quantos, -1 = ficheiro inválido.
+  bool save(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const;
+  int load(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending = nullptr);
+  // Correcção adiada: envelhece em `extra` ms o que veio do cartão.
+  void ageLoaded(uint32_t loadMs, uint32_t extraMs);
 
   // Pacote ouvido: sinal, saltos, contadores.
   void heard(Node& n, uint32_t nowMs, uint32_t epoch, float snr, int16_t rssi, int hops, bool viaMqtt,

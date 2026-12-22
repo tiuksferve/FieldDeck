@@ -9,6 +9,8 @@
 
 #include "mc_sim.h"
 
+static constexpr size_t MAX_MSGS_BYTES = sizeof(persist::Header) + mc::MAX_MSGS * sizeof(mc::Message);
+
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797757200;  // 20/12/2026 09:00 UTC
 
@@ -228,6 +230,56 @@ int main() {
   for (size_t i = 0; i < A->logCount(); i++)
     if (A->logAt(i).type == PAYLOAD_TYPE_ADVERT && strcmp(A->logAt(i).summary, "Rui Heltec (chat)") == 0) sawAdvert = true;
   CHECK(sawAdvert);
+
+  // ── persistência: mensagens e estatísticas dos contactos sobrevivem ──
+  {
+    CHECK(A->sendDm(key(C->node->self_id), "fica pendente"));  // guardada antes do ACK
+    const uint32_t kb = key(B->node->self_id);
+    const mc::ContactExtra* x0 = A->extra(kb);
+    CHECK(x0 && x0->heardMs);
+    const uint32_t ageB = g_simMs - x0->heardMs;
+    const float snrB = x0->snr;
+    const int8_t hopsB = x0->hops;
+    const size_t nMsgs = A->messageCount(), unreadA = A->unreadTotal();
+    uint32_t maxId = 0;
+    for (size_t i = 0; i < nMsgs; i++)
+      if (A->messageAt(i).id > maxId) maxId = A->messageAt(i).id;
+    static uint8_t mbuf[MAX_MSGS_BYTES], xbuf[512 * 1024];
+    persist::MemSink ms(mbuf, sizeof(mbuf)), xs(xbuf, sizeof(xbuf));
+    const uint32_t E = g_simEpoch0 + g_simMs / 1000;
+    CHECK(A->saveMessages(ms, g_simMs, E) && A->saveExtras(xs, g_simMs, E));
+    uint8_t idb[96];
+    const size_t il = A->exportIdentity(idb, sizeof(idb));
+    static uint8_t cbuf[64 * 1024];
+    const size_t cl = A->exportContacts(cbuf, sizeof(cbuf));
+
+    // "Reinício" 10 minutos depois: a mesma identidade, os contactos e o resto do cartão.
+    sim::Env envF(air, 88);
+    mc::Node F(envF.radio, envF.clock, envF.rng, envF.rtc, envF.mgr, envF.tables);
+    F.begin(idb, il);
+    F.importContacts(cbuf, cl);
+    persist::MemSource msrc(mbuf, ms.len), xsrc(xbuf, xs.len);
+    CHECK(F.loadMessages(msrc, g_simMs, E + 600) == int(nMsgs) && F.messageCount() == nMsgs);
+    CHECK(F.loadExtras(xsrc, g_simMs, E + 600) >= 4);
+    CHECK(F.unreadTotal() == unreadA);
+    const mc::Message& pend = F.messageAt(F.messageCount() - 1);
+    CHECK(!strcmp(pend.text, "fica pendente") && pend.status == mc::ST_FAILED && pend.timeoutAt == 0);
+    bool same = true;
+    for (size_t i = 0; i < nMsgs; i++) same &= !strcmp(F.messageAt(i).text, A->messageAt(i).text);
+    CHECK(same);
+    const mc::ContactExtra* xf = F.extra(kb);
+    CHECK(xf && g_simMs - xf->heardMs == ageB + 600000);
+    CHECK(xf && xf->snr == snrB && xf->hops == hopsB && xf->advertPathLen == x0->advertPathLen && xf->advertPath[0] == x0->advertPath[0]);
+    // Não repete a DM pendente e as mensagens novas continuam a numeração.
+    const uint32_t tx0 = F.metrics().txTotal;
+    for (int i = 0; i < 200; i++) F.loop();
+    CHECK(F.metrics().txTotal == tx0);
+    F.sendChannel(0, "nova");
+    CHECK(F.messageAt(F.messageCount() - 1).id > maxId);
+    // Ficheiro trocado (mensagens no lugar das estatísticas): ignorado.
+    persist::MemSource wrong(mbuf, ms.len);
+    CHECK(F.loadExtras(wrong, g_simMs, E) == -1);
+  }
 
   printf("MeshCore: %d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

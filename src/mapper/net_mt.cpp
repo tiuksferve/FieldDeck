@@ -93,7 +93,7 @@ int MtPort::candidates(Candidate* out, int cap) {
   const size_t cnt = db_.count() < 256 ? db_.count() : 256;
   for (size_t i = 0; i < cnt; i++) order[i] = uint16_t(i);
   for (size_t i = 1; i < cnt; i++)
-    for (size_t j = i; j > 0 && db_.at(order[j]).lastHeardMs > db_.at(order[j - 1]).lastHeardMs; j--) {
+    for (size_t j = i; j > 0 && int32_t(db_.at(order[j]).lastHeardMs - db_.at(order[j - 1]).lastHeardMs) > 0; j--) {
       const uint16_t t = order[j];
       order[j] = order[j - 1];
       order[j - 1] = t;
