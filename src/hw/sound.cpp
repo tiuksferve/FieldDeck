@@ -31,6 +31,12 @@ const Note MEL_FAIL[] = {{392, 90}, {0, 40}, {330, 120}, {0, 0}};  // dois grave
 Settings g_settings;
 QueueHandle_t g_queue = nullptr;
 bool g_ok = false;
+constexpr uint8_t SEQ = 0xFE;     // na fila: tocar g_seq
+constexpr int SEQ_CAP = 640;
+Note g_seq[SEQ_CAP];
+volatile int g_seqN = 0;
+volatile bool g_abort = false;
+volatile bool g_busy = false;
 
 void writeNote(const Note& n, float amp) {
   static int16_t buf[CHUNK * 2];
@@ -60,6 +66,17 @@ void task(void*) {
   uint8_t t;
   for (;;) {
     if (xQueueReceive(g_queue, &t, portMAX_DELAY) != pdTRUE) continue;
+    g_busy = true;
+    if (t == SEQ) {
+      const float v = g_settings.volume / 10.0f;
+      i2s_start(PORT);
+      for (int i = 0; i < g_seqN && !g_abort; i++) writeNote(g_seq[i], 16000.0f * v * v);
+      writeNote({0, 20}, 0);
+      i2s_zero_dma_buffer(PORT);
+      i2s_stop(PORT);
+      g_busy = false;
+      continue;
+    }
     const Note* mel = t == TONE_DM ? MEL_DM : t == TONE_OK ? MEL_OK : t == TONE_FAIL ? MEL_FAIL : MEL_CHANNEL;
     const float v = g_settings.volume / 10.0f;
     const float amp = 16000.0f * v * v;  // o ouvido é logarítmico
@@ -68,6 +85,7 @@ void task(void*) {
     writeNote({0, 30}, 0);
     i2s_zero_dma_buffer(PORT);
     i2s_stop(PORT);  // sem relógio o amplificador desliga-se (não chia)
+    g_busy = false;
   }
 }
 
@@ -121,6 +139,26 @@ bool begin() {
   g_queue = xQueueCreate(4, 1);
   g_ok = g_queue && xTaskCreatePinnedToCore(task, "sound", 3072, nullptr, 2, nullptr, 0) == pdPASS;
   return g_ok;
+}
+
+void stop() {
+  if (!g_ok) return;
+  g_abort = true;
+  xQueueReset(g_queue);
+  for (int i = 0; i < 50 && g_busy; i++) delay(2);  // acaba a nota que está a tocar
+  g_abort = false;
+}
+
+bool busy() { return g_busy || (g_ok && uxQueueMessagesWaiting(g_queue)); }
+
+void playSequence(const Beep* seq, int n) {
+  if (!g_ok) return;
+  stop();
+  if (n > SEQ_CAP) n = SEQ_CAP;
+  for (int i = 0; i < n; i++) g_seq[i] = Note{seq[i].hz, seq[i].ms};
+  g_seqN = n;
+  uint8_t v = SEQ;
+  xQueueSend(g_queue, &v, 0);
 }
 
 void play(Tone t) {

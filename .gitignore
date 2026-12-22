@@ -17,3 +17,6 @@ tests/host/gesture_tests
 tests/host/mapper_tests
 tests/host/sim/screenshots_mapper
 tests/host/sim/out-map/
+tests/host/ham_tests
+tests/host/sim/screenshots_radio
+tests/host/sim/out-radio/

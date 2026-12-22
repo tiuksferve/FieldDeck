@@ -28,4 +28,13 @@ void saveSettings();
 bool begin();       // false se o I2S não arrancar
 void play(Tone t);  // não bloqueia; ignora se o som estiver desligado (excepto TEST)
 
+// Sequência de tons (Morse, avisos): toca sempre, mesmo com os avisos
+// desligados, e substitui o que estiver a tocar. hz = 0 é silêncio.
+struct Beep {
+  uint16_t hz, ms;
+};
+void playSequence(const Beep* seq, int n);
+void stop();
+bool busy();
+
 }  // namespace sound

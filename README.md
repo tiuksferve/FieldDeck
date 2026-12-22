@@ -8,7 +8,7 @@ não precisa de telemóvel, de PC nem do firmware Meshtastic.
 Fala o protocolo Meshtastic pelo ar e é compatível com os nós da rede: canais
 com PSK, NodeInfo, posição, telemetria, ACKs, traceroute e mensagens directas.
 
-Há três firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
+Há quatro firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
 O ecrã inicial diz qual está a correr:
 
 | Firmware | Ambiente | Ficheiro para o Launcher |
@@ -16,8 +16,10 @@ O ecrã inicial diz qual está a correr:
 | **MeshDeck Meshtastic** | `pio run -e tdeck` | `dist/MeshDeck-TDeck.bin` |
 | **MeshDeck MeshCore** | `pio run -e tdeck-meshcore` | `dist/MeshDeck-MeshCore-TDeck.bin` |
 | **MeshDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/MeshDeck-Cobertura-TDeck.bin` |
+| **MeshDeck Rádio** | `pio run -e tdeck-radio` | `dist/MeshDeck-Radio-TDeck.bin` |
 
-Ver [MeshDeck MeshCore](#meshdeck-meshcore) e [MeshDeck Cobertura](#meshdeck-cobertura).
+Ver [MeshDeck MeshCore](#meshdeck-meshcore), [MeshDeck Cobertura](#meshdeck-cobertura) e
+[MeshDeck Rádio](#meshdeck-rádio) (ferramentas de radioamador, sem LoRa).
 
 > Estado: compilado e testado no Linux (protocolo, rede simulada, automações).
 > **Ainda não correu no hardware.** A secção [Quando o T-Deck chegar](#quando-o-t-deck-chegar)
@@ -333,6 +335,14 @@ make -C tests/host test
   canal, canais (#hashtag e novo), login e estado do repetidor, nome, potência,
   bateria, hora, estatísticas e exportar contacto. Precisa de
   `pip install meshcore` num Python indicado em `MCPY=…` (sem ele é saltado).
+- **`ham_tests`** (app Rádio) compara com o PyEphem 4.2: Sol (~0,003°), Lua
+  (~0,01°), nascer e pôr (~5 s), satélites LEO, GEO e Molniya (azimute e
+  elevação ~0,001°, passagens ~1 s). Também: locator, TLE estragados, a base de
+  satélites, ADIF (ida e volta, inteiro e byte a byte, ficheiros de outros
+  programas), duplicados, Cabrillo, a lista da REP, Morse, hamqsl, spots de DX,
+  contas e o plano de bandas. Precisa de `pio run -e tdeck-radio` uma vez antes
+  (para haver a biblioteca SGP4). Com `REP_JSON=ficheiro` lê também uma resposta
+  verdadeira do repetidores.rep.pt.
 
 ### Capturas de ecrã
 
@@ -341,6 +351,8 @@ make -C tests/host test
 `make -C tests/host screenshots-mc` faz o mesmo para a interface MeshCore (`tests/host/sim/out-mc/`), com uma rede MeshCore simulada e chaves geradas na hora.
 
 `make -C tests/host screenshots-map` faz o mesmo para a Cobertura (`tests/host/sim/out-map/`): as duas redes simuladas, sondas verdadeiras e um percurso inventado.
+
+`make -C tests/host screenshots-radio` faz o mesmo para a app Rádio (`tests/host/sim/out-radio/`): TLE verdadeiros da Celestrak, e um registo, repetidores e spots inventados.
 
 ### Várias apps no mesmo T-Deck (Launcher)
 
@@ -353,6 +365,7 @@ apaga nem mistura os dados da outra:
 | MeshDeck Meshtastic | `md-meshtastic` | `/meshdeck/meshtastic/` |
 | MeshDeck MeshCore | `md-meshcore` | `/meshdeck/meshcore/` |
 | MeshDeck Cobertura | `md-mapper` | `/meshdeck/mapper/` |
+| MeshDeck Rádio | `md-radio` | `/meshdeck/radio/` |
 
 A Cobertura também **lê** (sem alterar) as definições das outras duas: rádio e
 canais de `md-meshtastic`, e rádio, identidade e contactos de `md-meshcore` e
@@ -431,6 +444,59 @@ centram-se nas frequências das redes.
 Enquanto varre, as duas redes ficam paradas e nenhuma transmite (o rádio está a
 medir). Ao sair do separador, o rádio volta à rede onde estava. Cada varrimento
 completo leva cerca de 0,2 s (71 frequências × ~2 ms).
+
+## MeshDeck Rádio
+
+Ferramentas de radioamador no T-Deck. Não usa o LoRa: usa o GPS, o relógio, o
+cartão, o altifalante e o **Wi-Fi**, que só se liga quando é preciso (actualizar
+dados, enviar ao QRZ, DX cluster) e se desliga a seguir. Sem rede aparece só
+uma mensagem.
+
+| Separador | |
+|---|---|
+| Posição | locator (6 e 10 caracteres) pelo GPS ou o da configuração, hora UTC e local, coordenadas. **L** escreve um locator de destino: distância, azimute, percurso longo |
+| Satélites | próximas passagens (24 h) acima da elevação mínima; QO-100 "sempre". No pormenor: gráfico polar, az/el agora, frequências com Doppler por transponder (←→), sintonia nos lineares (↑↓, 1 kHz, com o uplink invertido), **R** regista o QSO. Aviso N min antes do AOS |
+| Sol e Lua | nascer e pôr, crepúsculo civil, linha cinzenta (−6° a +6°); Lua: az/el, nascer e pôr, fase, distância, perda EME a 2 m. Propagação do hamqsl.com (SFI, SSN, A, K, raios X, bandas de dia e de noite) |
+| Registo | formulário: escreve-se no campo seleccionado, ↑↓ muda de campo, Enter regista. ←→ percorre frequências habituais ou modos. Avisa "já trabalhado" e, em concurso, duplicados (banda e modo) com número de série automático. Lista: **Q** envia ao QRZ, **C** exporta Cabrillo, **D** duas vezes apaga |
+| Repetidores | lista da REP pela distância; filtros de banda (**B**), modo (**M**) e no ar (**O**). Pormenor com bússola; **R** regista um QSO pelo repetidor |
+| DX cluster | **C** liga por telnet (entra com o indicativo e pede os últimos 30). **B** filtra a banda; Enter passa o spot para o registo |
+| Ferramentas | antenas, ROE e potência (dBm, unidades S), cabo coaxial, percurso rádio (horizonte, Fresnel, espaço livre), plano de bandas IARU R1, tons CTCSS, código Q e fonético, treino de CW (método de Koch, Farnsworth), emissor de CW, temporizador de identificação |
+| Configuração | indicativo, locator, Wi-Fi, chave do QRZ, cluster, satélites, concurso, CW, som, fuso, ecrã |
+
+Os algarismos 1–8 mudam de separador fora dos campos de texto.
+
+**Cartão** (`/meshdeck/radio/`):
+
+| Ficheiro | |
+|---|---|
+| `registo.adi` | o registo, em ADIF 3.1.4 (o QSO é escrito logo; abre-se no Log4OM, N1MM, WSJT-X…). Lido no arranque |
+| `amateur.tle` | TLE da Celestrak (grupo *amateur*) |
+| `repetidores.csv` | lista da REP convertida (separador `;`) |
+| `solar.xml` | última resposta do hamqsl.com |
+| `satelites.csv` | opcional: tabela de frequências própria. O firmware escreve `satelites-exemplo.csv` com a tabela incluída, para copiar e alterar |
+| `concurso.log` | Cabrillo 3.0 do concurso (desde *Iniciar o concurso* até *Terminar*) |
+
+**Fontes:** TLE de [CelesTrak](https://celestrak.org); repetidores de
+[repetidores.rep.pt](https://www.repetidores.rep.pt) (REP; dados cedidos pelo
+RepeaterBook); propagação de [hamqsl.com](https://www.hamqsl.com) (N0NBH). As
+listas não estão no repositório: descarregam-se no T-Deck (Configuração ›
+Actualizar, ou **U** nos separadores). SGP4/SDP4: biblioteca
+[hopperpop/Sgp4](https://github.com/Hopperpop/Sgp4-Library) (MIT, código do
+Vallado).
+
+**QRZ:** a chave da API do logbook (QRZ › Logbook › Settings) fica só no NVS
+do T-Deck. O envio usa HTTPS com o certificado verificado (ISRG Root X1/X2,
+`src/hw/net_roots.h`); as transferências públicas não o verificam. Envia até 50
+QSOs de cada vez e marca-os no ADIF (`QRZCOM_QSO_UPLOAD_STATUS`).
+
+Consola série: `info`, `tle`, `rpt`, `solar`, `ntp`, `qrz`, `cw <texto>`,
+`beep`, `reboot`, `launcher`.
+
+Limitações: a tabela de frequências dos satélites é a do arranque desta versão
+(confirmar no site da AMSAT antes de um passe; pode substituir-se pelo
+`satelites.csv`). O plano de bandas é um resumo. As frequências não controlam
+nenhum rádio (sem CAT). O cluster precisa do indicativo. A hora vem do GPS ou do
+NTP; sem ela não há passagens nem registo.
 
 ## MeshDeck MeshCore
 
