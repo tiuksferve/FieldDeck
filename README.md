@@ -95,7 +95,21 @@ Alternativa sem PlatformIO: gravar `dist/FieldDeck-TDeck-full.bin` no endereço
 
 ### 2. Primeiro arranque
 
-O ecrã de arranque mostra uma linha por componente:
+Cada app arranca com uma animação no estilo da do DashDeck (`src/ui/bootanim.h`).
+O nome FieldDeck forma-se com pixels que voam até ao lugar e se fundem no texto,
+na cor da app (Meshtastic verde, MeshCore azul, Cobertura laranja, Rádio lilás).
+Por baixo aparece o nome da app e cada app tem um elemento seu:
+
+| App | Elemento |
+|---|---|
+| Meshtastic | malha de nós por onde corre um pacote em inundação |
+| MeshCore | mensagem a saltar de repetidor em repetidor até ao contacto |
+| Cobertura | percurso no mapa que deixa amostras coloridas pelo sinal |
+| Rádio | satélite a passar, seguido pela Yagi, e CQ em Morse |
+
+A animação dura pelo menos 5 s e qualquer tecla a salta quando o arranque termina.
+No fundo do ecrã ficam os créditos (autor, versão, bibliotecas) e as duas últimas
+mensagens de arranque, uma por componente:
 
 | Linha | Esperado | Se falhar |
 |---|---|---|

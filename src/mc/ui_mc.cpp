@@ -2077,8 +2077,12 @@ void loop() {
 
 void splash(const char* line) {
   langEn = mc::config().lang;
-  ui::splash("MeshCore", C_MC, FIELDDECK_VERSION, line);
+  ui::splash(BOOT_MESHCORE, FIELDDECK_VERSION, line);
 }
+
+void splashWait(uint32_t ms) { bootWait(ms); }
+void splashDone() { bootDone(); }
+void splashRedraw() { bootRedraw(); }
 
 void begin(const McDeps& deps) {
   D = deps;

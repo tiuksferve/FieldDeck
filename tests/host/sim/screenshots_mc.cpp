@@ -27,6 +27,7 @@
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797757200;  // 20/12/2026 09:00 UTC
 static uint32_t g_rng = 0x51ED270B;
+bool input::next(InputEvent&) { return false; }  // sem teclado no simulador
 uint32_t platform::millis32() { return g_simMs; }
 uint32_t platform::epoch() { return g_simEpoch0 + g_simMs / 1000; }
 uint32_t platform::random32() {
@@ -294,6 +295,23 @@ int main() {
   ui::splash("GPS: u-blox a 38400 baud");
   ui::splash("LoRa 869.618 MHz \xC2\xB7 SF7 \xC2\xB7 62,5 kHz \xC2\xB7 4/6");
   ui::splash("Pronto.");
+  {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
+    const uint32_t t0 = g_simMs;
+    if (getenv("BOOT_FRAMES")) {
+      const int keep = g_shot;
+      for (int i = 0; i <= 80; i++) {
+        g_simMs = t0 + uint32_t(i) * 66;
+        ui::splashRedraw();
+        char n[16];
+        snprintf(n, sizeof(n), "boot-%03d", i);
+        savePng(n, 1);
+        g_shot = keep;
+      }
+    }
+    g_simMs = t0 + 4600;
+    ui::splashRedraw();
+    g_simMs = t0;
+  }
   savePng("arranque");
 
   // Rede: chat, repetidores e uma room. A SNR de cada ligação é fixa.

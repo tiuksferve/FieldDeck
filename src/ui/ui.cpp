@@ -2079,8 +2079,12 @@ void loop() {
 
 void splash(const char* line) {
   langEn = config::get().lang;
-  ui::splash("Meshtastic", C_ACCENT, FIELDDECK_VERSION, line);
+  ui::splash(BOOT_MESHTASTIC, FIELDDECK_VERSION, line);
 }
+
+void splashWait(uint32_t ms) { bootWait(ms); }
+void splashDone() { bootDone(); }
+void splashRedraw() { bootRedraw(); }
 
 void begin(const Deps& deps) {
   D = deps;

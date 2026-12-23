@@ -31,6 +31,9 @@ struct MapDeps {
 
 void begin(const MapDeps& deps);
 void splash(const char* line);
+void splashWait(uint32_t ms);  // pausa no arranque, a animar
+void splashDone();            // fim do arranque: anima até ao fim (uma tecla salta)
+void splashRedraw();          // simulador: redesenha o quadro atual
 void handle(const InputEvent& ev);
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys);
 void loop();

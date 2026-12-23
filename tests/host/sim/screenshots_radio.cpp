@@ -30,6 +30,7 @@
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797933600;  // 22/12/2026 10:00 UTC
 static uint32_t g_rng = 0x6A09E667;
+bool input::next(InputEvent&) { return false; }  // sem teclado no simulador
 uint32_t platform::millis32() { return g_simMs; }
 uint32_t platform::epoch() { return g_simEpoch0 + g_simMs / 1000; }
 uint32_t platform::random32() {
@@ -326,6 +327,23 @@ int main() {
   ui::splash("Teclado OK");
   ui::splash("SD OK \xC2\xB7 6 QSO \xC2\xB7 11 sat\xC3\xA9lites \xC2\xB7 8 repetidores");
   ui::splash("Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)");
+  {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
+    const uint32_t t0 = g_simMs;
+    if (getenv("BOOT_FRAMES")) {
+      const int keep = g_shot;
+      for (int i = 0; i <= 80; i++) {
+        g_simMs = t0 + uint32_t(i) * 66;
+        ui::splashRedraw();
+        char n[16];
+        snprintf(n, sizeof(n), "boot-%03d", i);
+        savePng(n, 1);
+        g_shot = keep;
+      }
+    }
+    g_simMs = t0 + 4600;
+    ui::splashRedraw();
+    g_simMs = t0;
+  }
   savePng("arranque");
 
   // passagens: tudo calculado antes das capturas

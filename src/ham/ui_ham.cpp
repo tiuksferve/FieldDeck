@@ -2337,8 +2337,12 @@ void loop() {
 
 void splash(const char* line) {
   langEn = hamcfg::get().lang;
-  ui::splash("R\xC3\xA1" "dio", C_GOLD, FIELDDECK_VERSION, line);
+  ui::splash(BOOT_RADIO, FIELDDECK_VERSION, line);
 }
+
+void splashWait(uint32_t ms) { bootWait(ms); }
+void splashDone() { bootDone(); }
+void splashRedraw() { bootRedraw(); }
 
 void begin(const HamDeps& deps) {
   D = deps;

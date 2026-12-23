@@ -783,29 +783,8 @@ static void drawTopBar(const TopBarInfo& tb) {
   if (tb.alert) badge(r - 36, 3, tb.alert, tb.alertColor, 36);
 }
 
-// ── ecrã inicial ────────────────────────────────────────────────────────────
-// Diz logo em que protocolo estamos: Meshtastic e MeshCore são firmwares à parte.
-static void splash(const char* protocol, uint16_t protoColor, const char* version, const char* line) {
-  static int y = 0;
-  if (!y) {
-    y = 104;
-    cv.fillScreen(C_BG);
-    txt(W / 2, 14, "FieldDeck", C_ACCENT, F_BIG, textdatum_t::top_center);
-    char p[48];
-    snprintf(p, sizeof(p), "%s", protocol);
-    const int pw = txtW(p, F_TITLE) + 28;
-    cv.fillRoundRect(W / 2 - pw / 2, 54, pw, 24, 12, protoColor);
-    txt(W / 2, 66, p, C_BG, F_TITLE, textdatum_t::middle_center);
-    char sub[64];
-    snprintf(sub, sizeof(sub), "T-Deck \xC2\xB7 standalone \xC2\xB7 v%s", version);
-    txt(W / 2, 84, sub, C_DIM, F_SMALL, textdatum_t::top_center);
-    cv.drawFastHLine(W / 2 - 60, 99, 120, C_LINE);
-  }
-  cv.fillCircle(28, y + 7, 3, C_ACCENT);
-  txt(38, y + 7, line, C_TEXT, F_BODY, textdatum_t::middle_left);
-  y += 17;
-  cv.pushSprite(0, 0);
-}
+// ── animação de arranque ──────────────────────────────────────────────────
+#include "ui/bootanim.h"
 
 static void initDisplay(uint8_t brightness) {
   loadFonts();

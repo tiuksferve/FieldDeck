@@ -36,6 +36,7 @@
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797757200;  // 20/12/2026 09:00 UTC
 static uint32_t g_rng = 0x6A09E667;
+bool input::next(InputEvent&) { return false; }  // sem teclado no simulador
 uint32_t platform::millis32() { return g_simMs; }
 uint32_t platform::epoch() { return g_simEpoch0 + g_simMs / 1000; }
 uint32_t platform::random32() {
@@ -349,6 +350,23 @@ int main() {
   ui::splash("SD OK \xC2\xB7 14 contactos MeshCore \xC2\xB7 0 amostras");
   ui::splash("MT 869,525 MHz \xC2\xB7 LongFast");
   ui::splash("MC 869,618 MHz \xC2\xB7 SF8 \xC2\xB7 62.5 kHz");
+  {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
+    const uint32_t t0 = g_simMs;
+    if (getenv("BOOT_FRAMES")) {
+      const int keep = g_shot;
+      for (int i = 0; i <= 80; i++) {
+        g_simMs = t0 + uint32_t(i) * 66;
+        ui::splashRedraw();
+        char n[16];
+        snprintf(n, sizeof(n), "boot-%03d", i);
+        savePng(n, 1);
+        g_shot = keep;
+      }
+    }
+    g_simMs = t0 + 4600;
+    ui::splashRedraw();
+    g_simMs = t0;
+  }
   savePng("arranque");
 
   route();

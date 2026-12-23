@@ -504,7 +504,7 @@ void setup() {
   ui::splash(line);
   g_eng->begin(millis());
   Serial.printf("FieldDeck Cobertura %s  !%08x\n", FIELDDECK_VERSION, unsigned(nodeNum));
-  delay(800);
+  ui::splashDone();
 }
 
 void loop() {

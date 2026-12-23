@@ -678,7 +678,7 @@ void setup() {
   net::configure(c.ssid, c.pass);
   ui::splash(c.ssid[0] ? "Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)" : "Wi-Fi por configurar");
   Serial.printf("FieldDeck R\xC3\xA1" "dio %s\n", FIELDDECK_VERSION);
-  delay(700);
+  ui::splashDone();
 }
 
 void loop() {

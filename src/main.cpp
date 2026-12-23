@@ -420,7 +420,7 @@ void setup() {
                 radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled};
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas");
-  delay(400);
+  ui::splashWait(400);
 
   // ID do nó como no Meshtastic: os últimos 4 bytes do MAC.
   uint8_t mac[6];
@@ -466,7 +466,7 @@ void setup() {
     ui::splash(ble::begin(name, ble::MESHTASTIC) ? "Bluetooth: \xC3\xA0 espera da app" : "Bluetooth: erro");
   }
   Serial.printf("FieldDeck %s node !%08x %s\n", FIELDDECK_VERSION, unsigned(nodeNum), line);
-  delay(800);
+  ui::splashDone();
 }
 
 void loop() {

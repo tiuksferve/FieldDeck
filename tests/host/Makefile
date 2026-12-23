@@ -74,7 +74,7 @@ mc_phone_sim: mc_phone_sim.cpp mc_sim.h $(MC_SRC) ../../src/mc/mc_companion.cpp 
 	  ../../src/mc/mc_companion.cpp sim/stub/rng_stub.cpp mc_c.a
 
 # Capturas da interface MeshCore (rede simulada com o código oficial do MeshCore).
-sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/kit.h $(MC_SRC) \
+sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/kit.h ../../src/ui/bootanim.h $(MC_SRC) \
                     $(wildcard ../../src/mc/*.h) sim/lgfx_c.a mc_c.a
 	$(CXX) $(SIMFLAGS) $(MCDEFS) $(MCINC) -o $@ sim/screenshots_mc.cpp $(MC_SRC) sim/stub/rng_stub.cpp \
 	  $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread
@@ -93,7 +93,7 @@ mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcar
 	  $(MAPPER_SRC) $(sort $(SRC) $(MC_SRC)) sim/stub/rng_stub.cpp mc_c.a -lmbedcrypto
 
 # Capturas da Cobertura (as duas redes simuladas).
-sim/screenshots_mapper: sim/screenshots_mapper.cpp mc_sim.h ../../src/mapper/ui_map.cpp ../../src/ui/kit.h $(MAPPER_SRC) \
+sim/screenshots_mapper: sim/screenshots_mapper.cpp mc_sim.h ../../src/mapper/ui_map.cpp ../../src/ui/kit.h ../../src/ui/bootanim.h $(MAPPER_SRC) \
                         $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a mc_c.a
 	$(CXX) $(SIMFLAGS) $(MAPDEFS) $(MCINC) -I$(LGFX) -DLGFX_LINUX_FB -o $@ sim/screenshots_mapper.cpp $(MAPPER_SRC) \
 	  $(sort $(SRC) $(MC_SRC)) sim/stub/rng_stub.cpp $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread -lmbedcrypto
@@ -109,7 +109,7 @@ HAM_SRC = $(filter-out ../../src/ham/ham_main.cpp ../../src/ham/ham_config.cpp .
 ham_tests: ham_tests.cpp $(HAM_SRC) $(wildcard ../../src/ham/*.h)
 	$(CXX) $(CXXFLAGS) -I$(SGP4) -o $@ ham_tests.cpp $(HAM_SRC) $(SGP4_SRC)
 
-sim/screenshots_radio: sim/screenshots_radio.cpp ../../src/ham/ui_ham.cpp ../../src/ui/kit.h $(HAM_SRC) \
+sim/screenshots_radio: sim/screenshots_radio.cpp ../../src/ham/ui_ham.cpp ../../src/ui/kit.h ../../src/ui/bootanim.h $(HAM_SRC) \
                        $(wildcard ../../src/ham/*.h) sim/lgfx_c.a
 	$(CXX) $(SIMFLAGS) -I$(SGP4) -fsanitize=address -o $@ sim/screenshots_radio.cpp $(HAM_SRC) $(SGP4_SRC) \
 	  $(LGFX_SRC) sim/lgfx_c.a -lz -lpthread

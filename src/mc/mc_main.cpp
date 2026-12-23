@@ -505,7 +505,7 @@ void setup() {
     ui::splash(ble::begin(name, ble::NUS) ? "Bluetooth: \xC3\xA0 espera da app MeshCore" : "Bluetooth: erro");
   }
   Serial.printf("FieldDeck MeshCore %s  %s\n", FIELDDECK_VERSION, line);
-  delay(800);
+  ui::splashDone();
 }
 
 void loop() {

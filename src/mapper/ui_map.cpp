@@ -1032,8 +1032,12 @@ void loop() {
 
 void splash(const char* line) {
   langEn = mapcfg::get().lang;
-  ui::splash("Cobertura", C_GOLD, FIELDDECK_VERSION, line);
+  ui::splash(BOOT_MAPPER, FIELDDECK_VERSION, line);
 }
+
+void splashWait(uint32_t ms) { bootWait(ms); }
+void splashDone() { bootDone(); }
+void splashRedraw() { bootRedraw(); }
 
 void begin(const MapDeps& deps) {
   D = deps;
