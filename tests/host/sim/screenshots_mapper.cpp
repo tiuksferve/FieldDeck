@@ -1,5 +1,5 @@
 // screenshots_mapper — desenha a interface verdadeira da Cobertura (src/mapper/ui_map.cpp)
-// com as duas redes simuladas (router Meshtastic do MeshDeck e MeshCore oficial).
+// com as duas redes simuladas (router Meshtastic do FieldDeck e MeshCore oficial).
 //
 // O percurso, os nomes e as posições são inventados. Uso:
 //   make -C tests/host screenshots-map  →  tests/host/sim/out-map/*.png
@@ -281,7 +281,7 @@ static void route() {
 
 int main() {
   mkdir("out-map", 0755);
-  if (const char* sd = getenv("MESHDECK_SD")) g_sdRoot = sd;
+  if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
   g_snd.on = true;
 
   config::reset();
@@ -344,8 +344,8 @@ int main() {
   };
   deps.netFreq = [](uint8_t net) { return net == cov::NET_MT ? 869.525f : 869.618f; };
   ui::begin(deps);
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es Meshtastic (md-meshtastic)");
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es MeshCore (md-meshcore)");
+  ui::splash("Defini\xC3\xA7\xC3\xB5" "es Meshtastic (fd-meshtastic)");
+  ui::splash("Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)");
   ui::splash("SD OK \xC2\xB7 14 contactos MeshCore \xC2\xB7 0 amostras");
   ui::splash("MT 869,525 MHz \xC2\xB7 LongFast");
   ui::splash("MC 869,618 MHz \xC2\xB7 SF8 \xC2\xB7 62.5 kHz");

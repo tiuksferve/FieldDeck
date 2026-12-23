@@ -132,7 +132,7 @@ int Log::countSince(uint32_t since) const {
 // ── ADIF ────────────────────────────────────────────────────────────────────
 size_t adifHeader(char* out, size_t cap, const char* version) {
   const int n = snprintf(out, cap,
-                         "MeshDeck Radio - registo de QSOs\n<ADIF_VER:5>3.1.4 <PROGRAMID:14>MeshDeck Radio <PROGRAMVERSION:%u>%s <EOH>",
+                         "FieldDeck Radio - registo de QSOs\n<ADIF_VER:5>3.1.4 <PROGRAMID:15>FieldDeck Radio <PROGRAMVERSION:%u>%s <EOH>",
                          unsigned(strlen(version)), version);
   return n < 0 ? 0 : size_t(n) < cap ? size_t(n) : cap - 1;
 }
@@ -314,7 +314,7 @@ const char* cabrilloCategoryMode(const Log& log, uint32_t since) {
 size_t cabrilloHeader(const Contest& c, const char* mode, char* out, size_t cap) {
   const int n = snprintf(out, cap,
                          "START-OF-LOG: 3.0\n"
-                         "CREATED-BY: MeshDeck Radio %s\n"
+                         "CREATED-BY: FieldDeck Radio %s\n"
                          "CONTEST: %s\n"
                          "CALLSIGN: %s\n"
                          "CATEGORY-OPERATOR: SINGLE-OP\n"

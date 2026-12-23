@@ -148,7 +148,7 @@ static void testMesh() {
   A.mesh->sendNodeInfo();
   run(15000);
   const Node* aAtC = C.db.get(0xA0A0A0A0);
-  CHECK(aAtC && aAtC->hasUser && !strcmp(aAtC->longName, "MeshDeck a0a0"), "nodeinfo A em C");
+  CHECK(aAtC && aAtC->hasUser && !strcmp(aAtC->longName, "FieldDeck a0a0"), "nodeinfo A em C");
   CHECK(aAtC && aAtC->hops == 1, "A está a 1 salto de C: %d", aAtC ? aAtC->hops : -9);
   const Node* aAtB = B.db.get(0xA0A0A0A0);
   CHECK(aAtB && aAtB->hops == 0, "A directo em B");
@@ -343,7 +343,7 @@ static void testPersistence() {
     CHECK(nn == int(nNodes) - 1 && A2.db.count() == nNodes, "n\xC3\xB3s repostos: %d (o local j\xC3\xA1 existia)", nn);
     CHECK(nm == int(nMsgs) && A2.msgs.count() == nMsgs, "mensagens repostas: %d", nm);
     const Node* b = A2.db.get(0xB2B2B2B2);
-    CHECK(b && !strcmp(b->longName, "MeshDeck b2b2"), "nome de B");
+    CHECK(b && !strcmp(b->longName, "FieldDeck b2b2"), "nome de B");
     CHECK(b && g_ms - b->lastHeardMs == ageB + 3600000, "idade de B = antes + 1 h: %u", b ? g_ms - b->lastHeardMs : 0);
     CHECK(A2.msgs.unread(ch, 0xA1A1A1A1) == 0, "canal continua lido");
     CHECK(A2.msgs.unread(toB, 0xA1A1A1A1) == 1, "DM continua por ler");

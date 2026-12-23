@@ -1032,7 +1032,7 @@ void loop() {
 
 void splash(const char* line) {
   langEn = mapcfg::get().lang;
-  ui::splash("Cobertura", C_GOLD, MESHDECK_VERSION, line);
+  ui::splash("Cobertura", C_GOLD, FIELDDECK_VERSION, line);
 }
 
 void begin(const MapDeps& deps) {

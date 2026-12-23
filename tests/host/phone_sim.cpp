@@ -1,4 +1,4 @@
-// phone_sim.cpp — o MeshDeck Meshtastic a falar com a app, por TCP.
+// phone_sim.cpp — o FieldDeck Meshtastic a falar com a app, por TCP.
 //
 // Três nós com o router do T-Deck (A — B — C; A e C só se ouvem por B) em
 // tempo real. O A serve o PhoneAPI na porta dada com o enquadramento do

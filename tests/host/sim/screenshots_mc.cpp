@@ -244,7 +244,7 @@ static void openConv(uint8_t kind, uint32_t k) {
 // ── main ────────────────────────────────────────────────────────────────────
 int main() {
   mkdir("out-mc", 0755);
-  if (const char* sd = getenv("MESHDECK_SD")) g_sdRoot = sd;
+  if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
   mc::Config& c = mc::config();
   mc::defaults(c);
   snprintf(c.name, sizeof(c.name), "CT7BRA T-Deck");
@@ -284,13 +284,13 @@ int main() {
   deps.touchEnabled = [] { return true; };
   ui::begin(deps);
 
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (md-meshcore)");
+  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (fd-meshcore)");
   char line[96];
   const uint8_t* pk = me->self_id.pub_key;
   snprintf(line, sizeof(line), "Identidade %02x%02x%02x%02x\xE2\x80\xA6 \xC2\xB7 0 contactos", pk[0], pk[1], pk[2], pk[3]);
   ui::splash(line);
   ui::splash("Teclado OK \xC2\xB7 trackball OK");
-  ui::splash("Cart\xC3\xA3o SD OK (/meshdeck/meshcore)");
+  ui::splash("Cart\xC3\xA3o SD OK (/fielddeck/meshcore)");
   ui::splash("GPS: u-blox a 38400 baud");
   ui::splash("LoRa 869.618 MHz \xC2\xB7 SF7 \xC2\xB7 62,5 kHz \xC2\xB7 4/6");
   ui::splash("Pronto.");

@@ -1,4 +1,4 @@
-// mc_node.h — o nó MeshCore do MeshDeck.
+// mc_node.h — o nó MeshCore do FieldDeck.
 //
 // Assenta na camada de chat oficial (BaseChatMesh, em lib/MeshCore): contactos
 // com chave pública, mensagens diretas cifradas ponta a ponta com ACK, canais

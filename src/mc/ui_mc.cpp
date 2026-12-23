@@ -1,4 +1,4 @@
-// ui_mc.cpp — os ecrãs do MeshDeck MeshCore.
+// ui_mc.cpp — os ecrãs do FieldDeck MeshCore.
 //
 // O MeshCore organiza a rede de outra forma: contactos com chave pública
 // (chat, repetidores, room servers, sensores) que se anunciam com adverts;
@@ -2077,7 +2077,7 @@ void loop() {
 
 void splash(const char* line) {
   langEn = mc::config().lang;
-  ui::splash("MeshCore", C_MC, MESHDECK_VERSION, line);
+  ui::splash("MeshCore", C_MC, FIELDDECK_VERSION, line);
 }
 
 void begin(const McDeps& deps) {

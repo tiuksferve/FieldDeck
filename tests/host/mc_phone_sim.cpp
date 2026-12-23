@@ -1,4 +1,4 @@
-// mc_phone_sim.cpp — o MeshDeck MeshCore como companion, ligado por TCP.
+// mc_phone_sim.cpp — o FieldDeck MeshCore como companion, ligado por TCP.
 //
 // Corre em tempo real uma rede simulada (código oficial do MeshCore em todos
 // os nós) e serve o protocolo Companion na porta dada, com o enquadramento
@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
   mc::CompanionHooks hooks;
   hooks.batteryMv = battery;
   hooks.storageKb = storage;
-  hooks.firmwareVersion = "MeshDeck-sim";
+  hooks.firmwareVersion = "FieldDeck-sim";
   hooks.buildDate = "21 Dec 2026";
   mc::Companion comp(A, link, hooks);
   comp.begin();

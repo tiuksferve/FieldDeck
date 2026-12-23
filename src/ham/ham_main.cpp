@@ -1,11 +1,11 @@
-// MeshDeck Rádio — ferramentas de radioamador para o LILYGO T-Deck Plus.
+// FieldDeck Rádio — ferramentas de radioamador para o LILYGO T-Deck Plus.
 //
 // Posição e locator pelo GPS, satélites (SGP4) com Doppler, Sol e Lua,
 // registo de QSOs (ADIF no cartão, envio ao QRZ, Cabrillo), repetidores da
 // REP, DX cluster por telnet, contas de antena e treino de CW. O Wi-Fi só se
 // liga quando é preciso (actualizar dados, QRZ, cluster).
 //
-// Cartão: /meshdeck/radio/  amateur.tle · repetidores.csv · registo.adi ·
+// Cartão: /fielddeck/radio/  amateur.tle · repetidores.csv · registo.adi ·
 //         solar.xml · satelites.csv (opcional) · concurso.log
 #include <Arduino.h>
 #include <SPI.h>
@@ -82,7 +82,7 @@ static int g_nRpts = 0;
 static dx::List* g_spots;
 static solar::Data g_solar;
 static uint32_t g_solarEpoch = 0;
-static char g_ver[16] = MESHDECK_VERSION;
+static char g_ver[16] = FIELDDECK_VERSION;
 
 static bool position(double& lat, double& lon, double& alt, bool& fromGps) {
   const hamcfg::Config& c = hamcfg::get();
@@ -285,7 +285,7 @@ static int loadRpts() {
 static void loadSolar() {
   static char buf[8192];
   if (!storage::readText(SOLAR_FILE, buf, sizeof(buf))) return;
-  const char* mark = strstr(buf, "<!-- meshdeck ");
+  const char* mark = strstr(buf, "<!-- fielddeck ");
   if (mark) g_solarEpoch = uint32_t(strtoul(mark + 14, nullptr, 10));
   solar::parse(buf, strlen(buf), g_solar);
 }
@@ -367,7 +367,7 @@ static bool update(ui::Update what, char* msg, size_t cap) {
         ok = true;
         if (storage::ok()) {
           char mark[40];
-          const int m = snprintf(mark, sizeof(mark), "\n<!-- meshdeck %lu -->\n", (unsigned long)g_solarEpoch);
+          const int m = snprintf(mark, sizeof(mark), "\n<!-- fielddeck %lu -->\n", (unsigned long)g_solarEpoch);
           memcpy(buf + n, mark, size_t(m) + 1);
           storage::writeFile(SOLAR_FILE, (const uint8_t*)buf, size_t(n) + size_t(m));
         }
@@ -565,7 +565,7 @@ static void runCommand(char* line) {
     qrzUpload(msg, sizeof(msg));
     Serial.println(msg);
   } else if (!strcmp(line, "cw")) {
-    playMorse(arg && *arg ? arg : "CQ DE MESHDECK");
+    playMorse(arg && *arg ? arg : "CQ DE FIELDDECK");
   } else if (!strcmp(line, "beep")) {
     alert();
   } else if (!strcmp(line, "reboot")) {
@@ -677,7 +677,7 @@ void setup() {
   gps::begin(true);
   net::configure(c.ssid, c.pass);
   ui::splash(c.ssid[0] ? "Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)" : "Wi-Fi por configurar");
-  Serial.printf("MeshDeck R\xC3\xA1" "dio %s\n", MESHDECK_VERSION);
+  Serial.printf("FieldDeck R\xC3\xA1" "dio %s\n", FIELDDECK_VERSION);
   delay(700);
 }
 

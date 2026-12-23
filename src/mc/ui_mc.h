@@ -1,4 +1,4 @@
-// ui_mc.h — interface do MeshDeck MeshCore (mesmo kit visual do Meshtastic).
+// ui_mc.h — interface do FieldDeck MeshCore (mesmo kit visual do Meshtastic).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

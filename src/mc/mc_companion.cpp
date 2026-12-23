@@ -630,7 +630,7 @@ void Companion::handle(size_t len) {
       const uint32_t freq = get32(&f[1]), bw = get32(&f[5]);
       const uint8_t sf = f[9], cr = f[10];
       const uint8_t repeat = len > 11 ? f[11] : 0;
-      if (repeat) { writeErr(ERR_ILLEGAL_ARG); return; }  // o MeshDeck não repete pacotes
+      if (repeat) { writeErr(ERR_ILLEGAL_ARG); return; }  // o FieldDeck não repete pacotes
       if (freq < 150000 || freq > 2500000 || sf < 5 || sf > 12 || cr < 5 || cr > 8 || bw < 7000 || bw > 500000) {
         writeErr(ERR_ILLEGAL_ARG);
         return;
@@ -660,7 +660,7 @@ void Companion::handle(size_t len) {
       return;
     }
     case CMD_SET_TUNING_PARAMS:
-      writeOk();  // atraso de RX e fator de airtime: fixos no MeshDeck
+      writeOk();  // atraso de RX e fator de airtime: fixos no FieldDeck
       return;
     case CMD_GET_TUNING_PARAMS: {
       out_[0] = RESP_TUNING_PARAMS;
@@ -915,7 +915,7 @@ void Companion::handle(size_t len) {
       return;
     }
     case CMD_GET_ALLOWED_REPEAT_FREQ: {
-      out_[0] = RESP_ALLOWED_REPEAT_FREQ;  // nenhuma: o MeshDeck não repete
+      out_[0] = RESP_ALLOWED_REPEAT_FREQ;  // nenhuma: o FieldDeck não repete
       write(out_, 1);
       return;
     }

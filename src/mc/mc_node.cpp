@@ -67,7 +67,7 @@ void Node::applyConfig() {
   const Config& c = config();
   if (nameOverride_[0]) snprintf(name_, sizeof(name_), "%s", nameOverride_);
   else if (c.name[0]) snprintf(name_, sizeof(name_), "%s", c.name);
-  else snprintf(name_, sizeof(name_), "MeshDeck %02X%02X", self_id.pub_key[0], self_id.pub_key[1]);
+  else snprintf(name_, sizeof(name_), "FieldDeck %02X%02X", self_id.pub_key[0], self_id.pub_key[1]);
   for (int i = 0; i < CHANNELS && i < MAX_GROUP_CHANNELS; i++) {
     ChannelDetails cd;
     memset(&cd, 0, sizeof(cd));

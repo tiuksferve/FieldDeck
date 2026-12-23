@@ -1,4 +1,4 @@
-// net.h — Wi-Fi do T-Deck (só no MeshDeck Rádio): ligar à rede guardada,
+// net.h — Wi-Fi do T-Deck (só no FieldDeck Rádio): ligar à rede guardada,
 // descarregar dados (TLE, repetidores, propagação), enviar QSOs ao QRZ, hora
 // por NTP e uma ligação telnet para o DX cluster.
 //

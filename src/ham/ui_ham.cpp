@@ -1,4 +1,4 @@
-// ui_ham.cpp — os ecrãs do MeshDeck Rádio no T-Deck.
+// ui_ham.cpp — os ecrãs do FieldDeck Rádio no T-Deck.
 //
 // Separadores (← → ou 1–8 fora dos campos de texto): Posição · Satélites ·
 // Sol e Lua · Registo · Repetidores · DX · Ferramentas · Configuração.
@@ -2337,7 +2337,7 @@ void loop() {
 
 void splash(const char* line) {
   langEn = hamcfg::get().lang;
-  ui::splash("R\xC3\xA1" "dio", C_GOLD, MESHDECK_VERSION, line);
+  ui::splash("R\xC3\xA1" "dio", C_GOLD, FIELDDECK_VERSION, line);
 }
 
 void begin(const HamDeps& deps) {

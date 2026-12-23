@@ -1,4 +1,4 @@
-// ham_tests — a camada portátil do MeshDeck Rádio (src/ham) no Linux.
+// ham_tests — a camada portátil do FieldDeck Rádio (src/ham) no Linux.
 //
 // Valores de referência do PyEphem 4.2 (Sol, Lua, satélites) para Lisboa
 // (38,7223 N, 9,1393 W, 50 m) em 20/12/2026 09:00 UTC e TLE da Celestrak de

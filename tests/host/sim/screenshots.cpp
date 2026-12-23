@@ -61,7 +61,7 @@ void sound::saveSettings() {}
 void sound::play(sound::Tone t) { g_tones[t]++; }
 LGFX_TDeck* LGFX_TDeck::instance = nullptr;
 
-// Cartão SD falso: MESHDECK_SD aponta para uma pasta com maps/{z}/{x}/{y}.jpg.
+// Cartão SD falso: FIELDDECK_SD aponta para uma pasta com maps/{z}/{x}/{y}.jpg.
 static std::string g_sdRoot;
 static bool g_sdMaps = true;
 bool storage::ok() { return true; }
@@ -493,7 +493,7 @@ static void openDm(uint32_t num) {
 // ── main ────────────────────────────────────────────────────────────────────
 int main() {
   mkdir("out", 0755);
-  if (const char* sd = getenv("MESHDECK_SD")) g_sdRoot = sd;
+  if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
   config::reset();
   Config& c = config::get();
   snprintf(c.longName, sizeof(c.longName), "CT7BRA T-Deck");
@@ -548,7 +548,7 @@ int main() {
   ui::splash("Configura\xC3\xA7\xC3\xA3o carregada (NVS)");
   ui::splash("PSRAM 8 MB \xC2\xB7 n\xC3\xB3 !7bda3c2e");
   ui::splash("Teclado OK \xC2\xB7 trackball OK");
-  ui::splash("Cart\xC3\xA3o SD OK (/meshdeck/meshtastic)");
+  ui::splash("Cart\xC3\xA3o SD OK (/fielddeck/meshtastic)");
   ui::splash("GPS: u-blox a 38400 baud");
   ui::splash("LoRa SX1262: 869.525 MHz EU_868 LongFast");
   ui::splash("Pronto.");

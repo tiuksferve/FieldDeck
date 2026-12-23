@@ -1,4 +1,4 @@
-// map_config.h — definições da Cobertura (NVS "md-mapper").
+// map_config.h — definições da Cobertura (NVS "fd-mapper").
 // As do rádio, canais e identidade vêm das apps Meshtastic e MeshCore.
 #pragma once
 #include <stdint.h>

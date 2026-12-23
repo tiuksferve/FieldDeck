@@ -1,4 +1,4 @@
-// screenshots_radio — desenha a interface verdadeira do MeshDeck Rádio (src/ham/ui_ham.cpp)
+// screenshots_radio — desenha a interface verdadeira do FieldDeck Rádio (src/ham/ui_ham.cpp)
 // com satélites (TLE públicos da Celestrak, 22/12/2026), um registo, repetidores e
 // spots de DX inventados. Uso:
 //   make -C tests/host screenshots-radio  →  tests/host/sim/out-radio/*.png

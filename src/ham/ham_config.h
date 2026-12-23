@@ -1,4 +1,4 @@
-// ham_config.h — definições do MeshDeck Rádio (NVS "md-radio").
+// ham_config.h — definições do FieldDeck Rádio (NVS "fd-radio").
 #pragma once
 #include <stdint.h>
 

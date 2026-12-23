@@ -145,7 +145,7 @@ def main():
     # ── C++ encode → Python parse ──
     u = mesh_pb2.User(); u.ParseFromString(bytes.fromhex(tool("encode", "user")))
     check("user C++→py", (u.id, u.long_name, u.short_name, u.hw_model, u.role) ==
-          ("!a1b2c3d4", "MeshDeck Teste ção", "MDT", 50, 1), u)
+          ("!a1b2c3d4", "FieldDeck Teste ção", "MDT", 50, 1), u)
     p = mesh_pb2.Position(); p.ParseFromString(bytes.fromhex(tool("encode", "position")))
     check("position C++→py", (p.latitude_i, p.longitude_i, p.altitude, p.time, p.sats_in_view, p.precision_bits) ==
           (387223456, -91393456, -12, 1766200000, 9, 32), p)

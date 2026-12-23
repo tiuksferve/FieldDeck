@@ -19,7 +19,7 @@ struct PhoneHooks {
   void (*reboot)() = nullptr;
   void (*setTime)(uint32_t epoch) = nullptr;
   uint32_t (*blePin)() = nullptr;
-  const char* firmwareVersion = "2.7.0.meshdeck";
+  const char* firmwareVersion = "2.7.0.fielddeck";
 };
 
 class PhoneApi : public MeshObserver {

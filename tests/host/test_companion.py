@@ -1,5 +1,5 @@
 """test_companion.py — a biblioteca Python oficial do MeshCore (pacote
-"meshcore", a mesma família de código da app) liga-se ao MeshDeck MeshCore
+"meshcore", a mesma família de código da app) liga-se ao FieldDeck MeshCore
 como se fosse o telemóvel, por TCP, ao simulador mc_phone_sim.
 
 Uso:  python test_companion.py ./mc_phone_sim

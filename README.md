@@ -1,4 +1,4 @@
-# MeshDeck T-Deck
+# FieldDeck T-Deck
 
 Firmware **standalone** para o **LILYGO T-Deck Plus** (ESP32-S3 + SX1262 + GPS
 u-blox + teclado), inspirado no [MeshDeckWeb](../MeshDeckWeb). É um nó
@@ -13,13 +13,13 @@ O ecrã inicial diz qual está a correr:
 
 | Firmware | Ambiente | Ficheiro para o Launcher |
 |---|---|---|
-| **MeshDeck Meshtastic** | `pio run -e tdeck` | `dist/MeshDeck-TDeck.bin` |
-| **MeshDeck MeshCore** | `pio run -e tdeck-meshcore` | `dist/MeshDeck-MeshCore-TDeck.bin` |
-| **MeshDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/MeshDeck-Cobertura-TDeck.bin` |
-| **MeshDeck Rádio** | `pio run -e tdeck-radio` | `dist/MeshDeck-Radio-TDeck.bin` |
+| **FieldDeck Meshtastic** | `pio run -e tdeck` | `dist/FieldDeck-TDeck.bin` |
+| **FieldDeck MeshCore** | `pio run -e tdeck-meshcore` | `dist/FieldDeck-MeshCore-TDeck.bin` |
+| **FieldDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/FieldDeck-Cobertura-TDeck.bin` |
+| **FieldDeck Rádio** | `pio run -e tdeck-radio` | `dist/FieldDeck-Radio-TDeck.bin` |
 
-Ver [MeshDeck MeshCore](#meshdeck-meshcore), [MeshDeck Cobertura](#meshdeck-cobertura) e
-[MeshDeck Rádio](#meshdeck-rádio) (ferramentas de radioamador, sem LoRa).
+Ver [FieldDeck MeshCore](#fielddeck-meshcore), [FieldDeck Cobertura](#fielddeck-cobertura) e
+[FieldDeck Rádio](#fielddeck-rádio) (ferramentas de radioamador, sem LoRa).
 
 > Estado: compilado e testado no Linux (protocolo, rede simulada, automações).
 > **Ainda não correu no hardware.** A secção [Quando o T-Deck chegar](#quando-o-t-deck-chegar)
@@ -27,7 +27,7 @@ Ver [MeshDeck MeshCore](#meshdeck-meshcore), [MeshDeck Cobertura](#meshdeck-cobe
 
 ---
 
-![Ecrãs do MeshDeck (simulação)](docs/screenshots/galeria.jpg)
+![Ecrãs do FieldDeck (simulação)](docs/screenshots/galeria.jpg)
 
 *Capturas geradas no Linux com `make -C tests/host screenshots`: o `ui.cpp` verdadeiro desenhado num sprite LovyanGFX, com uma rede fictícia a enviar pacotes Meshtastic reais ao router do firmware.*
 
@@ -40,13 +40,13 @@ o escolhido na partição de app. Qualquer firmware normal do ESP32-S3 já é um
 
 | | USB directo (PlatformIO) | Launcher (cartão SD) |
 |---|---|---|
-| Para quê | desenvolvimento: gravar em segundos, monitor série | uso diário: trocar entre MeshDeck, Meshtastic oficial, Bruce… sem PC |
-| Ficheiro | `pio run -t upload` | `dist/MeshDeck-TDeck.bin` |
+| Para quê | desenvolvimento: gravar em segundos, monitor série | uso diário: trocar entre FieldDeck, Meshtastic oficial, Bruce… sem PC |
+| Ficheiro | `pio run -t upload` | `dist/FieldDeck-TDeck.bin` |
 | Apaga o Launcher? | sim, grava a tabela de partições própria | não |
 
 Recomendação: desenvolver por USB. Quando estiver estável, instalar o
-Launcher e pôr no SD o `MeshDeck-TDeck.bin` e o firmware Meshtastic oficial. Assim
-dá para comparar os dois na mesma rede. O MeshDeck guarda as definições na NVS
+Launcher e pôr no SD o `FieldDeck-TDeck.bin` e o firmware Meshtastic oficial. Assim
+dá para comparar os dois na mesma rede. O FieldDeck guarda as definições na NVS
 e os registos no SD, e não usa partição SPIFFS/LittleFS, para não chocar com as
 partições do Launcher. Em *Configuração → Voltar ao Launcher* reinicia para ele.
 
@@ -54,7 +54,7 @@ partições do Launcher. Em *Configuração → Voltar ao Launcher* reinicia par
 
 ## Do MeshDeckWeb para o T-Deck
 
-| MeshDeckWeb | MeshDeck T-Deck |
+| MeshDeckWeb | FieldDeck T-Deck |
 |---|---|
 | 📋 Nós: cartões, favoritos, SNR, saltos, bateria, frescura | **Nós**: lista ordenável (recentes/SNR/distância/nome), ★ favoritos, menu de acções por nó |
 | 💬 Mensagens: canais 0–7, DMs, respostas `reply_id`, ACK/NAK, "⚠ enviada, não confirmada" | **Mensagens**: o mesmo, incluindo respostas e a confirmação por retransmissão ouvida |
@@ -76,7 +76,7 @@ As DMs, a configuração e a telemetria do nó, que o MeshDeckWeb pede ao
 ### 0. Antes de ligar
 
 - **Ligar a antena LoRa antes de ligar o aparelho.** Transmitir sem antena pode
-  danificar o SX1262. O MeshDeck transmite a NodeInfo 30 s depois de arrancar.
+  danificar o SX1262. O FieldDeck transmite a NodeInfo 30 s depois de arrancar.
 - Cartão microSD **SDHC até 32 GB, FAT32** (exigência do Launcher, e serve aos dois).
 
 ### 1. Gravar por USB
@@ -90,7 +90,7 @@ cd ~/PycharmProjects/tDeck
 Se a porta não aparecer, entrar em modo de gravação: **manter o trackball
 carregado** (é o GPIO 0/BOOT) enquanto se liga o interruptor ou se carrega no reset.
 
-Alternativa sem PlatformIO: gravar `dist/MeshDeck-TDeck-full.bin` no endereço
+Alternativa sem PlatformIO: gravar `dist/FieldDeck-TDeck-full.bin` no endereço
 `0x0` (esptool ou um flasher web).
 
 ### 2. Primeiro arranque
@@ -101,7 +101,7 @@ O ecrã de arranque mostra uma linha por componente:
 |---|---|---|
 | `Nó !xxxxxxxx` | o ID (últimos 4 bytes do MAC, como no Meshtastic) | — |
 | `Teclado OK` | ESP32-C3 do teclado em I2C 0x55 | desligar/ligar; o C3 demora a arrancar |
-| `Cartão SD OK` | cria `/meshdeck/meshtastic` | formatar FAT32 |
+| `Cartão SD OK` | cria `/fielddeck/meshtastic` | formatar FAT32 |
 | `LoRa 869.525 MHz EU_868 LongFast` | SX1262 a receber | `LoRa ERRO <código>`: ver os códigos do RadioLib |
 
 Na consola série, `info` mostra o estado de tudo (GPS, bateria, SD, contadores do LoRa).
@@ -119,7 +119,7 @@ Na consola série, `info` mostra o estado de tudo (GPS, bateria, SD, contadores 
 ### 3. Canais iguais aos do teu nó
 
 O `meshtasticd` deste Pi está em EU_868 / LongFast / slot 1, com hop limit 5 e
-**8 canais**. As predefinições do MeshDeck já são EU_868 + LongFast. Para ter
+**8 canais**. As predefinições do FieldDeck já são EU_868 + LongFast. Para ter
 os 8 canais e as chaves, importa o URL de canais por uma de duas vias:
 
 ```bash
@@ -127,7 +127,7 @@ os 8 canais e as chaves, importa o URL de canais por uma de duas vias:
 ~/PycharmProjects/MeshDeckWeb/.venv/bin/meshtastic --host localhost --info | grep "Complete URL"
 ```
 
-- **Pelo cartão**: guarda o URL em `/meshdeck/meshtastic/channels.txt` e escolhe
+- **Pelo cartão**: guarda o URL em `/fielddeck/meshtastic/channels.txt` e escolhe
   *Configuração → Importar URL do SD*.
 - **Pela consola série**: `url https://meshtastic.org/e/#…`
 
@@ -140,7 +140,7 @@ Com o T-Deck ligado perto do Pi:
 
 ```bash
 M="$HOME/PycharmProjects/MeshDeckWeb/.venv/bin/meshtastic --host localhost"
-$M --nodes | grep -i meshdeck                              # o T-Deck apareceu (NodeInfo)?
+$M --nodes | grep -i fielddeck                              # o T-Deck apareceu (NodeInfo)?
 $M --sendtext "Olá T-Deck"                                 # aparece em Mensagens › # LongFast
 $M --sendtext "ping" --dest '!xxxxxxxx'                    # DM (com o bot ligado responde pong)
 $M --traceroute '!xxxxxxxx'                                # o T-Deck responde ao traceroute
@@ -152,7 +152,7 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 2. *Nós*: o nó do Pi com SNR, bateria e posição.
 3. *Nós → menu → Traceroute* ao nó do Pi.
 4. *Automações*: ligar, e mandar `ping` do Pi por DM.
-5. *Sniffer* e `/meshdeck/meshtastic/packets.csv`: tudo o que se ouve.
+5. *Sniffer* e `/fielddeck/meshtastic/packets.csv`: tudo o que se ouve.
 
 ---
 
@@ -269,13 +269,13 @@ src/
   app/persist.*       formato dos ficheiros de estado e a deslocação dos instantes
   ui/kit.h            peças comuns da interface (paleta, cartões, mapa, bússola, balões)
   ui/                 LovyanGFX: display.h + ui.cpp (os 9 separadores Meshtastic)
-  mc/                 MeshDeck MeshCore (só no ambiente tdeck-meshcore):
+  mc/                 FieldDeck MeshCore (só no ambiente tdeck-meshcore):
     mc_main.cpp       arranque, rádio para o Dispatcher, relógio, SD, consola
     mc_node.*         o nó MeshCore (BaseChatMesh): mensagens, ACKs, sessões, métricas
-    mc_config.*       definições (NVS md-meshcore), presets, canais #hashtag
+    mc_config.*       definições (NVS fd-meshcore), presets, canais #hashtag
     mc_companion.*    a app MeshCore: protocolo Companion (frames)
     ui_mc.cpp         os 8 separadores MeshCore
-  mapper/             MeshDeck Cobertura (só no ambiente tdeck-mapper):
+  mapper/             FieldDeck Cobertura (só no ambiente tdeck-mapper):
     cov.*             amostras, anel, CSV e KML, relógio das sondas (portátil)
     net.h             NetPort: o que o motor pede a cada rede
     net_mt.*, net_mc.*  Meshtastic (router + traceroute) e MeshCore (Node + trace)
@@ -310,7 +310,7 @@ make -C tests/host test
   ajuda), canal privado e CLIENT_MUTE. Persistência: guardar, "desligar" uma
   hora e repor (idades, lidas/por ler, fila → falhada, sem duplicar um pacote
   repetido), repor sem hora e corrigir quando ela chega, e ficheiros inválidos.
-- **`mc_tests`** corre o MeshDeck MeshCore numa rede simulada com o código
+- **`mc_tests`** corre o FieldDeck MeshCore numa rede simulada com o código
   oficial do MeshCore em todos os nós (T-Deck, repetidor, room server, outros
   clientes): adverts e contactos, DM em inundação com ACK e caminho aprendido,
   DM seguinte por rota direta, canal público com eco do repetidor, canal
@@ -346,7 +346,7 @@ make -C tests/host test
 
 ### Capturas de ecrã
 
-`make -C tests/host screenshots` compila o `ui.cpp` com o LovyanGFX para Linux (sprite em memória, `tests/host/sim/`) e grava os PNG em `tests/host/sim/out/`. Com `MESHDECK_SD=pasta` (onde existe `pasta/maps/…`) o mapa usa mosaicos. Os nós, nomes e posições são inventados.
+`make -C tests/host screenshots` compila o `ui.cpp` com o LovyanGFX para Linux (sprite em memória, `tests/host/sim/`) e grava os PNG em `tests/host/sim/out/`. Com `FIELDDECK_SD=pasta` (onde existe `pasta/maps/…`) o mapa usa mosaicos. Os nós, nomes e posições são inventados.
 
 `make -C tests/host screenshots-mc` faz o mesmo para a interface MeshCore (`tests/host/sim/out-mc/`), com uma rede MeshCore simulada e chaves geradas na hora.
 
@@ -356,25 +356,25 @@ make -C tests/host test
 
 ### Várias apps no mesmo T-Deck (Launcher)
 
-Cada app MeshDeck guarda as definições num namespace NVS próprio e os registos
+Cada app FieldDeck guarda as definições num namespace NVS próprio e os registos
 numa pasta própria do cartão (`src/app/appinfo.h`). Trocar de app no Launcher não
 apaga nem mistura os dados da outra:
 
 | App | NVS | Cartão SD |
 |---|---|---|
-| MeshDeck Meshtastic | `md-meshtastic` | `/meshdeck/meshtastic/` |
-| MeshDeck MeshCore | `md-meshcore` | `/meshdeck/meshcore/` |
-| MeshDeck Cobertura | `md-mapper` | `/meshdeck/mapper/` |
-| MeshDeck Rádio | `md-radio` | `/meshdeck/radio/` |
+| FieldDeck Meshtastic | `fd-meshtastic` | `/fielddeck/meshtastic/` |
+| FieldDeck MeshCore | `fd-meshcore` | `/fielddeck/meshcore/` |
+| FieldDeck Cobertura | `fd-mapper` | `/fielddeck/mapper/` |
+| FieldDeck Rádio | `fd-radio` | `/fielddeck/radio/` |
 
 A Cobertura também **lê** (sem alterar) as definições das outras duas: rádio e
-canais de `md-meshtastic`, e rádio, identidade e contactos de `md-meshcore` e
-`/meshdeck/meshcore/contacts.bin`. A única excepção: se a app MeshCore ainda não
+canais de `fd-meshtastic`, e rádio, identidade e contactos de `fd-meshcore` e
+`/fielddeck/meshcore/contacts.bin`. A única excepção: se a app MeshCore ainda não
 tiver identidade, a Cobertura cria-a e guarda-a lá, para as duas usarem a mesma.
 
 Os mosaicos do mapa em `/maps` são comuns.
 
-## MeshDeck Cobertura
+## FieldDeck Cobertura
 
 Mapeador de cobertura LoRa para as **duas redes na mesma app**. O T-Deck tem
 um rádio só, por isso ouve uma rede de cada vez. Em *Configuração › Rede* (ou
@@ -404,7 +404,7 @@ não responde fica no mapa como uma cruz vermelha.
 | Espectro | analisador de espectro (ver abaixo) |
 | Configuração | rede, alternar, alvos, distância/tempo das sondas, som, KML, apagar |
 
-Ficheiros em `/meshdeck/mapper/`: `samples.csv` (uma linha por amostra,
+Ficheiros em `/fielddeck/mapper/`: `samples.csv` (uma linha por amostra,
 carregado de novo no arranque) e `cobertura.kml` (*Exportar KML*, abre-se no
 Google Earth ou no QGIS). Sons: um "tic" por sonda com resposta e dois graves
 por sonda sem resposta.
@@ -445,7 +445,7 @@ Enquanto varre, as duas redes ficam paradas e nenhuma transmite (o rádio está 
 medir). Ao sair do separador, o rádio volta à rede onde estava. Cada varrimento
 completo leva cerca de 0,2 s (71 frequências × ~2 ms).
 
-## MeshDeck Rádio
+## FieldDeck Rádio
 
 Ferramentas de radioamador no T-Deck. Não usa o LoRa: usa o GPS, o relógio, o
 cartão, o altifalante e o **Wi-Fi**, que só se liga quando é preciso (actualizar
@@ -465,7 +465,7 @@ uma mensagem.
 
 Os algarismos 1–8 mudam de separador fora dos campos de texto.
 
-**Cartão** (`/meshdeck/radio/`):
+**Cartão** (`/fielddeck/radio/`):
 
 | Ficheiro | |
 |---|---|
@@ -498,14 +498,14 @@ Limitações: a tabela de frequências dos satélites é a do arranque desta ver
 nenhum rádio (sem CAT). O cluster precisa do indicativo. A hora vem do GPS ou do
 NTP; sem ela não há passagens nem registo.
 
-## MeshDeck MeshCore
+## FieldDeck MeshCore
 
 Nó [MeshCore](https://github.com/meshcore-dev/MeshCore) standalone (cliente,
 como a app companion, mas sem telemóvel). Usa a biblioteca oficial (MIT,
 copiada em `lib/MeshCore`), por isso a cifra, os pacotes, os ACKs e os caminhos
 são os mesmos dos outros nós MeshCore.
 
-![Ecrãs do MeshDeck MeshCore (simulação)](docs/screenshots/galeria-meshcore.jpg)
+![Ecrãs do FieldDeck MeshCore (simulação)](docs/screenshots/galeria-meshcore.jpg)
 
 O MeshCore organiza a rede de outra forma, e a interface acompanha:
 
@@ -530,7 +530,7 @@ O MeshCore organiza a rede de outra forma, e a interface acompanha:
   contactos automaticamente, posição no advert, sistema e Launcher.
 
 A identidade (Ed25519) cria-se no primeiro arranque e fica no NVS. Os
-contactos vão para `/meshdeck/meshcore/contacts.bin` e as mensagens para
+contactos vão para `/fielddeck/meshcore/contacts.bin` e as mensagens para
 `messages.csv`. Sem GPS, o relógio começa na hora da compilação e adopta a hora
 mais recente dos adverts ouvidos.
 
@@ -573,7 +573,7 @@ outro, e os contactos, canais e definições são os mesmos.
 
 | Firmware | App | Protocolo | Nome no Bluetooth |
 |---|---|---|---|
-| Meshtastic | Meshtastic (Android/iOS) | PhoneAPI (ToRadio/FromRadio), como o firmware 2.7 | `MeshDeck_xxxx` |
+| Meshtastic | Meshtastic (Android/iOS) | PhoneAPI (ToRadio/FromRadio), como o firmware 2.7 | `FieldDeck_xxxx` |
 | MeshCore | MeshCore (Android/iOS) | Companion (frames do `companion_radio`, versão 14) | `MeshCore-<nome do nó>` |
 
 Liga-se em **Configuração → App … no telemóvel → Bluetooth** (vem desligado;
@@ -595,7 +595,7 @@ O que a app consegue fazer:
 - **MeshCore**: contactos, mensagens diretas (as tentativas são da app),
   canais, rooms, login e estado de repetidores, telemetria, descoberta de
   caminho, trace, nome, posição, rádio e potência. A chave privada não sai do
-  T-Deck e o MeshDeck não repete pacotes.
+  T-Deck e o FieldDeck não repete pacotes.
 
 Testes no PC (sem telemóvel): `phone_sim` e `mc_phone_sim` servem o mesmo
 código por TCP, e as bibliotecas Python oficiais (`meshtastic` e `meshcore`)
@@ -603,7 +603,7 @@ ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
 
 ## Limitações e próximos passos
 
-- **DMs PKI (Meshtastic ≥ 2.5)**: o MeshDeck não anuncia chave pública. Os
+- **DMs PKI (Meshtastic ≥ 2.5)**: o FieldDeck não anuncia chave pública. Os
   outros nós mandam-lhe DMs com a PSK do canal, o que funciona. Não lê DMs PKI
   trocadas entre terceiros (aparecem no Sniffer como "PKI"). Próximo passo:
   Curve25519 + AES-CCM com o mbedtls do ESP32.

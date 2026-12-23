@@ -1,7 +1,7 @@
 # Depois de compilar, copia os binários para dist/:
 #  <nome>.bin       → para o Launcher (cartão SD) ou OTA
 #  <nome>-full.bin  → imagem completa para gravar em 0x0 (esptool/web flasher)
-# <nome> vem de custom_dist_name (MeshDeck-TDeck, MeshDeck-MeshCore-TDeck).
+# <nome> vem de custom_dist_name (FieldDeck-TDeck, FieldDeck-MeshCore-TDeck).
 import os
 import shutil
 
@@ -14,7 +14,7 @@ def make_dist(source, target, env):
     dist = os.path.join(proj, "dist")
     os.makedirs(dist, exist_ok=True)
     app = os.path.join(build, "firmware.bin")
-    name = env.GetProjectOption("custom_dist_name", "MeshDeck-TDeck")
+    name = env.GetProjectOption("custom_dist_name", "FieldDeck-TDeck")
     shutil.copy(app, os.path.join(dist, name + ".bin"))
     images = [("0x0", os.path.join(build, "bootloader.bin")),
               ("0x8000", os.path.join(build, "partitions.bin"))]

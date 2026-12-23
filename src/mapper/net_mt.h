@@ -1,4 +1,4 @@
-// net_mt.h — a rede Meshtastic para a Cobertura (router do MeshDeck).
+// net_mt.h — a rede Meshtastic para a Cobertura (router do FieldDeck).
 #pragma once
 #include "mapper/cov.h"
 #include "mapper/net.h"

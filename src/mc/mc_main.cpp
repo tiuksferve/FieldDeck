@@ -1,10 +1,10 @@
-// MeshDeck MeshCore — nó MeshCore standalone para o LILYGO T-Deck Plus.
+// FieldDeck MeshCore — nó MeshCore standalone para o LILYGO T-Deck Plus.
 //
-// O mesmo hardware, a mesma interface e o mesmo cartão SD do MeshDeck
+// O mesmo hardware, a mesma interface e o mesmo cartão SD do FieldDeck
 // Meshtastic, mas com o protocolo MeshCore (biblioteca oficial em
 // lib/MeshCore): identidade Ed25519, contactos por advert, mensagens diretas
 // com caminho aprendido e ACK, canais, repetidores e room servers.
-// Definições em NVS "md-meshcore"; contactos e registos em /meshdeck/meshcore.
+// Definições em NVS "fd-meshcore"; contactos e registos em /fielddeck/meshcore.
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -444,7 +444,7 @@ void setup() {
   ch.reboot = reboot;
   ch.batteryMv = batteryMv;
   ch.storageKb = storageKb;
-  ch.firmwareVersion = "MeshDeck " MESHDECK_VERSION;
+  ch.firmwareVersion = "FieldDeck " FIELDDECK_VERSION;
   ch.buildDate = __DATE__;
   g_companion = psramNew<mc::Companion>(*g_node, g_bleLink, ch);
 
@@ -504,7 +504,7 @@ void setup() {
     bleName(name, sizeof(name));
     ui::splash(ble::begin(name, ble::NUS) ? "Bluetooth: \xC3\xA0 espera da app MeshCore" : "Bluetooth: erro");
   }
-  Serial.printf("MeshDeck MeshCore %s  %s\n", MESHDECK_VERSION, line);
+  Serial.printf("FieldDeck MeshCore %s  %s\n", FIELDDECK_VERSION, line);
   delay(800);
 }
 

@@ -1,4 +1,4 @@
-// ui.cpp — os ecrãs do MeshDeck no T-Deck.
+// ui.cpp — os ecrãs do FieldDeck no T-Deck.
 //
 // Separadores (trackball ← →, ou Alt+número): Nós · Mensagens · Mapa ·
 // Navegação · Traceroute · Métricas · Automações · Sniffer · Configuração.
@@ -2079,7 +2079,7 @@ void loop() {
 
 void splash(const char* line) {
   langEn = config::get().lang;
-  ui::splash("Meshtastic", C_ACCENT, MESHDECK_VERSION, line);
+  ui::splash("Meshtastic", C_ACCENT, FIELDDECK_VERSION, line);
 }
 
 void begin(const Deps& deps) {

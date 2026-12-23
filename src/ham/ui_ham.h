@@ -1,4 +1,4 @@
-// ui_ham.h — interface do MeshDeck Rádio (ferramentas de radioamador).
+// ui_ham.h — interface do FieldDeck Rádio (ferramentas de radioamador).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

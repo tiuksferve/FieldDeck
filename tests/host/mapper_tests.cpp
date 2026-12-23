@@ -1,6 +1,6 @@
 // mapper_tests.cpp — a Cobertura com as duas redes simuladas ao mesmo tempo.
 //
-// Meshtastic (router do MeshDeck):   T-Deck ── B ── C        (C só por B)
+// Meshtastic (router do FieldDeck):   T-Deck ── B ── C        (C só por B)
 // MeshCore (código oficial):         T-Deck ── Monsanto      Sintra (longe)
 //
 // O T-Deck tem um rádio só: quando uma rede está activa, a outra não chega.
@@ -267,7 +267,7 @@ int main() {
 
   // ── as duas redes ──
   config::reset();
-  config::get().role = mesh::ROLE_CLIENT;  // o B retransmite (por omissão o MeshDeck não)
+  config::get().role = mesh::ROLE_CLIENT;  // o B retransmite (por omissão o FieldDeck não)
   g_mt.push_back(new MtSim(0, 0xA1A1A1A1));
   g_mt.push_back(new MtSim(1, 0xB2B2B2B2));
   g_mt.push_back(new MtSim(2, 0xC3C3C3C3));

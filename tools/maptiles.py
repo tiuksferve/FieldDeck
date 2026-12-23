@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """maptiles.py — prepara mosaicos de mapa ({z}/{x}/{y}.png) para o cartão SD do T-Deck.
 
-Converte para o estilo escuro do MeshDeck (inverte a luminância mantendo os tons:
+Converte para o estilo escuro do FieldDeck (inverte a luminância mantendo os tons:
 a água continua azul, os parques verdes) e grava em JPEG, que o ESP32 descodifica
 mais depressa do que PNG.
 

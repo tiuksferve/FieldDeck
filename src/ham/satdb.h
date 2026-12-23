@@ -1,4 +1,4 @@
-// satdb.h — os satélites do MeshDeck Rádio: TLE do cartão, frequências e as
+// satdb.h — os satélites do FieldDeck Rádio: TLE do cartão, frequências e as
 // passagens das próximas 24 h, calculadas aos poucos no ciclo principal.
 #pragma once
 #include <stddef.h>

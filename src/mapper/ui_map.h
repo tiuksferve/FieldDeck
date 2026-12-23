@@ -13,7 +13,7 @@ struct MapDeps {
   cov::Engine* eng;
   cov::Store* store;
   void (*saveCfg)();                          // guarda (motor → NVS)
-  bool (*exportKml)(char* msg, size_t cap);   // /meshdeck/mapper/cobertura.kml
+  bool (*exportKml)(char* msg, size_t cap);   // /fielddeck/mapper/cobertura.kml
   void (*clearSamples)();                     // memória e CSV
   void (*reboot)();
   bool (*rebootToLauncher)();

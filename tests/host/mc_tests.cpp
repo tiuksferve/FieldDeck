@@ -1,4 +1,4 @@
-// mc_tests.cpp — o MeshDeck MeshCore numa rede simulada, com o código oficial
+// mc_tests.cpp — o FieldDeck MeshCore numa rede simulada, com o código oficial
 // do MeshCore em todos os nós.
 //
 //   T-Deck (A) ── Repetidor R ── Rui (B)          A e B não se ouvem

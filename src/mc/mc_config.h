@@ -1,4 +1,4 @@
-// mc_config.h — definições do MeshDeck MeshCore (NVS "md-meshcore").
+// mc_config.h — definições do FieldDeck MeshCore (NVS "fd-meshcore").
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -27,7 +27,7 @@ int presetCount();
 
 struct Config {
   uint16_t version = CONFIG_VERSION;
-  char name[32] = "";   // vazio = "MeshDeck" + 4 hex da chave
+  char name[32] = "";   // vazio = "FieldDeck" + 4 hex da chave
   uint8_t preset = 0;   // índice em presetAt(); presetCount() = personalizado
   float freqMHz = 869.618f;
   float bwKHz = 62.5f;

@@ -1,5 +1,5 @@
 """test_phoneapi.py — a biblioteca Python oficial do Meshtastic liga-se ao
-MeshDeck Meshtastic como se fosse o telemóvel (TCPInterface, o mesmo protocolo
+FieldDeck Meshtastic como se fosse o telemóvel (TCPInterface, o mesmo protocolo
 ToRadio/FromRadio que a app usa por BLE), ao simulador phone_sim.
 
 Uso:  python test_phoneapi.py ./phone_sim
@@ -113,7 +113,7 @@ def main(sim_path):
         iface.localNode.writeChannel(2)
         time.sleep(1)
         iface.localNode.getMetadata()
-        check(iface.metadata.firmware_version.endswith("meshdeck"), f"versão ({iface.metadata.firmware_version})")
+        check(iface.metadata.firmware_version.endswith("fielddeck"), f"versão ({iface.metadata.firmware_version})")
         iface.localNode.requestConfig(iface.localNode.localConfig.DESCRIPTOR.fields_by_name["lora"])
         time.sleep(2)
         check(iface.localNode.localConfig.lora.hop_limit == 5, "get_config devolve o hop_limit novo")

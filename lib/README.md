@@ -1,6 +1,6 @@
 # Bibliotecas copiadas
 
-Usadas só pelo firmware MeshDeck MeshCore (`pio run -e tdeck-meshcore`).
+Usadas só pelo firmware FieldDeck MeshCore (`pio run -e tdeck-meshcore`).
 
 - **MeshCore/**: o núcleo do protocolo MeshCore (pacotes, identidades, cifra,
   encaminhamento) e a camada de chat (`helpers/BaseChatMesh`), copiados sem

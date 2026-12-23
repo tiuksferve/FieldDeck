@@ -31,7 +31,7 @@ struct CompanionHooks {
   void (*reboot)() = nullptr;
   uint16_t (*batteryMv)() = nullptr;
   void (*storageKb)(uint32_t& used, uint32_t& total) = nullptr;
-  const char* firmwareVersion = "MeshDeck";
+  const char* firmwareVersion = "FieldDeck";
   const char* manufacturer = "LILYGO T-Deck Plus";
   const char* buildDate = "";
 };

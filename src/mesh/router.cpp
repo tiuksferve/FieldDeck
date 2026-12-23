@@ -75,7 +75,7 @@ void Mesh::updateLocalNode() {
   Node* me = nodes_.touch(local_, platform::millis32());
   me->hasUser = true;
   if (c.longName[0]) snprintf(me->longName, sizeof(me->longName), "%s", c.longName);
-  else snprintf(me->longName, sizeof(me->longName), "MeshDeck %04x", unsigned(local_ & 0xFFFF));
+  else snprintf(me->longName, sizeof(me->longName), "FieldDeck %04x", unsigned(local_ & 0xFFFF));
   if (c.shortName[0]) snprintf(me->shortName, sizeof(me->shortName), "%s", c.shortName);
   else snprintf(me->shortName, sizeof(me->shortName), "%04x", unsigned(local_ & 0xFFFF));
   me->hwModel = HW_MODEL_T_DECK;

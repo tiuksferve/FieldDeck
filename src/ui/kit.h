@@ -1,4 +1,4 @@
-// kit.h — peças comuns da interface do MeshDeck (Meshtastic e MeshCore).
+// kit.h — peças comuns da interface do FieldDeck (Meshtastic e MeshCore).
 //
 // Paleta, tipos de letra, ícones, rótulos, barras de topo e de teclas, listas
 // de definições, gráficos, mapa (mosaicos do SD ou radar), bússola e balões de
@@ -790,7 +790,7 @@ static void splash(const char* protocol, uint16_t protoColor, const char* versio
   if (!y) {
     y = 104;
     cv.fillScreen(C_BG);
-    txt(W / 2, 14, "MeshDeck", C_ACCENT, F_BIG, textdatum_t::top_center);
+    txt(W / 2, 14, "FieldDeck", C_ACCENT, F_BIG, textdatum_t::top_center);
     char p[48];
     snprintf(p, sizeof(p), "%s", protocol);
     const int pw = txtW(p, F_TITLE) + 28;

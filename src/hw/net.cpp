@@ -20,7 +20,7 @@ void setErr(char* err, size_t cap, const char* s) {
   if (err && cap) snprintf(err, cap, "%s", s);
 }
 
-const char* UA = "MeshDeck-Radio/0.3 (T-Deck)";
+const char* UA = "FieldDeck-Radio/0.3 (T-Deck)";
 
 }  // namespace
 

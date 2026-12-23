@@ -1,12 +1,12 @@
-// MeshDeck Cobertura — mapeador de cobertura LoRa para o LILYGO T-Deck Plus.
+// FieldDeck Cobertura — mapeador de cobertura LoRa para o LILYGO T-Deck Plus.
 //
-// As duas pilhas do MeshDeck no mesmo firmware: o router Meshtastic e o nó
+// As duas pilhas do FieldDeck no mesmo firmware: o router Meshtastic e o nó
 // MeshCore (biblioteca oficial). O rádio só ouve uma rede de cada vez; o motor
 // (mapper/engine) escolhe qual, junta o que se ouve com a posição do GPS e faz
 // sondas de ida e volta (traceroute / trace) a um nó escolhido.
 //
 // Rádio, canais e identidade MeshCore vêm das apps Meshtastic e MeshCore (só
-// leitura). Amostras em /meshdeck/mapper/samples.csv; exporta KML.
+// leitura). Amostras em /fielddeck/mapper/samples.csv; exporta KML.
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -243,7 +243,7 @@ static bool exportKml(char* msg, size_t cap) {
   storage::flush();
   if (!storage::writeBegin(KML_FILE)) { snprintf(msg, cap, "Erro a escrever no SD"); return false; }
   char buf[1400];
-  storage::writeChunk(buf, cov::kmlHeader(buf, sizeof(buf), "MeshDeck Cobertura"));
+  storage::writeChunk(buf, cov::kmlHeader(buf, sizeof(buf), "FieldDeck Cobertura"));
   KmlCtx k;
   if (storage::exists(SAMPLES_FILE)) {
     storage::forEachLine(SAMPLES_FILE, kmlLine, &k);
@@ -444,8 +444,8 @@ void setup() {
                    rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
                    &g_spec, scanSet, netFreq};
   ui::begin(deps);
-  ui::splash(hadMt ? "Defini\xC3\xA7\xC3\xB5" "es Meshtastic (md-meshtastic)" : "Meshtastic: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
-  ui::splash(hadMc ? "Defini\xC3\xA7\xC3\xB5" "es MeshCore (md-meshcore)" : "MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
+  ui::splash(hadMt ? "Defini\xC3\xA7\xC3\xB5" "es Meshtastic (fd-meshtastic)" : "Meshtastic: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
+  ui::splash(hadMc ? "Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)" : "MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
 
   // Identidades: o número Meshtastic é o do MAC; a chave MeshCore é a da app MeshCore.
   uint8_t mac[6];
@@ -503,7 +503,7 @@ void setup() {
   }
   ui::splash(line);
   g_eng->begin(millis());
-  Serial.printf("MeshDeck Cobertura %s  !%08x\n", MESHDECK_VERSION, unsigned(nodeNum));
+  Serial.printf("FieldDeck Cobertura %s  !%08x\n", FIELDDECK_VERSION, unsigned(nodeNum));
   delay(800);
 }
 

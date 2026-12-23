@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
     const char* kind = argv[2];
     if (!strcmp(kind, "user")) {
       User u;
-      strcpy(u.id, "!a1b2c3d4"); strcpy(u.longName, "MeshDeck Teste ção"); strcpy(u.shortName, "MDT");
+      strcpy(u.id, "!a1b2c3d4"); strcpy(u.longName, "FieldDeck Teste ção"); strcpy(u.shortName, "MDT");
       u.hwModel = HW_MODEL_T_DECK; u.role = ROLE_CLIENT_MUTE;
       n = encodeUser(u, out, sizeof(out));
     } else if (!strcmp(kind, "position")) {

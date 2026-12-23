@@ -1,4 +1,4 @@
-// config.h — definições do MeshDeck T-Deck (persistidas na NVS como um blob).
+// config.h — definições do FieldDeck T-Deck (persistidas na NVS como um blob).
 // Os nomes seguem o config.proto do Meshtastic, para quem vem do MeshDeckWeb.
 #pragma once
 #include <stdint.h>
@@ -48,7 +48,7 @@ struct AutomationsCfg {
 struct Config {
   uint16_t version = CONFIG_VERSION;
   // Utilizador
-  char longName[40] = "";   // vazio = "MeshDeck xxxx"
+  char longName[40] = "";   // vazio = "FieldDeck xxxx"
   char shortName[5] = "";   // vazio = últimos 4 hex do ID
   bool isLicensed = false;
   // LoRa

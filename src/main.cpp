@@ -1,4 +1,4 @@
-// MeshDeck T-Deck — nó Meshtastic standalone para o LILYGO T-Deck Plus.
+// FieldDeck T-Deck — nó Meshtastic standalone para o LILYGO T-Deck Plus.
 //
 // Inspirado no MeshDeckWeb (nós, mensagens, mapa, navegação, traceroute,
 // métricas, automações), mas a correr no próprio T-Deck com o rádio SX1262 e
@@ -226,7 +226,7 @@ static int importChannelsFrom(const char* url, char* err, size_t cap) {
   return n;
 }
 
-// Definições → "Importar URL do SD": /meshdeck/meshtastic/channels.txt com o URL de
+// Definições → "Importar URL do SD": /fielddeck/meshtastic/channels.txt com o URL de
 // canais do Meshtastic (o mesmo que a app ou o MeshDeckWeb mostram).
 static int importChannelsFromSd(char* err, size_t cap) {
   static char buf[1200];
@@ -341,7 +341,7 @@ static uint32_t blePin() { return ble::settings().pin; }
 static uint8_t bleState() { return uint8_t(ble::state()); }
 
 static void bleName(char* out, size_t cap) {
-  snprintf(out, cap, "MeshDeck_%04x", unsigned(g_mesh->localNum() & 0xFFFF));
+  snprintf(out, cap, "FieldDeck_%04x", unsigned(g_mesh->localNum() & 0xFFFF));
 }
 
 static void setBle(bool on) {
@@ -412,7 +412,7 @@ void setup() {
   phoneHooks.reboot = reboot;
   phoneHooks.setTime = setSystemTime;
   phoneHooks.blePin = blePin;
-  phoneHooks.firmwareVersion = "2.7.0.meshdeck-" MESHDECK_VERSION;
+  phoneHooks.firmwareVersion = "2.7.0.fielddeck-" FIELDDECK_VERSION;
   g_phone = new (heap_caps_malloc(sizeof(PhoneApi), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
       PhoneApi(*g_mesh, *g_nodes, phoneHooks);
 
@@ -465,7 +465,7 @@ void setup() {
     bleName(name, sizeof(name));
     ui::splash(ble::begin(name, ble::MESHTASTIC) ? "Bluetooth: \xC3\xA0 espera da app" : "Bluetooth: erro");
   }
-  Serial.printf("MeshDeck %s node !%08x %s\n", MESHDECK_VERSION, unsigned(nodeNum), line);
+  Serial.printf("FieldDeck %s node !%08x %s\n", FIELDDECK_VERSION, unsigned(nodeNum), line);
   delay(800);
 }
 
