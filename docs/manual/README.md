@@ -1,0 +1,84 @@
+# Manual do FieldDeck
+
+O FieldDeck é um conjunto de quatro aplicações para o **LILYGO T-Deck Plus**.
+Cada uma transforma o T-Deck num aparelho completo, sem telemóvel nem
+computador:
+
+| App | Para que serve | Manual |
+|---|---|---|
+| **Meshtastic** | conversar e acompanhar uma rede Meshtastic | [meshtastic.md](meshtastic.md) |
+| **MeshCore** | conversar numa rede MeshCore, com contactos, repetidores e rooms | [meshcore.md](meshcore.md) |
+| **Cobertura** | medir até onde chegam as redes Meshtastic e MeshCore, e analisar o espectro | [cobertura.md](cobertura.md) |
+| **Rádio** | ferramentas de radioamador: satélites, registo de QSOs, repetidores, DX cluster, CW | [radio.md](radio.md) |
+
+> As apps ainda não foram testadas no T-Deck: este manual descreve o que o
+> firmware faz no simulador. Algum pormenor pode mudar depois dos primeiros
+> testes no aparelho.
+
+## Antes de ligar
+
+- **Ligue a antena LoRa antes de ligar o T-Deck.** Transmitir sem antena pode
+  danificar o rádio. Isto vale para a Meshtastic, a MeshCore e a Cobertura. A
+  Rádio não usa o LoRa.
+- Use um cartão microSD **até 32 GB, formatado em FAT32**. Cada app guarda os
+  seus dados numa pasta própria, em `/fielddeck/`.
+
+## Instalar e trocar de app
+
+Há duas formas de instalar:
+
+- **Uma app só**: grava-se por USB e o T-Deck arranca sempre nela.
+- **Várias apps com o Launcher** ([bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)):
+  copie os ficheiros `FieldDeck-*.bin` para o cartão e escolha a app no menu do
+  Launcher. Em cada app, *Configuração › Voltar ao Launcher* reinicia para o
+  menu.
+
+As apps não apagam os dados umas das outras: cada uma tem as suas definições
+(na memória do T-Deck) e a sua pasta no cartão. Pode passar da Meshtastic para
+a MeshCore e voltar sem perder nada.
+
+## Ao ligar
+
+Aparece uma animação com o nome FieldDeck na cor da app, o nome da app e um
+desenho que mostra o seu propósito. Em baixo ficam os créditos e, em letra
+pequena, o que o T-Deck está a preparar (teclado, cartão, GPS, rádio…). Se uma
+dessas linhas disser que algo falhou, veja a secção *Problemas* do manual da
+app.
+
+A animação dura cerca de 5 segundos. Quando o arranque termina, qualquer tecla
+a salta.
+
+## Comandos comuns a todas as apps
+
+| Tecla | O que faz |
+|---|---|
+| trackball ← → | separador anterior ou seguinte; nas definições muda o valor |
+| trackball ↑ ↓ | escolher na lista ou deslocar |
+| clique no trackball | abrir, confirmar |
+| Enter | enviar ou confirmar |
+| Backspace | apagar; com o campo vazio, volta atrás |
+| algarismos `1`…`9` | saltar para um separador (fora dos campos de texto) |
+| clique enquanto escreve | acentos: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
+
+**Ecrã tátil** (pode desligar-se em *Configuração › Sistema*):
+
+| Gesto | O que faz |
+|---|---|
+| tocar no título | grelha com todos os separadores |
+| `‹` antes do título | voltar atrás |
+| deslizar para o lado | separador seguinte ou anterior |
+| arrastar para cima ou para baixo | percorrer a lista |
+| tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
+| no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |
+
+**Barra de cima:** hora, GPS (verde com posição, amarelo à procura), bateria,
+Bluetooth (cinzento à espera, amarelo a emparelhar, azul com a app ligada) e
+mensagens por ler.
+
+## Mapas offline
+
+As apps com mapa leem mosaicos do cartão em `/maps/{z}/{x}/{y}.jpg` (ou
+`.png`), como os do OpenStreetMap. Sem essa pasta, o mapa é um radar com anéis
+de distância. A ferramenta `tools/maptiles.py` converte mosaicos para o estilo
+escuro da interface. Use uma fonte que permita descarregar mosaicos em lote: a
+do openstreetmap.org não o permite.

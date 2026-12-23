@@ -18,6 +18,8 @@ O ecrã inicial diz qual está a correr:
 | **FieldDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/FieldDeck-Cobertura-TDeck.bin` |
 | **FieldDeck Rádio** | `pio run -e tdeck-radio` | `dist/FieldDeck-Radio-TDeck.bin` |
 
+Manual de utilização de cada app: [docs/manual](docs/manual/README.md).
+
 Ver [FieldDeck MeshCore](#fielddeck-meshcore), [FieldDeck Cobertura](#fielddeck-cobertura) e
 [FieldDeck Rádio](#fielddeck-rádio) (ferramentas de radioamador, sem LoRa).
 

@@ -1,0 +1,104 @@
+# FieldDeck MeshCore
+
+[← Manual](README.md)
+
+## O que é
+
+Um cliente [MeshCore](https://github.com/meshcore-dev/MeshCore) completo no
+T-Deck, como a app companion mas sem telemóvel. Usa a biblioteca oficial do
+MeshCore, por isso fala com qualquer nó, repetidor ou room MeshCore.
+
+## Para que serve
+
+Para conversar numa rede MeshCore, onde as mensagens viajam por
+**repetidores** fixos e não por todos os nós. A rede organiza-se de outra
+forma, por isso a interface também:
+
+- em vez de *nós*, há **contactos**: cada um tem uma chave e um tipo (pessoa,
+  repetidor, room ou sensor) e aparece quando se ouve o anúncio dele (*advert*);
+- as mensagens diretas seguem um **caminho** de repetidores, e o T-Deck mostra
+  quando foram entregues;
+- as **rooms** são salas de conversa guardadas num servidor da rede.
+
+## Primeiros passos
+
+1. Ligue a antena e o T-Deck. No primeiro arranque, a identidade do nó (a sua
+   chave) é criada e guardada.
+2. Em **Configuração**, escreva o nome do nó.
+3. Escolha o preset de rádio da sua comunidade. Em Portugal:
+   *Portugal 868* (869,618 MHz, SF7, 62,5 kHz, 4/6). Também há EU/UK Narrow e
+   Wide, EUA, Austrália, Nova Zelândia, ou valores à mão.
+4. Em **Contactos**, carregue em `A` para enviar o seu advert: os outros passam
+   a vê-lo.
+5. Espere pelos adverts dos vizinhos. Os contactos aparecem sozinhos, se
+   *Configuração › Adicionar ao ouvir advert* estiver ligado. Se estiver
+   desligado, ficam em *descobertos* e adicionam-se em *Configuração ›
+   Adicionar descobertos*.
+
+## Separadores
+
+| | O que mostra |
+|---|---|
+| **Contactos** | pessoas, repetidores, rooms e sensores ouvidos, com o caminho até cada um |
+| **Mensagens** | canais, conversas diretas e rooms |
+| **Mapa** | os contactos com posição e o caminho, pelos repetidores, até ao contacto escolhido |
+| **Navegação** | bússola, distância e rumo até um contacto |
+| **Repetidores** | entrar num repetidor, ver o estado dele e abrir as rooms |
+| **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação e repetidores do último salto |
+| **Sniffer** | todos os pacotes ouvidos, com os tipos MeshCore |
+| **Configuração** | nome, chave pública, adverts, rádio, canais, posição, som, Bluetooth, sistema |
+
+## Como fazer
+
+**Contactos:** `T` filtra por tipo, `S` muda a ordenação e `A` envia o seu
+advert. No contacto escolhido pode marcá-lo como favorito, repor o caminho
+(volta a procurar por inundação) ou removê-lo. O caminho aparece como
+"inundação", "direto" ou a lista de repetidores (por exemplo `Mons › Sint`).
+
+**Mensagem direta:** escolha o contacto, escreva e carregue em Enter. O estado
+muda de *enviada* para *retransmitida* e depois para *entregue · 1,2 s* quando
+chega a confirmação. Sem confirmação, o T-Deck tenta 3 vezes; a última vai por
+inundação. Se nenhuma resultar, fica *sem ACK*.
+
+**Canais:** além do canal *Public*, pode criar:
+
+- canais `#hashtag`: a chave sai do nome, por isso quem souber o nome entra;
+- canais privados, com chave aleatória, para partilhar só com quem quiser.
+
+Num canal não há confirmação. O T-Deck conta quantos repetidores ecoaram a
+mensagem.
+
+**Repetidores e rooms:** em *Repetidores*, escolha um e entre com a
+palavra-passe (vazia para entrar como convidado). Pode pedir o estado: bateria,
+ruído, tempo de emissão, pacotes e duplicados. As rooms abrem-se daqui e
+funcionam como uma conversa.
+
+**Som:** avisos por canal, para diretas e para rooms. Em *Mensagens*, `M` ou um
+toque longo liga e desliga o som da conversa.
+
+**App no telemóvel:** em **Configuração › App MeshCore no telemóvel
+(Companion) › Bluetooth**, ligue o Bluetooth. Na app MeshCore procure `MeshCore-<nome do nó>`
+e emparelhe com o PIN de 6 dígitos que aparece no T-Deck. A chave privada nunca
+sai do T-Deck.
+
+## A hora
+
+O MeshCore precisa de uma hora certa para as mensagens. Com GPS, a hora vem
+dele. Sem GPS, o T-Deck começa na data da versão do firmware e adota a hora
+mais recente dos adverts que ouvir.
+
+## O que fica guardado
+
+- Na memória do T-Deck: a identidade (chave) e as definições.
+- Na pasta `/fielddeck/meshcore/` do cartão: os contactos (`contacts.bin`), o
+  último sinal e caminho de cada um (`heard.bin`) e as mensagens. Tudo se repõe
+  ao ligar.
+
+## Problemas
+
+| | O que fazer |
+|---|---|
+| não aparece nenhum contacto | confirme o preset de rádio; envie o seu advert (`A`) e espere alguns minutos |
+| a mensagem direta fica *sem ACK* | o caminho pode ter mudado: reponha o caminho do contacto e tente de novo |
+| não consigo entrar num repetidor | confirme a palavra-passe; sem ela, entre como convidado |
+| `Sem cartão SD` | os contactos ficam só até desligar; use um cartão FAT32 até 32 GB |
