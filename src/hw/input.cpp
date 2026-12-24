@@ -4,6 +4,7 @@
 #include <Wire.h>
 
 #include "board.h"
+#include "hw/trackball.h"
 
 static volatile int16_t g_up = 0, g_down = 0, g_left = 0, g_right = 0;
 static bool g_kbOk = false;
@@ -11,8 +12,7 @@ static uint32_t g_lastActivity = 0;
 static uint32_t g_lastKbPoll = 0;
 static bool g_clickDown = false;
 static uint32_t g_clickChangedMs = 0;
-// Pulsos do trackball por passo: o rolo dá vários por "clique" de movimento.
-static constexpr int16_t STEP = 2;
+static TrackballFilter g_tb;  // passos e eixo dominante (hw/trackball.h)
 
 static void IRAM_ATTR isrUp() { g_up++; }
 static void IRAM_ATTR isrDown() { g_down++; }
@@ -39,12 +39,17 @@ bool input::keyboardOk() { return g_kbOk; }
 uint32_t input::lastActivityMs() { return g_lastActivity; }
 void input::noteActivity() { g_lastActivity = millis(); }
 
-static bool take(volatile int16_t& counter) {
+// Recolhe os impulsos das interrupções para o filtro.
+static void collect(uint32_t now) {
+  int16_t p[4];
   noInterrupts();
-  bool hit = counter >= STEP;
-  if (hit) counter -= STEP;
+  p[0] = g_up;
+  p[1] = g_down;
+  p[2] = g_left;
+  p[3] = g_right;
+  g_up = g_down = g_left = g_right = 0;
   interrupts();
-  return hit;
+  g_tb.add(p, now);
 }
 
 bool input::next(InputEvent& ev) {
@@ -57,10 +62,8 @@ bool input::next(InputEvent& ev) {
     g_clickChangedMs = now;
     if (down) { ev.kind = IN_CLICK; g_lastActivity = now; return true; }
   }
-  if (take(g_up)) ev.kind = IN_UP;
-  else if (take(g_down)) ev.kind = IN_DOWN;
-  else if (take(g_left)) ev.kind = IN_LEFT;
-  else if (take(g_right)) ev.kind = IN_RIGHT;
+  collect(now);
+  ev.kind = g_tb.next(now);
   if (ev.kind != IN_NONE) { g_lastActivity = now; return true; }
 
   if (g_kbOk && now - g_lastKbPoll >= 10) {

@@ -144,8 +144,11 @@ os 8 canais e as chaves, importa o URL de canais por uma de duas vias:
 ```
 
 - **Pelo cartão**: guarda o URL em `/fielddeck/meshtastic/channels.txt` e escolhe
-  *Configuração → Importar URL do SD*.
+  *Configuração → Importar canais do SD*. O ficheiro aceita vários URLs (um URL com
+  `?add=true` junta canais em vez de os substituir) e linhas `Nome;PSK`
+  (`default` = AQ==, `none` = sem cifra). Ver `config::importChannelText`.
 - **Pela consola série**: `url https://meshtastic.org/e/#…`
+- **Pela app Meshtastic** (Bluetooth): ler o QR de outro nó em *Canais*.
 
 A importação aplica os canais, a região, o preset, o slot e o hop limit, e guarda.
 Foi testada com o URL do teu nó: dá os 8 canais, EU_868, LongFast, slot 1, hop 5.
@@ -176,7 +179,8 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 
 | Tecla | Acção |
 |---|---|
-| trackball ← → | separador anterior/seguinte (nas definições numéricas muda o valor) |
+| trackball ← → | separador anterior/seguinte (pára no primeiro e no último, não dá a volta). O trackball pede alguns impulsos por passo e, enquanto se rola num eixo, ignora o que escapa no outro (`src/hw/trackball.h`) |
+| clique num valor (número ou lista) das definições | modo de ajuste (campo azul): ← → mudam o valor, clique confirma; ↑ ↓ / Backspace saem. Sem o clique o trackball nunca muda um valor |
 | `1`…`9` | saltar para um separador (fora da escrita) |
 | trackball ↑ ↓ | escolher / deslocar |
 | clique | abrir, confirmar, executar |
@@ -234,10 +238,10 @@ O teclado e o trackball continuam a fazer tudo; o toque é um atalho
 |---|---|
 | tocar no título | grelha com os separadores (seleção rápida) |
 | `‹` antes do título | voltar atrás (detalhe, conversa, edição) |
-| deslizar para o lado | separador seguinte / anterior |
+| deslizar para o lado | separador seguinte / anterior (no mapa: a partir da barra de cima, da de baixo ou de uma margem lateral) |
 | arrastar para cima/baixo | percorrer a lista |
 | tocar numa linha | abre (nós, conversas, pacotes, menus); nas definições escolhe, e os interruptores mudam logo |
-| arrastar para o lado numa definição escolhida | mudar o valor (como ← →) |
+| arrastar para o lado numa definição escolhida | mudar o valor (gesto deliberado, não precisa do clique) |
 | toque longo numa conversa | som ligado / desligado |
 | **Mapa**: arrastar | deslocar; aparece "centrar" para voltar |
 | **Mapa**: pinça, duplo toque, `+` `−` | zoom |
@@ -619,10 +623,14 @@ ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
 
 ## Limitações e próximos passos
 
-- **DMs PKI (Meshtastic ≥ 2.5)**: o FieldDeck não anuncia chave pública. Os
-  outros nós mandam-lhe DMs com a PSK do canal, o que funciona. Não lê DMs PKI
-  trocadas entre terceiros (aparecem no Sniffer como "PKI"). Próximo passo:
-  Curve25519 + AES-CCM com o mbedtls do ESP32.
+- **DMs PKI (Meshtastic ≥ 2.5)**: feito (`src/mesh/pki.*`). X25519 com a
+  aritmética do `lib/ed25519`, SHA-256 e AES-256-CCM do mbedtls, nonce e formato
+  iguais ao `CryptoEngine` do firmware (vectores do `test_crypto` oficial nos
+  testes). Como o firmware 2.7: DMs só com a chave do destino (senão falha 39 e
+  pede NodeInfo), NAK 35/6 quando não decifra, NodeInfo ao receber um NAK 35,
+  chave nova anunciada não substitui a guardada (aviso "chave mudou!"), nada de
+  PKI em modo radioamador. A chave privada fica na NVS (`pki`), fora do blob
+  das definições. As DMs PKI entre terceiros continuam ilegíveis (é o objectivo).
 - **Administração remota** de outros nós (`ADMIN_APP`): não suportada.
 - **Sem cartão SD não há persistência**: nós e mensagens ficam só na PSRAM.
 - Gravar no cartão bloqueia o ciclo principal uns 0,1–0,3 s (ficheiros até

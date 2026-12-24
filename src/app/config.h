@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-constexpr uint16_t CONFIG_VERSION = 4;
+constexpr uint16_t CONFIG_VERSION = 5;  // 5: + MQTT no fim (a 4 lê-se como prefixo)
 constexpr int MAX_CHANNELS = 8;  // como o firmware (índices 0–7)
 constexpr int AUTO_BUILTINS = 8;
 constexpr int AUTO_CUSTOM = 8;
@@ -77,6 +77,9 @@ struct Config {
   AutomationsCfg automations;
   // Favoritos (o MeshDeckWeb guarda-os no firmware do nó; aqui somos o nó)
   uint32_t favorites[MAX_FAVORITES] = {0};
+  // ── versão 5 (sempre no fim, para as definições antigas continuarem a ler-se) ──
+  bool ignoreMqtt = false;  // descarta o que chega via MQTT (via_mqtt)
+  bool okToMqtt = false;    // deixa outros nós pôr as nossas mensagens no MQTT (bitfield)
 
   Config() {
     channel[0].enabled = true;
@@ -104,7 +107,22 @@ Config& get();
 // Aplica um URL de canais do Meshtastic à configuração (não guarda).
 // Devolve o número de canais importados, ou -1 com a razão em err.
 int importChannelUrl(const char* url, char* err, size_t errCap);
+// Junta um canal pelo nome: se já existe muda-lhe a PSK, senão ocupa o primeiro
+// lugar livre. psk em Base64 (1, 16 ou 32 bytes), "default" (AQ==) ou "none".
+// Devolve o índice, ou -1 com a razão em err.
+int addChannel(const char* name, const char* psk, char* err, size_t errCap);
+// Texto com uma entrada por linha (o channels.txt do cartão):
+//   https://meshtastic.org/e/#…           substitui os canais (o 1.º URL)
+//   https://meshtastic.org/e/?add=true#…  junta os canais do URL
+//   Nome;PSK  (ou Nome,PSK)                junta um canal
+//   # comentário
+// Devolve quantos canais foram importados, ou -1 com a razão em err.
+int importChannelText(const char* text, char* err, size_t errCap);
 bool load();   // false = usou os valores por defeito
 bool save();
 void reset();
+// Chave privada PKI: fora do blob das definições, por isso "repor valores
+// por defeito" não muda a identidade do nó. false = ainda não há.
+bool loadPrivateKey(uint8_t key[32]);
+bool savePrivateKey(const uint8_t key[32]);
 }  // namespace config

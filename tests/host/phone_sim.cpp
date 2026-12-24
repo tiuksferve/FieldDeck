@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
     printf("msg from=%08x to=%08x ch=%d status=%u text=%s\n", unsigned(m.from), unsigned(m.to), m.channel, m.status,
            m.text);
   }
-  printf("dono=%s/%s hop=%u ch1=%s ch2=%s\n", c.longName, c.shortName, c.hopLimit, c.channel[1].name,
-         c.channel[2].enabled ? c.channel[2].name : "-");
+  printf("dono=%s/%s hop=%u ch1=%s ch2=%s mqtt=%s tel=%u\n", c.longName, c.shortName, c.hopLimit, c.channel[1].name,
+         c.channel[2].enabled ? c.channel[2].name : "-", c.ignoreMqtt ? "ign" : "-", unsigned(c.telemetryMin));
   return 0;
 }

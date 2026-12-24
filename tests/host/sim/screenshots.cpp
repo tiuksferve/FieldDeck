@@ -24,6 +24,7 @@
 #include "hw/power.h"
 #include "hw/storage.h"
 #include "mesh/pb.h"
+#include "mesh/pki.h"
 #include "mesh/router.h"
 #include "ui/display.h"
 #include "hw/sound.h"
@@ -724,5 +725,49 @@ int main() {
   g_bleState = 3;  // app Meshtastic ligada por Bluetooth
   press(IN_DOWN, 8);
   shot("configuracao-app");
+
+  // ── modo de ajuste: ←→ só mudam o valor depois de OK ──
+  press(IN_UP, 100);
+  press(IN_DOWN, 43);  // Volume
+  const uint8_t vol0 = g_snd.volume;
+  press(IN_RIGHT);  // sem OK: muda de separador, o volume fica
+  check(g_snd.volume == vol0, "sem OK o trackball n\xC3\xA3o muda o volume");
+  key('9');
+  press(IN_CLICK);
+  press(IN_LEFT);
+  shot("configuracao-ajuste");
+  check(g_snd.volume == vol0 - 1, "com OK o trackball muda o volume");
+  press(IN_CLICK);
+  press(IN_RIGHT);
+  check(g_snd.volume == vol0 - 1, "OK outra vez fecha o ajuste");
+  key('9');
+
+  // ── PKI: chave do T-Deck e de um contacto ──
+  {
+    uint8_t r[32], priv[32], pub[32];
+    for (int i = 0; i < 32; i++) r[i] = uint8_t(platform::random32());
+    pki::generate(priv, pub, r);
+    g_mesh->setPrivateKey(priv);
+    Node* rui = g_db.get(peers[2].num);
+    for (int i = 0; i < 32; i++) rui->publicKey[i] = uint8_t(platform::random32());
+    rui->hasPublicKey = true;
+  }
+  press(IN_UP, 100);
+  press(IN_DOWN, 61);  // Segurança (até "Gerar chaves novas")
+  shot("configuracao-seguranca");
+  openDm(peers[2].num);
+  shot("dm-pki");
+  key(0x08);
+  key('1');
+  selectNode(peers[2].num);
+  press(IN_CLICK);
+  shot("no-detalhe-pki");
+  key(0x08);
+  // ── procurar um nó ──
+  key('b');
+  type("ru");
+  shot("nos-procurar");
+  key('\r');
+  key(0x08);  // tira o filtro
   return g_checkFail ? 1 : 0;
 }

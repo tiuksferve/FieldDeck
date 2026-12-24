@@ -28,6 +28,7 @@ struct Message {
   int8_t hops = -1;
   bool viaMqtt = false;
   bool bot = false;          // resposta automática (🤖 no MeshDeckWeb)
+  bool pki = false;          // DM cifrada de ponta a ponta (ocupa o enchimento: o registo não muda)
   uint32_t replyId = 0;
   MsgStatus status = MSG_RECEIVED;
   uint8_t errorReason = 0;
@@ -64,6 +65,10 @@ class MessageStore {
   int load(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending = nullptr);
   void ageLoaded(uint32_t loadMs, uint32_t extraMs);
   void touch() { version_++; }
+  // Apagar: uma conversa inteira, uma mensagem, ou todas as DMs. Devolvem quantas.
+  size_t removeConversation(const ConvKey& k, uint32_t localNum);
+  size_t remove(uint32_t id, uint32_t from);
+  size_t removeAllDms();
 
  private:
   Message ring_[MAX_MESSAGES];
@@ -71,4 +76,6 @@ class MessageStore {
   size_t head_ = 0, count_ = 0;
   uint32_t version_ = 0;
   size_t slotOf(size_t i) const { return (head_ + MAX_MESSAGES - count_ + i) % MAX_MESSAGES; }
+  template <typename Pred>
+  size_t removeWhere(Pred drop);
 };

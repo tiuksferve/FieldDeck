@@ -22,6 +22,7 @@
 #include "app/metrics.h"
 #include "app/nodedb.h"
 #include "mesh/meshproto.h"
+#include "mesh/pki.h"
 
 class RadioIface {
  public:
@@ -70,7 +71,8 @@ class MeshObserver {
  public:
   virtual ~MeshObserver() {}
   // Pacote decifrado para nós ou para todos (não duplicado).
-  virtual void onPacket(const mesh::Header& h, const mesh::Data& d, int chIdx, float snr, int16_t rssi) {}
+  // pki = DM que chegou cifrada com a nossa chave (PKI).
+  virtual void onPacket(const mesh::Header& h, const mesh::Data& d, int chIdx, float snr, int16_t rssi, bool pki) {}
   // Texto escrito no próprio T-Deck (ecrã, consola, automações).
   virtual void onLocalText(uint32_t id, uint32_t to, int chIdx, const mesh::Data& d) {}
   // Confirmação implícita (ouvimos o nosso pacote retransmitido) ou falha
@@ -84,6 +86,15 @@ class Mesh {
       : nodes_(nodes), msgs_(msgs), metrics_(metrics), bot_(bot) {}
 
   void begin(uint32_t localNum, RadioIface* radio, LocalInfoFn localInfo);
+  // Par de chaves PKI (Curve25519). Sem chave as DMs não saem (como o firmware 2.7).
+  bool setPrivateKey(const uint8_t priv[32]);
+  bool hasKey() const { return haveKey_; }
+  const uint8_t* publicKey() const { return pub_; }
+  const uint8_t* privateKey() const { return priv_; }
+  // As DMs saem cifradas de ponta a ponta? (há chave e não estamos em modo radioamador)
+  bool pkiActive() const;
+  // Razão (Routing.Error) do último envio recusado: 7 TOO_LARGE, 39 sem chave pública…
+  uint8_t lastSendError() const { return lastSendError_; }
   void applyConfig();  // depois de mudar canais, nome ou rádio
   uint32_t localNum() const { return local_; }
 
@@ -97,6 +108,8 @@ class Mesh {
 
   // ── acções do utilizador ──
   Message* sendText(const ConvKey& conv, const char* text, uint32_t replyId = 0);
+  // Quanto texto cabe numa mensagem para este destino (bytes).
+  size_t maxTextLen(uint32_t to, bool reply) const;
   bool startTraceroute(uint32_t dest);
   void sendNodeInfo(uint32_t dest = mesh::BROADCAST, bool wantResponse = false);
   bool sendPosition(uint32_t dest = mesh::BROADCAST, bool wantResponse = false);
@@ -169,6 +182,10 @@ class Mesh {
   void updateLocalNode();
   void addLog(const PacketLog& p);
   int decrypt(const mesh::Header& h, const uint8_t* buf, size_t len, mesh::Data& d) const;
+  bool decryptPki(const mesh::Header& h, const uint8_t* buf, size_t len, mesh::Data& d);
+  bool usePki(uint32_t to, uint16_t port) const;
+  bool peerKey(uint32_t num, uint8_t key[32]);
+  void sendNak(const mesh::Header& h, uint8_t error);
   void periodic(uint32_t now);
   bool canTransmit(size_t len, uint32_t now);
 
@@ -181,6 +198,16 @@ class Mesh {
   LocalInfoFn localInfo_ = nullptr;
   PacketLogFn logger_ = nullptr;
   uint32_t local_ = 0;
+  uint8_t priv_[32] = {0}, pub_[32] = {0};
+  bool haveKey_ = false;
+  uint8_t lastSendError_ = 0;
+  struct SharedKey {
+    uint32_t num = 0;
+    uint8_t pub[32];
+    uint8_t key[32];
+  };
+  SharedKey shared_[6];
+  uint8_t sharedNext_ = 0;
 
   mesh::ChannelKey key_[MAX_CHANNELS];
   uint8_t hash_[MAX_CHANNELS] = {0};

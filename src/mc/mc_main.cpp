@@ -440,7 +440,10 @@ void setup() {
   g_contactsBuf = (uint8_t*)heap_caps_malloc(CONTACTS_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
   mc::CompanionHooks ch;
-  ch.applyConfig = applyConfig;
+  ch.applyConfig = [] {  // a app mudou definições: aplica e avisa no ecrã
+    applyConfig();
+    ui::toast("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app");
+  };
   ch.reboot = reboot;
   ch.batteryMv = batteryMv;
   ch.storageKb = storageKb;

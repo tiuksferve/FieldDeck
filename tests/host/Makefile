@@ -1,8 +1,8 @@
 # Testes da camada portátil no Linux: make -C tests/host test
 CXX ?= g++
-CXXFLAGS = -std=gnu++17 -O1 -g -Wall -Wextra -Wno-unused-parameter -I../../src -fsanitize=address,undefined
+CXXFLAGS = -std=gnu++17 -O1 -g -Wall -Wextra -Wno-unused-parameter -I../../src -I../../lib/ed25519/src -fsanitize=address,undefined
 PROTO = ../../src/mesh/meshproto.cpp ../../src/app/config.cpp
-SRC = $(PROTO) ../../src/mesh/router.cpp ../../src/app/automations.cpp ../../src/app/nodedb.cpp \
+SRC = $(PROTO) ../../src/mesh/pki.cpp ../../src/mesh/router.cpp ../../src/app/automations.cpp ../../src/app/nodedb.cpp \
       ../../src/app/messages.cpp ../../src/app/metrics.cpp ../../src/app/persist.cpp
 PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
@@ -13,12 +13,13 @@ all: meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests mapper_te
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
 
-unit_tests: unit_tests.cpp $(SRC) $(wildcard ../../src/*/*.h)
-	$(CXX) $(CXXFLAGS) -o $@ unit_tests.cpp $(SRC) -lmbedcrypto
+# mc_c.a: lib/ed25519 em C (Curve25519 da PKI do Meshtastic e Ed25519 do MeshCore).
+unit_tests: unit_tests.cpp $(SRC) $(wildcard ../../src/*/*.h) mc_c.a
+	$(CXX) $(CXXFLAGS) -o $@ unit_tests.cpp $(SRC) mc_c.a -lmbedcrypto
 
 # PhoneAPI: o protocolo da app Meshtastic por TCP, testado com a biblioteca Python oficial.
-phone_sim: phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp $(wildcard ../../src/*/*.h)
-	$(CXX) $(CXXFLAGS) -o $@ phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp -lmbedcrypto
+phone_sim: phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp $(wildcard ../../src/*/*.h) mc_c.a
+	$(CXX) $(CXXFLAGS) -o $@ phone_sim.cpp $(SRC) ../../src/mesh/phoneapi.cpp mc_c.a -lmbedcrypto
 
 test: all
 	./gesture_tests
@@ -40,14 +41,14 @@ LGFX_SRC = $(LGFX)/lgfx/v1/lgfx_v1.cpp $(LGFX)/lgfx/v1/LGFXBase.cpp $(LGFX)/lgfx
            $(LGFX)/lgfx/v1/lgfx_v1_panel.cpp $(LGFX)/lgfx/v1/lgfx_v1_platforms.cpp $(LGFX)/lgfx/v1/lgfx_v1_touch.cpp \
            $(wildcard $(LGFX)/lgfx/v1/misc/*.cpp)
 LGFX_C = $(wildcard $(LGFX)/lgfx/utility/*.c) $(wildcard $(LGFX)/lgfx/Fonts/efont/*.c) $(LGFX)/lgfx/Fonts/IPA/lgfx_font_japan.c
-SIMFLAGS = -std=gnu++17 -O1 -g -w -DLGFX_LINUX_FB -Isim/stub -I../../src -I$(LGFX)
+SIMFLAGS = -std=gnu++17 -O1 -g -w -DLGFX_LINUX_FB -Isim/stub -I../../src -I$(LGFX) -I../../lib/ed25519/src
 
 sim/lgfx_c.a: $(LGFX_C)
 	mkdir -p sim/obj && cd sim/obj && $(CC) -O1 -w -c -DLGFX_LINUX_FB -I../../$(LGFX) $(addprefix ../../,$(LGFX_C))
 	ar rcs $@ sim/obj/*.o && rm -rf sim/obj
 
-sim/screenshots: sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a
-	$(CXX) $(SIMFLAGS) -o $@ sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(LGFX_SRC) sim/lgfx_c.a -lmbedcrypto -lz -lpthread
+sim/screenshots: sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a mc_c.a
+	$(CXX) $(SIMFLAGS) -o $@ sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lmbedcrypto -lz -lpthread
 
 screenshots: sim/screenshots
 	cd sim && rm -rf out && ./screenshots

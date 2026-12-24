@@ -442,11 +442,21 @@ int main() {
   ui::tab = ui::T_CONFIG;
   ui::cfgSel = ui::CF_MODE;
   shot("configuracao");
+  {
+    const uint8_t m0 = engine.settings.mode;
+    press(IN_RIGHT);  // sem OK: não muda a rede (e no último separador também não dá a volta)
+    check(engine.settings.mode == m0 && ui::tab == ui::T_CONFIG, "sem OK o trackball n\xC3\xA3o muda a rede");
+    press(IN_LEFT);
+    check(ui::tab != ui::T_CONFIG, "\xE2\x86\x90 vai para o separador anterior");
+    ui::tab = ui::T_CONFIG;
+  }
+  press(IN_CLICK);  // OK: modo de ajuste
   press(IN_RIGHT);
   check(engine.settings.mode == cov::MODE_MT, "Rede: alternar \xE2\x86\x92 Meshtastic");
   check(g_active == cov::NET_MT, "o r\xC3\xA1" "dio passou para Meshtastic");
   press(IN_RIGHT);
   check(engine.settings.mode == cov::MODE_MC && g_active == cov::NET_MC, "Rede: Meshtastic \xE2\x86\x92 MeshCore");
+  press(IN_CLICK);  // fecha o ajuste
   ui::cfgSel = ui::CF_T_MC;
   shot("configuracao-alvos");
   ui::cfgSel = ui::CF_EXPORT;

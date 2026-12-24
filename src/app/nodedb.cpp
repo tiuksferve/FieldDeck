@@ -2,7 +2,11 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <string.h>
+#include <strings.h>
+
+#include "mesh/pki.h"
 
 const char* Node::label() const {
   if (shortName[0]) return shortName;
@@ -24,7 +28,9 @@ void NodeDB::clear() {
 }
 
 static constexpr uint32_t NODES_MAGIC = 0x4E44444D;  // "MDDN"
-static constexpr uint16_t NODES_VERSION = 1;
+static constexpr uint16_t NODES_VERSION = 2;  // 2: + chave pública no fim
+// A versão 1 era a mesma estrutura sem os campos da chave.
+static constexpr size_t NODE_V1_SIZE = (offsetof(Node, publicKey) + alignof(Node) - 1) / alignof(Node) * alignof(Node);
 
 void NodeDB::ageLoaded(uint32_t loadMs, uint32_t extra) {
   for (size_t i = 0; i < count_; i++) {
@@ -46,13 +52,20 @@ bool NodeDB::save(persist::Sink& s, uint32_t nowMs, uint32_t epoch) const {
 
 int NodeDB::load(persist::Source& s, uint32_t nowMs, uint32_t epoch, persist::Pending* pending) {
   persist::Header h;
-  if (!persist::readHeader(s, NODES_MAGIC, NODES_VERSION, sizeof(Node), h)) return -1;
+  if (s.read(&h, sizeof(h)) != sizeof(h) || h.magic != NODES_MAGIC) return -1;
+  const bool v1 = h.version == 1 && h.recSize == NODE_V1_SIZE;
+  if (!v1 && !(h.version == NODES_VERSION && h.recSize == sizeof(Node))) return -1;
   if (pending) pending->set(h, nowMs, epoch);
   const persist::Rebase rb(h, nowMs, epoch);
   int n = 0;
-  Node nd;
   for (uint32_t i = 0; i < h.count; i++) {
-    if (s.read(&nd, sizeof(Node)) != sizeof(Node)) break;
+    Node nd;
+    if (s.read(&nd, h.recSize) != h.recSize) break;
+    if (v1) {  // sem chave guardada: aprende-a na próxima NodeInfo
+      memset(nd.publicKey, 0, sizeof(nd.publicKey));
+      nd.keyMismatch = false;
+      nd.hasPublicKey = false;
+    }
     if (!nd.num || get(nd.num)) continue;  // o que já cá está (o nó local) fica
     if (count_ >= MAX_NODES) break;
     nd.firstHeardMs = rb(nd.firstHeardMs);
@@ -115,7 +128,23 @@ void NodeDB::setUser(Node& n, const mesh::User& u) {
   strncpy(n.shortName, u.shortName, sizeof(n.shortName) - 1);
   n.hwModel = u.hwModel;
   n.role = u.role;
-  n.hasPublicKey = u.publicKeyLen == 32;
+  if (u.publicKeyLen == 32 && pki::looksValid(u.publicKey)) {
+    if (!n.hasPublicKey) {
+      memcpy(n.publicKey, u.publicKey, 32);
+      n.hasPublicKey = true;
+      n.keyMismatch = false;
+    } else {
+      // Uma chave diferente pode ser o nó reinstalado ou alguém a fazer-se
+      // passar por ele: fica a que já conhecemos e o utilizador decide.
+      n.keyMismatch = memcmp(n.publicKey, u.publicKey, 32) != 0;
+    }
+  }
+}
+
+void NodeDB::resetKey(Node& n) {
+  memset(n.publicKey, 0, sizeof(n.publicKey));
+  n.hasPublicKey = false;
+  n.keyMismatch = false;
 }
 
 void NodeDB::setPosition(Node& n, const mesh::Position& p, uint32_t nowMs) {
@@ -167,11 +196,32 @@ size_t NodeDB::heardWithin(uint32_t nowMs, uint32_t windowMs, bool directOnly) c
   return k;
 }
 
+static bool containsNoCase(const char* hay, const char* needle) {
+  const size_t n = strlen(needle);
+  for (; *hay; hay++)
+    if (strncasecmp(hay, needle, n) == 0) return true;
+  return false;
+}
+
+bool NodeDB::matches(const Node& n, const char* search) {
+  if (!search || !search[0]) return true;
+  const char* s = search[0] == '!' ? search + 1 : search;
+  char id[12];
+  snprintf(id, sizeof(id), "%08x", unsigned(n.num));
+  return containsNoCase(n.longName, search) || containsNoCase(n.shortName, search) || (s[0] && containsNoCase(id, s));
+}
+
 size_t NodeDB::sorted(uint16_t* out, size_t cap, Sort by, bool (*isFav)(uint32_t), double myLat, double myLon,
-                      bool hasMyPos) const {
+                      bool hasMyPos, const char* search) const {
   size_t k = 0;
-  for (size_t i = 0; i < count_ && k < cap; i++)
-    if (nodes_[i].num != local_) out[k++] = uint16_t(i);
+  for (size_t i = 0; i < count_ && k < cap; i++) {
+    const Node& n = nodes_[i];
+    if (n.num == local_) continue;
+    if (by == ONLY_RF && n.viaMqtt) continue;
+    if (by == ONLY_MQTT && !n.viaMqtt) continue;
+    if (!matches(n, search)) continue;
+    out[k++] = uint16_t(i);
+  }
   auto key = [&](const Node& n) -> double {
     switch (by) {
       case BY_SNR: return -n.snr;
@@ -190,7 +240,7 @@ size_t NodeDB::sorted(uint16_t* out, size_t cap, Sort by, bool (*isFav)(uint32_t
       bool fa = isFav && isFav(a.num), fb = isFav && isFav(b.num);
       bool before;
       if (fa != fb) before = fb;
-      else if (by == BY_LAST_HEARD) before = int32_t(b.lastHeardMs - a.lastHeardMs) > 0;
+      else if (by == BY_LAST_HEARD || by == ONLY_RF || by == ONLY_MQTT) before = int32_t(b.lastHeardMs - a.lastHeardMs) > 0;
       else if (by == BY_NAME) before = strcasecmp(b.label(), a.label()) < 0;
       else before = key(b) < key(a);
       if (!before) break;

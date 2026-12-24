@@ -97,6 +97,10 @@ static uint32_t toastUntil = 0;
 static constexpr int FIELD_VALUE_LEN = 190;
 static bool editing = false;
 static char editBuf[FIELD_VALUE_LEN] = "";
+// Valores numéricos e listas: ←→ só mudam o valor depois de OK (e até OK
+// outra vez), para um toque no trackball não mudar nada sem querer.
+static bool adjusting = false;
+static bool touchAdjust = false;  // o evento vem de um gesto de ajuste no ecrã
 
 // ── zonas tocáveis ──────────────────────────────────────────────────────────
 // Cada ecrã regista, enquanto desenha, onde estão as coisas em que se pode
@@ -631,6 +635,21 @@ struct FieldView {
   bool fav = false;  // estrela depois do nome
 };
 
+// Filtro das listas de definições, antes do resto do tratamento. Num campo
+// numérico ou de lista: OK entra e sai do ajuste; fora do ajuste ←→ não mudam
+// nada (mudam de separador); ↑↓, Del ou Esc saem do ajuste. true = consumido.
+static bool adjustFilter(const InputEvent& ev, FieldType t) {
+  if (t != FT_NUM && t != FT_ENUM) { adjusting = false; return false; }
+  if (touchAdjust) return false;
+  const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
+  if (click) { adjusting = !adjusting; return true; }
+  if (ev.kind == IN_LEFT || ev.kind == IN_RIGHT) return !adjusting;
+  if (!adjusting) return false;
+  if (ev.kind == IN_UP || ev.kind == IN_DOWN) { adjusting = false; return false; }
+  if (ev.kind == IN_KEY && (ev.key == 0x08 || ev.key == 0x1B)) { adjusting = false; return true; }
+  return false;
+}
+
 // Lista de campos em cartões agrupados por secção, como nas definições de um telemóvel.
 static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldView&), int bottom) {
   const int RH = 22, y0 = TOP + 3;
@@ -664,9 +683,11 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
     if (first && !last) cv.fillRect(x, y + RH / 2, w, RH - RH / 2, C_PANEL);
     if (last && !first) cv.fillRect(x, y, w, RH / 2, C_PANEL);
     if (!last && !s) cv.drawFastHLine(x + 10, y + RH - 1, w - 20, C_LINE);
+    const bool adjRow = fv.type == FT_NUM || fv.type == FT_ENUM;
+    const bool active = s && (editing || (adjusting && adjRow));
     if (s) {
-      cv.fillRoundRect(x, y, w, RH, 7, editing ? C_BLUE_D : C_PANEL2);
-      cv.drawRoundRect(x, y, w, RH, 7, editing ? C_BLUE : C_ACCENT);
+      cv.fillRoundRect(x, y, w, RH, 7, active ? C_BLUE_D : C_PANEL2);
+      cv.drawRoundRect(x, y, w, RH, 7, active ? C_BLUE : C_ACCENT);
     }
     // nome (com recuo para as linhas que começam por dois espaços)
     const char* label = fv.label;
@@ -700,11 +721,18 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
       (void)tw;
       continue;
     }
-    const bool arrows = fv.type == FT_NUM || fv.type == FT_ENUM;
-    fit(fv.value, maxV - (arrows ? 18 : 0), f, sizeof(f), F_BODY);
+    const bool arrows = adjRow;
+    fit(fv.value, maxV - (arrows ? 22 : 0), f, sizeof(f), F_BODY);
     uint16_t vc = arrows ? C_ACCENT : fv.type == FT_INFO ? C_TEXT : C_DIM;
-    if (s && editing) vc = C_TEXT;
-    if (arrows) {
+    if (active) vc = C_TEXT;
+    if (arrows && active && !editing) {
+      // a ajustar: ◂ valor ▸ em destaque
+      const int cy = y + RH / 2, tw = txtW(f, F_BOLD);
+      cv.fillTriangle(vr, cy, vr - 5, cy - 4, vr - 5, cy + 4, C_TEXT);
+      txt(vr - 10, cy, f, vc, F_BOLD, textdatum_t::middle_right);
+      const int lx2 = vr - 14 - tw;
+      cv.fillTriangle(lx2 - 5, cy, lx2, cy - 4, lx2, cy + 4, C_TEXT);
+    } else if (arrows) {
       txt(vr, y + RH / 2, "\xE2\x86\x94", C_FAINT, F_SMALL, textdatum_t::middle_right);
       txt(vr - 17, y + RH / 2, f, vc, F_BODY, textdatum_t::middle_right);
     } else {
@@ -725,6 +753,7 @@ struct TopBarInfo {
   bool back = false;  // num sub-ecrã: "‹" volta atrás ao toque
 };
 static int topTab = 0, topTabs = 1;  // para os deslizes entre separadores
+static constexpr int EDGE_PX = 24;   // margem lateral de onde um deslize muda de separador (no mapa)
 
 static void drawTopBar(const TopBarInfo& tb) {
   cv.fillRect(0, 0, W, TOP - 1, C_PANEL);
@@ -1420,9 +1449,14 @@ static void touchTap(const TouchHooks& h, const Gesture& g) {
     case HK_ROW:
       if (*hit->sel != hit->value) {
         *hit->sel = hit->value;
+        adjusting = false;
         if (hit->flags & HF_DIRECT) sendKind(h, IN_CLICK);
+      } else if (hit->flags & HF_CYCLE) {
+        touchAdjust = true;  // tocar numa lista já seleccionada avança (gesto deliberado)
+        sendKind(h, IN_RIGHT);
+        touchAdjust = false;
       } else {
-        sendKind(h, (hit->flags & HF_CYCLE) ? IN_RIGHT : IN_CLICK);
+        sendKind(h, IN_CLICK);
       }
       break;
   }
@@ -1448,15 +1482,20 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
         const bool horiz = abs(g.dx) > abs(g.dy);
         const Hit* hit = hitAt(g.x, g.y, 0);
         dragAcc = 0;
-        if (map) dragMode = DM_PAN;
+        // No mapa o arrasto desloca-o; para mudar de separador desliza-se
+        // a partir da barra de cima ou de uma das margens laterais.
+        const bool edge = g.y < TOP || g.y >= BOTTOM || g.x < EDGE_PX || g.x >= W - EDGE_PX;
+        if (map && !(horiz && edge)) dragMode = DM_PAN;
         else if (horiz && hit && hit->kind == HK_ROW && (hit->flags & HF_ADJ) && *hit->sel == hit->value) dragMode = DM_ADJ;
         else dragMode = horiz ? DM_HSWIPE : DM_SCROLL;
       }
       if (dragMode == DM_PAN) {
         h.mapPan(g.dx, g.dy);
       } else if (dragMode == DM_ADJ) {
+        touchAdjust = true;  // arrastar sobre o valor ajusta-o
         for (dragAcc += g.dx; dragAcc >= 26; dragAcc -= 26) sendKind(h, IN_RIGHT);
         for (; dragAcc <= -26; dragAcc += 26) sendKind(h, IN_LEFT);
+        touchAdjust = false;
       } else if (dragMode == DM_SCROLL) {
         // dedo para cima = a lista sobe = a selecção desce
         for (dragAcc += g.dy; dragAcc >= 24; dragAcc -= 24) sendKind(h, IN_UP);
@@ -1465,7 +1504,10 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
       break;
     case G_SWIPE:
       if (dragMode == DM_HSWIPE && abs(g.dx) > 50 && abs(g.dx) > 2 * abs(g.dy))
-        h.setTab((topTab + (g.dx < 0 ? 1 : -1) + topTabs) % topTabs);
+      {
+        const int nt = topTab + (g.dx < 0 ? 1 : -1);  // sem dar a volta
+        if (nt >= 0 && nt < topTabs) h.setTab(nt);
+      }
       dragMode = DM_NONE;
       break;
     case G_PINCH:

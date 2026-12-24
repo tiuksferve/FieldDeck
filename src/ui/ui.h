@@ -32,6 +32,10 @@ struct Deps {
   // ecrã tátil
   bool (*touchEnabled)();
   void (*setTouch)(bool on);
+  // chaves PKI
+  bool (*newKeys)();                         // gera um par novo (muda a identidade)
+  bool (*exportKeys)(char* msg, size_t cap); // MD_SD_DIR/keys.txt
+  bool (*importKey)(char* msg, size_t cap);  // idem, linha "private:"
 };
 
 void begin(const Deps& deps);

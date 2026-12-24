@@ -21,11 +21,7 @@ Meshtastic do telemóvel pode ligar-se ao T-Deck por Bluetooth ao mesmo tempo.
 2. Em **Configuração › Utilizador**, escreva o nome longo e o nome curto do nó.
 3. Em **Configuração › LoRa**, confirme a região (em Portugal, EU_868) e o
    preset, que devem ser os da sua rede (normalmente LongFast).
-4. Para usar os mesmos canais de outro nó, escolha uma das opções:
-   - copie o URL de canais (o `https://meshtastic.org/e/#…`) para o ficheiro
-     `/fielddeck/meshtastic/channels.txt` no cartão e use
-     **Configuração › Importar URL do SD**;
-   - ou cole-o pela consola série com o comando `url`.
+4. Junte os canais da sua rede (ver *Juntar canais sem escrever chaves*, abaixo).
 5. Leve o T-Deck para o exterior até o GPS ganhar posição: o ícone fica verde.
 
 Ao fim de 30 segundos o T-Deck anuncia-se à rede. Os vizinhos começam a
@@ -43,7 +39,64 @@ aparecer em **Nós**.
 | **Métricas** | oito páginas: ocupação do canal, tempo de emissão (limite de 10 %), qualidade do sinal, tráfego, fiabilidade, alcance e bateria |
 | **Automações** | um "bot" que responde a comandos enviados por outros nós |
 | **Sniffer** | todos os pacotes ouvidos, mesmo os que não consegue decifrar |
-| **Configuração** | utilizador, LoRa, canais, posição, som, Bluetooth, sistema |
+| **Configuração** | utilizador, LoRa (com MQTT), canais, posição, som, Bluetooth, segurança (PKI), sistema, ações |
+
+## Juntar canais sem escrever chaves
+
+As chaves (PSK) são longas e não se escrevem à mão. Há três caminhos:
+
+1. **Pela app Meshtastic no telemóvel** (o mais fácil): ligue o T-Deck à app
+   (ver *App no telemóvel*, abaixo). Na app, em *Canais*, leia o código QR de
+   outro nó ou abra o link do canal. A app manda os canais para o T-Deck.
+2. **Pelo cartão SD**: crie o ficheiro `/fielddeck/meshtastic/channels.txt`
+   com uma entrada por linha e use **Configuração › Importar canais do SD**:
+
+   ```text
+   # o URL completo de outro nó substitui os canais todos
+   https://meshtastic.org/e/#CgcSAQE6AggN...
+   # um URL com ?add=true junta os canais sem apagar os que já tem
+   https://meshtastic.org/e/?add=true#CgUS...
+   # ou um canal por linha: Nome;PSK
+   Clube;Base64DaChaveCom16ou32Bytes=
+   Emergencia;default
+   Aberto;none
+   ```
+
+   Um canal que já exista com o mesmo nome fica com a chave nova; os outros
+   ocupam os lugares livres (até 8). Depois de importar, pode apagar o ficheiro.
+3. **Pela consola série** (USB): `url https://meshtastic.org/e/#…`.
+
+## Mensagens diretas cifradas (PKI)
+
+Desde a versão 2.5, o Meshtastic cifra as mensagens diretas de ponta a ponta.
+Cada nó tem um par de chaves, e a chave pública vai junto com o nome
+(NodeInfo). O FieldDeck faz o mesmo:
+
+- No primeiro arranque cria o par de chaves e guarda-o na memória do T-Deck.
+  Trocar de app no Launcher ou repor os valores por defeito não muda as chaves.
+- Uma direta só sai **cifrada com a chave do destino**. Se ainda não a conhecer,
+  a mensagem fica marcada *falhou: sem a chave do destino* e o T-Deck pede-lhe
+  a NodeInfo. Tente outra vez daí a pouco. Os nós Meshtastic oficiais fazem o mesmo.
+- No cabeçalho da conversa aparece **cifrada (PKI)** com um cadeado. No
+  pormenor do nó (*Nós* › clique) aparece `PKI`, `sem chave` ou, a vermelho,
+  `chave mudou!`.
+- **Chave mudou!** quer dizer que o nó anunciou uma chave diferente da que o
+  T-Deck guardou. Pode ser um nó reinstalado ou alguém a fazer-se passar por
+  ele. O T-Deck continua com a chave antiga. Se souber que o nó foi
+  reinstalado, use **Repor chave** (`k` duas vezes) e o T-Deck aprende a nova.
+- Em **Configuração › Segurança** vê o estado e a sua chave pública. Também
+  pode **exportar** as chaves para `keys.txt` no cartão, como cópia de
+  segurança. Guarde esse ficheiro noutro sítio e apague-o do cartão, porque a
+  chave privada é a identidade do nó. Pode também **importar** uma chave
+  privada (por exemplo, a que a app Meshtastic mostrava quando o T-Deck tinha
+  o firmware oficial) ou **gerar chaves novas**.
+- Com **Radioamador (DMs sem cifra)** ligado não há cifra, porque a lei não a
+  permite a radioamadores. As diretas vão pela chave do canal.
+
+> **Se o T-Deck já teve o firmware Meshtastic oficial**, os outros nós podem
+> ainda guardar a chave antiga deste nó (o número do nó é o mesmo). Nesses
+> nós, apague o T-Deck da lista de nós (ou importe no T-Deck a chave privada
+> antiga). Depois disso aprendem a chave nova.
 
 ## Como fazer
 
@@ -56,17 +109,24 @@ clique; o que escrever a seguir vai como resposta a ela.
 
 **Mensagem direta:** em *Nós*, escolha o nó e carregue em `d`.
 
+**Apagar conversas:** na lista de *Mensagens*, escolha a conversa e carregue
+em `d` duas vezes. Numa direta, a conversa desaparece. Num canal, só se limpa o
+histórico e o canal fica. Para apagar todas as diretas de uma vez, use
+**Configuração › Ações › Apagar todas as diretas**, carregando duas vezes em OK.
+
 **Acções sobre um nó** (em *Nós*, com o nó escolhido):
 
 | Tecla | |
 |---|---|
-| `s` | mudar a ordenação (recentes, sinal, distância, nome) |
+| `b` | procurar um nó pelo nome ou pelo ID (Enter fecha a pesquisa; Backspace na lista tira o filtro) |
+| `s` | mudar a ordenação: recentes, sinal, distância, nome, **só RF** (ouvidos por rádio) e **só MQTT** |
 | `f` | marcar como favorito ★ |
 | `d` | mensagem direta |
 | `t` | traceroute |
 | `n` | navegar até ele |
 | `m` | mostrá-lo no mapa |
 | `p` / `i` | pedir a posição / pedir as informações do nó |
+| `k` (duas vezes) | repor a chave PKI guardada desse nó |
 
 **Ir ter com alguém:** escolha o nó e carregue em `n`. A *Navegação* mostra a
 distância e uma seta. Em movimento, o cimo da bússola é a direção em que
@@ -96,7 +156,8 @@ Na pasta `/fielddeck/meshtastic/` do cartão:
   idades continuam certas ("há 2 h" passa a "há 3 h" depois de uma hora
   desligado);
 - `packets.csv`: o registo do Sniffer;
-- `channels.txt`: o URL de canais a importar.
+- `channels.txt`: os canais a importar (URLs ou linhas `Nome;PSK`);
+- `keys.txt`: só existe se exportar as chaves (apague-o depois de o guardar).
 
 Desligar no interruptor perde, no máximo, os últimos segundos de mensagens e
 os últimos 5 minutos de nós. Sem cartão, nada fica guardado depois de desligar.
@@ -108,4 +169,11 @@ os últimos 5 minutos de nós. Sem cartão, nada fica guardado depois de desliga
 | `Teclado não responde` | desligue e volte a ligar; o teclado demora a arrancar |
 | `Sem cartão SD` | confirme que o cartão está em FAT32 e até 32 GB |
 | `LoRa ERRO …` | o rádio não respondeu; confirme a antena e reinicie |
+
+| Nas mensagens | O que fazer |
+|---|---|
+| *falhou: sem a chave do destino* | o T-Deck pediu a NodeInfo; espere um pouco e envie outra vez |
+| *falhou: não tem a nossa chave* | o outro nó não conhece a chave do T-Deck; o T-Deck mandou-lhe a NodeInfo, tente outra vez |
+| no outro nó aparece um erro de PKI | esse nó guardou uma chave antiga do T-Deck: apague o T-Deck da lista de nós dele |
+| *chave mudou!* | ver *Mensagens diretas cifradas*, acima |
 | nenhum nó aparece | confirme a região, o preset e os canais; saia para o exterior |

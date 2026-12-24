@@ -52,7 +52,8 @@ a salta.
 
 | Tecla | O que faz |
 |---|---|
-| trackball ← → | separador anterior ou seguinte; nas definições muda o valor |
+| trackball ← → | separador anterior ou seguinte (pára no primeiro e no último). Enquanto rola para cima ou para baixo, os pequenos toques para o lado são ignorados |
+| clique num valor das definições | entra no **ajuste**: o campo fica azul, ← → mudam o valor e outro clique confirma (↑ ↓ ou Backspace também saem). Assim um toque sem querer no trackball nunca muda nada |
 | trackball ↑ ↓ | escolher na lista ou deslocar |
 | clique no trackball | abrir, confirmar |
 | Enter | enviar ou confirmar |
@@ -66,7 +67,7 @@ a salta.
 |---|---|
 | tocar no título | grelha com todos os separadores |
 | `‹` antes do título | voltar atrás |
-| deslizar para o lado | separador seguinte ou anterior |
+| deslizar para o lado | separador seguinte ou anterior. No mapa, o dedo desloca o mapa: para mudar de separador, deslize a partir da barra de cima, da de baixo ou da beira do ecrã |
 | arrastar para cima ou para baixo | percorrer a lista |
 | tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
 | no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |

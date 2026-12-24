@@ -40,6 +40,10 @@ void writeUser(pb::Writer& w, const ::Node& n) {
   snprintf(u.shortName, sizeof(u.shortName), "%s", n.shortName);
   u.hwModel = n.hwModel;
   u.role = n.role;
+  if (n.hasPublicKey) {  // a app mostra o cadeado e verifica as chaves
+    memcpy(u.publicKey, n.publicKey, 32);
+    u.publicKeyLen = 32;
+  }
   uint8_t tmp[128];
   size_t len = encodeUser(u, tmp, sizeof(tmp));
   w.bytes(2, tmp, len);
@@ -90,7 +94,7 @@ void writeChannel(pb::Writer& w, int idx) {
 }
 
 // Config.<tipo> (índice = AdminMessage.ConfigType).
-void writeConfig(pb::Writer& w, int type, uint32_t pin) {
+void writeConfig(pb::Writer& w, int type, uint32_t pin, const Mesh& mesh_) {
   const Config& c = config::get();
   switch (type) {
     case 0:  // device
@@ -109,7 +113,9 @@ void writeConfig(pb::Writer& w, int type, uint32_t pin) {
       break;
     case 2: sub(w, 3, [](pb::Writer&) {}); break;  // power
     case 3: sub(w, 4, [](pb::Writer&) {}); break;  // network (o T-Deck não usa Wi-Fi)
-    case 4: sub(w, 5, [](pb::Writer&) {}); break;  // display
+    case 4:  // display: screen_on_secs
+      sub(w, 5, [&](pb::Writer& s) { if (c.screenOffS) s.u32(1, c.screenOffS); });
+      break;
     case 5:  // lora
       sub(w, 6, [&](pb::Writer& s) {
         s.boolean(1, true);  // use_preset
@@ -120,6 +126,8 @@ void writeConfig(pb::Writer& w, int type, uint32_t pin) {
         s.i32(10, c.txPower);
         if (c.slot) s.u32(11, c.slot);
         s.boolean(13, c.rxBoostedGain);
+        if (c.ignoreMqtt) s.boolean(104, true);
+        if (c.okToMqtt) s.boolean(105, true);
       });
       break;
     case 6:  // bluetooth: PIN fixo, mostrado no ecrã do T-Deck
@@ -129,11 +137,27 @@ void writeConfig(pb::Writer& w, int type, uint32_t pin) {
         s.u32(3, pin);
       });
       break;
-    case 7:  // security
-      sub(w, 8, [](pb::Writer& s) { s.boolean(5, true); });
+    case 7:  // security: o par de chaves PKI (a app permite copiá-lo para guardar)
+      sub(w, 8, [&](pb::Writer& s) {
+        if (mesh_.hasKey()) {
+          s.bytes(1, mesh_.publicKey(), 32);
+          s.bytes(2, mesh_.privateKey(), 32);
+        }
+        s.boolean(5, true);
+      });
       break;
     default: break;
   }
+}
+
+// ModuleConfig.<tipo>: só a telemetria tem algo nosso (o intervalo); o resto vai vazio.
+void writeModuleConfig(pb::Writer& w, int type) {
+  const Config& c = config::get();
+  if (type == 5) {  // telemetry
+    sub(w, 6, [&](pb::Writer& s) { if (c.telemetryMin) s.u32(1, c.telemetryMin * 60u); });
+    return;
+  }
+  w.bytes(uint32_t(type) + 1, "", 0);
 }
 
 void writeMetadata(pb::Writer& w, const char* fw) {
@@ -169,8 +193,9 @@ void PhoneApi::push(const uint8_t* buf, size_t len) {
 }
 
 void PhoneApi::queuePacket(uint32_t from, uint32_t to, int ch, const Data& d, uint32_t id, float snr, int16_t rssi,
-                           uint8_t hopLimit, uint8_t hopStart, bool wantAck, bool viaMqtt, uint8_t relay) {
-  uint8_t body[340];
+                           uint8_t hopLimit, uint8_t hopStart, bool wantAck, bool viaMqtt, uint8_t relay,
+                           const uint8_t* pkiKey) {
+  uint8_t body[380];
   pb::Writer p(body, sizeof(body));
   p.fixed32(1, from);
   p.fixed32(2, to);
@@ -186,9 +211,13 @@ void PhoneApi::queuePacket(uint32_t from, uint32_t to, int ch, const Data& d, ui
   if (rssi) p.i32(12, rssi);
   if (viaMqtt) p.boolean(14, true);
   if (hopStart) p.u32(15, hopStart);
+  if (pkiKey) {  // public_key do emissor + pki_encrypted
+    p.bytes(16, pkiKey, 32);
+    p.boolean(17, true);
+  }
   if (relay) p.u32(19, relay);
   if (!p.ok()) return;
-  uint8_t out[360];
+  uint8_t out[400];
   pb::Writer w(out, sizeof(out));
   w.u32(1, nextId_++);
   w.bytes(2, body, p.size());
@@ -230,11 +259,13 @@ void PhoneApi::untrack(uint32_t id) {
 }
 
 // ── MeshObserver ────────────────────────────────────────────────────────────
-void PhoneApi::onPacket(const Header& h, const Data& d, int chIdx, float snr, int16_t rssi) {
+void PhoneApi::onPacket(const Header& h, const Data& d, int chIdx, float snr, int16_t rssi, bool pki) {
   if (state_ == IDLE) return;
   // ACK/NAK de um pacote da app: já não é preciso dar o resultado nós.
   if (d.portnum == PORT_ROUTING && d.requestId) untrack(d.requestId);
-  queuePacket(h.from, h.to, chIdx, d, h.id, snr, rssi, h.hopLimit, h.hopStart, h.wantAck, h.viaMqtt, h.relayNode);
+  const ::Node* n = pki ? nodes_.get(h.from) : nullptr;
+  queuePacket(h.from, h.to, chIdx, d, h.id, snr, rssi, h.hopLimit, h.hopStart, h.wantAck, h.viaMqtt, h.relayNode,
+              n && n->hasPublicKey ? n->publicKey : nullptr);
 }
 
 void PhoneApi::onLocalText(uint32_t id, uint32_t to, int chIdx, const Data& d) {
@@ -293,9 +324,9 @@ void PhoneApi::handlePacket(const uint8_t* p, size_t n) {
     }
   }
   if (!id) id = platform::random32() | 1;
-  if (!haveData) {  // cifrado pela app (PKI) ou inválido: não sabemos enviar
+  if (!haveData) {  // já cifrado pela app ou inválido: não sabemos enviar
     queueQueueStatus(id, false);
-    queueRouting(id, mesh_.localNum(), 8);  // NO_CHANNEL
+    queueRouting(id, mesh_.localNum(), 6);  // NO_CHANNEL
     return;
   }
   const uint32_t me = mesh_.localNum();
@@ -308,7 +339,9 @@ void PhoneApi::handlePacket(const uint8_t* p, size_t n) {
   const bool ok = mesh_.sendFromApp(to, int(ch), d, wantAck, id, uint8_t(hopLimit));
   queueQueueStatus(id, ok);
   if (!ok) {
-    queueRouting(id, me, 3);  // TOO_LARGE / fila cheia
+    // 39 = sem a chave pública do destino, 7 = grande demais; senão fila cheia.
+    const uint8_t e = mesh_.lastSendError();
+    queueRouting(id, me, e ? e : 3);
   } else if (wantAck) {
     for (uint32_t& t : tracked_)
       if (!t) { t = id; break; }
@@ -349,12 +382,12 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
       }
       case 5:  // get_config_request
         if (f.v < CONFIG_TYPES) {
-          sub(w, 6, [&](pb::Writer& s) { writeConfig(s, int(f.v), pin); });
+          sub(w, 6, [&](pb::Writer& s) { writeConfig(s, int(f.v), pin, mesh_); });
           reply = true;
         }
         break;
       case 7:  // get_module_config_request: módulos todos desligados
-        sub(w, 8, [&](pb::Writer& s) { s.bytes(uint32_t(f.v) + 1, "", 0); });
+        if (f.v < MODULE_TYPES) sub(w, 8, [&](pb::Writer& s) { writeModuleConfig(s, int(f.v)); });
         reply = true;
         break;
       case 12:  // get_device_metadata_request
@@ -425,11 +458,20 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
               if (sf.num == 1) c.positionMin = uint16_t(sf.v / 60);
               else if (sf.num == 13) c.gpsEnabled = sf.v == 1;
             }
+          } else if (cf.num == 5) {  // display
+            c.screenOffS = 0;
+            while (sr.next(sf))
+              if (sf.num == 1) c.screenOffS = uint16_t(sf.v > 3600 ? 3600 : sf.v);
+          } else if (cf.num == 8) {  // security: só a chave privada (restaurar a identidade)
+            while (sr.next(sf))
+              if (sf.num == 2 && sf.wt == pb::LEN && sf.n == 32 && hooks_.setPrivateKey) hooks_.setPrivateKey(sf.p);
+            continue;  // não mexe nas outras definições
           } else if (cf.num == 6) {  // lora (os ausentes valem 0, como no proto3)
             Config t = c;
             t.preset = 0;
             t.slot = 0;
             t.rxBoostedGain = false;
+            t.ignoreMqtt = t.okToMqtt = false;
             while (sr.next(sf)) {
               if (sf.num == 2 && presetByCode(uint8_t(sf.v))) t.preset = uint8_t(sf.v);
               else if (sf.num == 7 && regionByCode(uint8_t(sf.v))) t.region = uint8_t(sf.v);
@@ -437,9 +479,26 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
               else if (sf.num == 10) { int32_t pw = sf.i32(); t.txPower = int8_t(pw <= 0 ? 22 : pw > 22 ? 22 : pw); }
               else if (sf.num == 11) t.slot = uint16_t(sf.v);
               else if (sf.num == 13) t.rxBoostedGain = sf.v != 0;
+              else if (sf.num == 104) t.ignoreMqtt = sf.v != 0;
+              else if (sf.num == 105) t.okToMqtt = sf.v != 0;
             }
             c = t;
           }
+          changed = true;
+        }
+        break;
+      }
+      case 35: {  // set_module_config: o intervalo da telemetria
+        if (f.wt != pb::LEN) break;
+        pb::Reader mr(f.p, f.n);
+        pb::Field mf;
+        while (mr.next(mf)) {
+          if (mf.num != 6 || mf.wt != pb::LEN) continue;
+          pb::Reader tr(mf.p, mf.n);
+          pb::Field tf;
+          c.telemetryMin = 0;
+          while (tr.next(tf))
+            if (tf.num == 1) c.telemetryMin = uint16_t(tf.v / 60 > 1440 ? 1440 : tf.v / 60);
           changed = true;
         }
         break;
@@ -449,12 +508,11 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
       case 43:  // set_time_only
         if (hooks_.setTime && f.u32() > 1700000000) hooks_.setTime(f.u32());
         break;
+      // begin/commit_edit_settings: o firmware só adia a gravação. Aplicamos
+      // logo cada alteração (uma app que abra a edição e nunca a feche não
+      // pode deixar o T-Deck com as definições por aplicar).
       case 64: editing_ = true; break;
-      case 65:
-        editing_ = false;
-        changed = dirty_;
-        dirty_ = false;
-        break;
+      case 65: editing_ = false; break;
       case 97:  // reboot_seconds
         if (hooks_.reboot && f.i32() >= 0) hooks_.reboot();
         break;
@@ -462,9 +520,9 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
     }
   }
   if (changed) {
-    if (editing_) dirty_ = true;
-    else if (hooks_.applyConfig) hooks_.applyConfig();
+    if (hooks_.applyConfig) hooks_.applyConfig();
     else { config::save(); mesh_.applyConfig(); }
+    if (hooks_.changedByApp) hooks_.changedByApp();
   }
   if (!reply) return;
   w.bytes(101, passkey_, sizeof(passkey_));
@@ -521,7 +579,7 @@ size_t PhoneApi::nextConfigItem(uint8_t* out, size_t cap) {
         return w.size();
       case CONFIG:
         if (index_ >= CONFIG_TYPES) { state_ = MODULECONFIG; index_ = 0; continue; }
-        sub(w, 5, [&](pb::Writer& s) { writeConfig(s, index_, pin); });
+        sub(w, 5, [&](pb::Writer& s) { writeConfig(s, index_, pin, mesh_); });
         index_++;
         return w.size();
       case MODULECONFIG:
@@ -530,7 +588,7 @@ size_t PhoneApi::nextConfigItem(uint8_t* out, size_t cap) {
           index_ = 0;
           continue;
         }
-        sub(w, 9, [&](pb::Writer& s) { s.bytes(uint32_t(index_) + 1, "", 0); });
+        sub(w, 9, [&](pb::Writer& s) { writeModuleConfig(s, index_); });
         index_++;
         return w.size();
       case OTHER_NODEINFOS:

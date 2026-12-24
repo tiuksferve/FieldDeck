@@ -2082,6 +2082,7 @@ static void handleConfig(const InputEvent& ev) {
     else if (ev.kind == IN_CLICK) cycleAccent(editBuf, sizeof(editBuf));
     return;
   }
+  { FieldView af; cfgGet(cfgSel, af); if (adjustFilter(ev, af.type)) return; }
   FieldView fv;
   auto step = [&](int dir) {
     int k = cfgSel;
@@ -2182,8 +2183,8 @@ static void handleConfig(const InputEvent& ev) {
 static void drawConfig() {
   drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
   drawHint(editing ? L("Enter|confirmar;Del|apagar;OK|acento", "Enter|confirm;Del|delete;OK|accent")
-                   : L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|editar/executar;fica guardado logo",
-                       "\xE2\x86\x90\xE2\x86\x92|change;OK|edit/run;saved at once"));
+           : adjusting ? L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|confirmar", "\xE2\x86\x90\xE2\x86\x92|change;OK|done")
+           : L("OK|mudar/editar;fica guardado logo", "OK|change/edit;saved at once"));
 }
 
 // ── ciclo ───────────────────────────────────────────────────────────────────
@@ -2202,16 +2203,13 @@ static bool arrowsChangeValues() {
     case T_LOG: return !logList && !logDetail && (logSel == LF_MODE || logSel == LF_FREQ);
     case T_RPT: return rptDetail;
     case T_TOOLS: return tool >= 0;
-    case T_CONFIG: {
-      FieldView fv;
-      cfgGet(cfgSel, fv);
-      return fv.type == FT_NUM || fv.type == FT_ENUM;
-    }
+    case T_CONFIG: return adjusting || touchAdjust;  // só depois de OK (modo de ajuste)
     default: return false;
   }
 }
 
 static void setTab(int t) {
+  adjusting = false;
   tab = Tab(t);
   satDetail = rptDetail = logDetail = false;
   targetEdit = false;
@@ -2220,6 +2218,7 @@ static void setTab(int t) {
 }
 
 static void goBack() {
+  if (adjusting) { adjusting = false; dirty = true; return; }
   if (editing) editing = false;
   else if (targetEdit) targetEdit = false;
   else if (tab == T_SAT) satDetail = false;
@@ -2241,7 +2240,8 @@ void handle(const InputEvent& ev) {
   dirty = true;
   tabGrid = false;
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues()) {
-    setTab((tab + (ev.kind == IN_RIGHT ? 1 : -1) + T_COUNT) % T_COUNT);
+    const int nt = tab + (ev.kind == IN_RIGHT ? 1 : -1);  // sem dar a volta: pára no primeiro e no último
+    if (nt >= 0 && nt < T_COUNT) setTab(nt);
     return;
   }
   if (ev.kind == IN_KEY && ev.key >= '1' && ev.key <= '8' && !textEntryActive() &&

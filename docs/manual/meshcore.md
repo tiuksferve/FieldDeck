@@ -50,7 +50,7 @@ forma, por isso a interface também:
 
 ## Como fazer
 
-**Contactos:** `T` filtra por tipo, `S` muda a ordenação e `A` envia o seu
+**Contactos:** `B` procura pelo nome ou pelo início da chave, `T` filtra por tipo, `S` muda a ordenação e `A` envia o seu
 advert. No contacto escolhido pode marcá-lo como favorito, repor o caminho
 (volta a procurar por inundação) ou removê-lo. O caminho aparece como
 "inundação", "direto" ou a lista de repetidores (por exemplo `Mons › Sint`).
@@ -64,6 +64,9 @@ inundação. Se nenhuma resultar, fica *sem ACK*.
 
 - canais `#hashtag`: a chave sai do nome, por isso quem souber o nome entra;
 - canais privados, com chave aleatória, para partilhar só com quem quiser.
+
+Em **Configuração › Canais**, clique num canal para escrever o nome (começado
+por `#` para um canal hashtag). A tecla **Espaço** liga e desliga o canal.
 
 Num canal não há confirmação. O T-Deck conta quantos repetidores ecoaram a
 mensagem.

@@ -45,6 +45,8 @@ static uint32_t focusKey = 0;  // contacto escolhido: navegação, mapa, repetid
 static int conSel = 0, conTop = 0;
 static uint8_t conFilter = 0;  // 0 todos, 1 chat, 2 repetidores, 3 rooms
 static uint8_t conSort = 0;    // 0 recentes, 1 nome, 2 distância
+static char conSearch[24] = "";  // pesquisa nos contactos (B): nome ou início da chave
+static bool conSearching = false;
 static bool conDetail = false;
 static int conMenuSel = 0;
 static uint32_t conOrder[MAX_CONTACTS];
@@ -245,6 +247,14 @@ static void refreshContacts() {
     if (conFilter == 1 && c.type != ADV_TYPE_CHAT) continue;
     if (conFilter == 2 && c.type != ADV_TYPE_REPEATER) continue;
     if (conFilter == 3 && c.type != ADV_TYPE_ROOM) continue;
+    if (conSearch[0]) {
+      char hex[9];
+      snprintf(hex, sizeof(hex), "%02x%02x%02x%02x", c.id.pub_key[0], c.id.pub_key[1], c.id.pub_key[2], c.id.pub_key[3]);
+      bool hit = false;
+      for (const char* p = c.name; *p && !hit; p++) hit = strncasecmp(p, conSearch, strlen(conSearch)) == 0;
+      if (!hit) hit = strncasecmp(hex, conSearch, strlen(conSearch)) == 0;
+      if (!hit) continue;
+    }
     cs[n++] = c;
   }
   auto less = [&](const ContactInfo& a, const ContactInfo& b) {
@@ -413,12 +423,25 @@ static void drawContacts() {
     rpt += c.type == ADV_TYPE_REPEATER;
     rooms += c.type == ADV_TYPE_ROOM;
   }
-  snprintf(buf, sizeof(buf), "%d %s", NODE.contactCount(), L("contactos", "contacts"));
-  txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
-  int sx = 8 + txtW(buf, F_BOLD) + 6;
-  snprintf(buf, sizeof(buf), "\xC2\xB7 %d rpt \xC2\xB7 %d room", rpt, rooms);
-  txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
   int pw = txtW(sortName(), F_SMALL) + 12;
+  if (conSearching || conSearch[0]) {
+    const int fw0 = txtW(filterName(), F_SMALL) + 12;
+    const int bw = W - 8 - pw - 5 - fw0 - 8 - 6;
+    cv.fillRoundRect(6, TOP + 1, bw, 17, 6, conSearching ? C_BLUE_D : C_PANEL);
+    if (conSearching) cv.drawRoundRect(6, TOP + 1, bw, 17, 6, C_BLUE);
+    snprintf(buf, sizeof(buf), "%s: %s", L("Procurar", "Search"), conSearch);
+    fit(buf, bw - 30, f, sizeof(f), F_SMALL);
+    txt(12, TOP + 10, f, C_TEXT, F_SMALL, textdatum_t::middle_left);
+    if (conSearching) cv.fillRect(12 + txtW(f, F_SMALL) + 1, TOP + 4, 2, 11, C_ACCENT);
+    snprintf(buf, sizeof(buf), "%d", conN);
+    txt(6 + bw - 6, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+  } else {
+    snprintf(buf, sizeof(buf), "%d %s", NODE.contactCount(), L("contactos", "contacts"));
+    txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    int sx = 8 + txtW(buf, F_BOLD) + 6;
+    snprintf(buf, sizeof(buf), "\xC2\xB7 %d rpt \xC2\xB7 %d room", rpt, rooms);
+    txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+  }
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
   int fw = txtW(filterName(), F_SMALL) + 12;
   pill(W - 8 - pw - 5 - fw, TOP + 3, filterName(), C_MC, C_BLUE_D);
@@ -492,7 +515,8 @@ static void drawContacts() {
     if (!sel && !nextSel && i + 1 < visible && conTop + i + 1 < conN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
   }
   scrollbar(conTop, visible, conN, y0, BOTTOM);
-  drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;T|tipo;S|ordenar;D|DM;A|anunciar", "OK|actions;T|type;S|sort;D|DM;A|advert"));
+  if (conSearching) drawHint(L("escreva|nome ou chave;Enter|ver;Del|apagar", "type|name or key;Enter|done;Del|delete"));
+  else drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;B|procurar;T|tipo;S|ordenar;D|DM", "OK|actions;B|search;T|type;S|sort;D|DM"));
 }
 
 static void handleContacts(const InputEvent& ev) {
@@ -503,6 +527,26 @@ static void handleContacts(const InputEvent& ev) {
     else if (ev.kind == IN_DOWN) conMenuSel = (conMenuSel + 1) % CON_MENU_N;
     else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && c) contactAction(conMenuSel, *c);
     else if (ev.kind == IN_KEY && ev.key == 0x08) conDetail = false;
+    return;
+  }
+  if (conSearching) {
+    if (ev.kind == IN_CLICK || (ev.kind == IN_KEY && (ev.key == '\r' || ev.key == 0x1B))) conSearching = false;
+    else if (ev.kind == IN_KEY && ev.key == 0x08) {
+      if (conSearch[0]) backspaceUtf8(conSearch);
+      else conSearching = false;
+    } else if (ev.kind == IN_KEY) appendKey(conSearch, sizeof(conSearch), ev.key, sizeof(conSearch) - 1);
+    else if (ev.kind == IN_UP && conSel > 0) conSel--;
+    else if (ev.kind == IN_DOWN && conSel + 1 < conN) conSel++;
+    conSel = conSel < 0 ? 0 : conSel;
+    return;
+  }
+  if (ev.kind == IN_KEY && (ev.key == 'b' || ev.key == 'B' || ev.key == '/')) {
+    conSearching = true;
+    conSel = conTop = 0;
+    return;
+  }
+  if (ev.kind == IN_KEY && ev.key == 0x08 && conSearch[0]) {
+    conSearch[0] = 0;
     return;
   }
   if (ev.kind == IN_UP && conSel > 0) conSel--;
@@ -1719,6 +1763,7 @@ static void handleConfig(const InputEvent& ev) {
     else if (ev.kind == IN_CLICK) cycleAccent(editBuf, sizeof(editBuf));
     return;
   }
+  { FieldView af; cfgGet(cfgSel, af); if (adjustFilter(ev, af.type)) return; }
   FieldView fv;
   auto step = [&](int dir) {
     int s = cfgSel;
@@ -1881,7 +1926,7 @@ static void handleConfig(const InputEvent& ev) {
       if (!isChField(cfgSel)) { changed = false; break; }
       {
         mc::ChannelCfg& ch = c.channel[chOf(cfgSel)];
-        if (!chKeyRow(cfgSel) && !click) {  // ← → liga e desliga
+        if (!chKeyRow(cfgSel) && ev.kind == IN_KEY && ev.key == ' ') {  // Espaço liga e desliga
           if (ch.name[0]) ch.enabled = !ch.enabled;
           break;
         }
@@ -1900,19 +1945,23 @@ static void handleConfig(const InputEvent& ev) {
 static void drawConfig() {
   drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
   drawHint(editing ? L("Enter|confirmar;Del|apagar;OK|acento", "Enter|confirm;Del|delete;OK|accent")
-                   : L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|editar;no fim: Guardar e aplicar",
-                       "\xE2\x86\x90\xE2\x86\x92|change;OK|edit;then Save & apply"));
+           : adjusting ? L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|confirmar", "\xE2\x86\x90\xE2\x86\x92|change;OK|done")
+           : L("OK|mudar/editar;Espa\xC3\xA7o|liga canal;no fim: Guardar",
+                           "OK|change/edit;Space|channel on/off;then Save"));
 }
 
 // ── ciclo ───────────────────────────────────────────────────────────────────
-static bool textEntryActive() { return editing || pwEditing || (tab == T_MSGS && inChat); }
+static bool textEntryActive() {
+  return editing || pwEditing || (tab == T_MSGS && inChat) || (tab == T_CONTACTS && conSearching);
+}
 
 static bool arrowsChangeValues() {
   if (editing) return true;
   if (tab == T_CONFIG) {
     FieldView fv;
     cfgGet(cfgSel, fv);
-    return fv.type == FT_NUM || fv.type == FT_ENUM || (isChField(cfgSel) && !chKeyRow(cfgSel));
+    (void)fv;
+    return adjusting || touchAdjust;  // só depois de OK (modo de ajuste)
   }
   return false;
 }
@@ -1931,12 +1980,14 @@ void handle(const InputEvent& ev) {
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !pwEditing &&
       !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;
-    tab = Tab((tab + d + T_COUNT) % T_COUNT);
+    if (tab + d < 0 || tab + d >= T_COUNT) return;  // sem dar a volta: pára no primeiro e no último
+    tab = Tab(tab + d);
     conDetail = snifDetail = false;
     return;
   }
   if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key <= '8') {
     tab = Tab(ev.key - '1');
+    adjusting = false;
     conDetail = snifDetail = false;
     return;
   }
@@ -1955,14 +2006,17 @@ void handle(const InputEvent& ev) {
 
 // ── toque ───────────────────────────────────────────────────────────────────
 static void setTab(int t) {
+  adjusting = false;
   tab = Tab(t);
   conDetail = snifDetail = false;
   dirty = true;
 }
 
 static void goBack() {
+  if (adjusting) { adjusting = false; dirty = true; return; }
   if (editing) editing = false;
   else if (pwEditing) { pwEditing = false; memset(password, 0, sizeof(password)); }
+  else if (tab == T_CONTACTS && conSearching) conSearching = false;
   else if (tab == T_CONTACTS) conDetail = false;
   else if (tab == T_MSGS) { inChat = false; msgSel = -1; }
   else if (tab == T_REPEATERS) rptDetail = false;

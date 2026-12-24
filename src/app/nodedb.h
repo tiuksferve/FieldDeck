@@ -49,6 +49,11 @@ struct Node {
   SignalSample signal[SIGNAL_SAMPLES];  // pacotes directos (0 saltos, RF)
   uint8_t signalHead = 0;
 
+  // Chave pública Curve25519 (PKI). No fim da estrutura para os ficheiros
+  // antigos (versão 1) se lerem como prefixo.
+  uint8_t publicKey[32] = {0};
+  bool keyMismatch = false;  // anunciou outra chave: fica a primeira (como o firmware)
+
   double lat() const { return latI * 1e-7; }
   double lon() const { return lonI * 1e-7; }
   // Nome para mostrar: curto, longo ou o fim do ID.
@@ -85,6 +90,8 @@ class NodeDB {
   void heard(Node& n, uint32_t nowMs, uint32_t epoch, float snr, int16_t rssi, int hops, bool viaMqtt,
              uint16_t port, uint32_t packetId);
   void setUser(Node& n, const mesh::User& u);
+  // Esquece a chave guardada: a próxima NodeInfo do nó traz a nova.
+  void resetKey(Node& n);
   void setPosition(Node& n, const mesh::Position& p, uint32_t nowMs);
   void setTelemetry(Node& n, const mesh::Telemetry& t, uint32_t nowMs);
 
@@ -93,9 +100,13 @@ class NodeDB {
   size_t heardWithin(uint32_t nowMs, uint32_t windowMs, bool directOnly = false) const;
 
   // Ordem de mostrar: favoritos, depois ouvido há menos tempo.
-  enum Sort : uint8_t { BY_LAST_HEARD, BY_SNR, BY_DISTANCE, BY_NAME };
+  // ONLY_RF / ONLY_MQTT: só os ouvidos por rádio / via MQTT, por ouvido há menos tempo.
+  enum Sort : uint8_t { BY_LAST_HEARD, BY_SNR, BY_DISTANCE, BY_NAME, ONLY_RF, ONLY_MQTT, SORT_COUNT };
+  // search: só os que têm o texto no nome longo, no curto ou no ID (sem
+  // distinguir maiúsculas); nullptr ou "" = todos.
   size_t sorted(uint16_t* out, size_t cap, Sort by, bool (*isFav)(uint32_t), double myLat, double myLon,
-                bool hasMyPos) const;
+                bool hasMyPos, const char* search = nullptr) const;
+  static bool matches(const Node& n, const char* search);
 
  private:
   Node nodes_[MAX_NODES];

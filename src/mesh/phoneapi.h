@@ -19,6 +19,8 @@ struct PhoneHooks {
   void (*reboot)() = nullptr;
   void (*setTime)(uint32_t epoch) = nullptr;
   uint32_t (*blePin)() = nullptr;
+  bool (*setPrivateKey)(const uint8_t key[32]) = nullptr;  // guarda na NVS e aplica
+  void (*changedByApp)() = nullptr;    // a app mudou definições: avisar no ecrã
   const char* firmwareVersion = "2.7.0.fielddeck";
 };
 
@@ -38,7 +40,7 @@ class PhoneApi : public MeshObserver {
   bool configured() const { return state_ == SEND_PACKETS; }
 
   // MeshObserver
-  void onPacket(const mesh::Header& h, const mesh::Data& d, int chIdx, float snr, int16_t rssi) override;
+  void onPacket(const mesh::Header& h, const mesh::Data& d, int chIdx, float snr, int16_t rssi, bool pki) override;
   void onLocalText(uint32_t id, uint32_t to, int chIdx, const mesh::Data& d) override;
   void onSendResult(uint32_t id, uint32_t to, uint8_t error, bool implicit) override;
 
@@ -57,7 +59,8 @@ class PhoneApi : public MeshObserver {
   void handlePacket(const uint8_t* p, size_t n);
   void handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool wantResponse);
   void queuePacket(uint32_t from, uint32_t to, int ch, const mesh::Data& d, uint32_t id, float snr, int16_t rssi,
-                   uint8_t hopLimit, uint8_t hopStart, bool wantAck, bool viaMqtt, uint8_t relay);
+                   uint8_t hopLimit, uint8_t hopStart, bool wantAck, bool viaMqtt, uint8_t relay,
+                   const uint8_t* pkiKey = nullptr);
   void queueRouting(uint32_t requestId, uint32_t from, uint8_t error);
   void queueQueueStatus(uint32_t id, bool ok);
   void push(const uint8_t* buf, size_t len);

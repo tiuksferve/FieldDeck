@@ -33,6 +33,8 @@ static uint32_t focusNode = 0;  // nó escolhido: navegação, traceroute, mapa
 static int nodeSel = 0, nodeTop = 0;
 static NodeDB::Sort nodeSort = NodeDB::BY_LAST_HEARD;
 static bool nodeDetail = false;
+static char nodeSearch[24] = "";  // pesquisa nos nós (B): filtra pelo nome ou ID
+static bool nodeSearching = false;
 static int nodeMenuSel = 0;
 static uint16_t nodeOrder[MAX_NODES];
 static size_t nodeOrderN = 0;
@@ -149,13 +151,15 @@ static const char* sortName() {
     case NodeDB::BY_SNR: return "SNR";
     case NodeDB::BY_DISTANCE: return L("Dist\xC3\xA2ncia", "Distance");
     case NodeDB::BY_NAME: return L("Nome", "Name");
+    case NodeDB::ONLY_RF: return L("S\xC3\xB3 RF", "RF only");
+    case NodeDB::ONLY_MQTT: return L("S\xC3\xB3 MQTT", "MQTT only");
     default: return L("Recentes", "Recent");
   }
 }
 
 static void refreshNodeOrder() {
   const GpsState& g = gps::state();
-  nodeOrderN = D.nodes->sorted(nodeOrder, MAX_NODES, nodeSort, isFav, g.lat, g.lon, g.fix);
+  nodeOrderN = D.nodes->sorted(nodeOrder, MAX_NODES, nodeSort, isFav, g.lat, g.lon, g.fix, nodeSearch);
   if (nodeSel >= int(nodeOrderN)) nodeSel = nodeOrderN ? int(nodeOrderN) - 1 : 0;
 }
 
@@ -165,10 +169,25 @@ static const Node* selectedNode() {
 }
 
 static const char* const NODE_MENU_PT[] = {"Mensagem", "Traceroute", "Navegar", "No mapa",
-                                          "Pedir posi\xC3\xA7\xC3\xA3o", "Pedir NodeInfo", "Favorito"};
+                                          "Pedir posi\xC3\xA7\xC3\xA3o", "Pedir NodeInfo", "Favorito", "Repor chave"};
 static const char* const NODE_MENU_EN[] = {"Message", "Traceroute", "Navigate", "On map",
-                                          "Request position", "Request NodeInfo", "Favourite"};
-static constexpr int NODE_MENU_N = 7;
+                                          "Request position", "Request NodeInfo", "Favourite", "Reset key"};
+static constexpr int NODE_MENU_N = 8;
+
+// Confirmação de acções destrutivas: a mesma tecla duas vezes em 3 s.
+static int confirmWhat = 0;
+static uint32_t confirmUntil = 0;
+static bool confirmed(int what, const char* ask) {
+  const uint32_t now = millis();
+  if (confirmWhat == what && int32_t(confirmUntil - now) > 0) {
+    confirmWhat = 0;
+    return true;
+  }
+  confirmWhat = what;
+  confirmUntil = now + 3000;
+  toast(ask);
+  return false;
+}
 
 static void hopsText(const Node& n, char* out, size_t cap) {
   if (n.viaMqtt) snprintf(out, cap, "MQTT");
@@ -208,6 +227,13 @@ static void drawNodeDetail(const Node& n) {
   fmtAge(now - n.lastHeardMs, a, sizeof(a));
   snprintf(buf, sizeof(buf), "%s %s", L("ouvido", "heard"), a);
   px += pill(px, y + 37, buf, freshColor(now - n.lastHeardMs), C_ACCENT_D) + 5;
+  // chave PKI: as DMs só saem cifradas para quem tem chave conhecida
+  if (n.num != D.mesh->localNum()) {
+    const char* kt = n.keyMismatch ? L("chave mudou!", "key changed!") : n.hasPublicKey ? L("PKI", "PKI") : L("sem chave", "no key");
+    const uint16_t kc = n.keyMismatch ? C_RED : n.hasPublicKey ? C_ACCENT : C_ORANGE;
+    if (px + txtW(kt, F_SMALL) + 12 < W - 10)
+      px += pill(px, y + 37, kt, kc, n.keyMismatch ? rgb(70, 25, 25) : n.hasPublicKey ? C_ACCENT_D : rgb(70, 45, 20)) + 5;
+  }
   if (n.hasEnv) {
     snprintf(buf, sizeof(buf), "%.1f\xC2\xB0" "C %.0f%%", n.env.temperature, n.env.humidity);
     if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, rgb(18, 52, 58));
@@ -242,7 +268,7 @@ static void drawNodeDetail(const Node& n) {
   }
   // acções em grelha
   y += 40;
-  static const char keys[NODE_MENU_N] = {'D', 'T', 'N', 'M', 'P', 'I', 'F'};
+  static const char keys[NODE_MENU_N] = {'D', 'T', 'N', 'M', 'P', 'I', 'F', 'K'};
   const int aw = (W - 12 - 2 * 5) / 3;
   for (int i = 0; i < NODE_MENU_N; i++) {
     int x = 6 + (i % 3) * (aw + 5), yy = y + (i / 3) * 25;
@@ -273,17 +299,32 @@ static void drawNodes() {
     const Node& n = D.nodes->at(nodeOrder[i]);
     direct += n.hops == 0 && !n.viaMqtt;
   }
-  snprintf(buf, sizeof(buf), "%u %s", unsigned(nodeOrderN), L("n\xC3\xB3s", "nodes"));
-  txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
-  int sx = 8 + txtW(buf, F_BOLD) + 6;
-  snprintf(buf, sizeof(buf), "\xC2\xB7 %d %s \xC2\xB7 %.3f MHz", direct, L("diretos", "direct"), D.mesh->frequency());
-  txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
   int pw = txtW(sortName(), F_SMALL) + 12;
+  if (nodeSearching || nodeSearch[0]) {
+    // caixa de pesquisa no lugar da contagem
+    const int bw = W - 8 - pw - 8 - 8;
+    cv.fillRoundRect(6, TOP + 1, bw, 17, 6, nodeSearching ? C_BLUE_D : C_PANEL);
+    if (nodeSearching) cv.drawRoundRect(6, TOP + 1, bw, 17, 6, C_BLUE);
+    snprintf(buf, sizeof(buf), "%s: %s", L("Procurar", "Search"), nodeSearch);
+    fit(buf, bw - 60, f, sizeof(f), F_SMALL);
+    txt(12, TOP + 10, f, C_TEXT, F_SMALL, textdatum_t::middle_left);
+    if (nodeSearching) cv.fillRect(12 + txtW(f, F_SMALL) + 1, TOP + 4, 2, 11, C_ACCENT);
+    snprintf(buf, sizeof(buf), "%u", unsigned(nodeOrderN));
+    txt(6 + bw - 6, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+  } else {
+    snprintf(buf, sizeof(buf), "%u %s", unsigned(nodeOrderN), L("n\xC3\xB3s", "nodes"));
+    txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    int sx = 8 + txtW(buf, F_BOLD) + 6;
+    snprintf(buf, sizeof(buf), "\xC2\xB7 %d %s \xC2\xB7 %.3f MHz", direct, L("diretos", "direct"), D.mesh->frequency());
+    txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
+  }
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
   const int y0 = TOP + 20, RH = 29;
   const int visible = (BOTTOM - y0) / RH;
   keepVisible(nodeSel, nodeTop, visible);
-  if (!nodeOrderN) {
+  if (!nodeOrderN && (nodeSearch[0] || nodeSort == NodeDB::ONLY_RF || nodeSort == NodeDB::ONLY_MQTT)) {
+    txt(W / 2, 100, L("Nenhum n\xC3\xB3 com este filtro.", "No node matches."), C_DIM, F_BODY, textdatum_t::top_center);
+  } else if (!nodeOrderN) {
     txt(W / 2, 100, L("Ainda n\xC3\xA3o ouvimos ningu\xC3\xA9m.", "No nodes heard yet."), C_DIM, F_BODY,
         textdatum_t::top_center);
     txt(W / 2, 120, L("A NodeInfo sai 30 s depois de arrancar.", "Our NodeInfo goes out 30 s after boot."), C_FAINT,
@@ -331,8 +372,11 @@ static void drawNodes() {
       cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
   }
   scrollbar(nodeTop, visible, int(nodeOrderN), y0, BOTTOM);
-  drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;S|ordenar;F|favorito;D|DM;T|trace",
-             "OK|actions;S|sort;F|fav;D|DM;T|trace;N|navigate"));
+  if (nodeSearching)
+    drawHint(L("escreva|nome ou ID;Enter|ver;Del|apagar", "type|name or ID;Enter|done;Del|delete"));
+  else
+    drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;B|procurar;S|ordenar;F|favorito;D|DM",
+               "OK|actions;B|search;S|sort;F|fav;D|DM"));
 }
 
 static void openChat(const ConvKey& k);
@@ -361,6 +405,17 @@ static void nodeAction(int action, const Node& n) {
       config::get().toggleFavorite(n.num);
       config::save();
       break;
+    case 7: {
+      // A chave que guardámos fica até o utilizador a esquecer (como o firmware):
+      // depois de um nó ser reinstalado, a próxima NodeInfo dele traz a nova.
+      if (!n.hasPublicKey) { toast(L("Este n\xC3\xB3 ainda n\xC3\xA3o tem chave", "This node has no key yet")); break; }
+      if (!confirmed(7, L("K outra vez para esquecer a chave", "K again to forget the key"))) break;
+      Node* m = D.nodes->get(n.num);
+      if (m) D.nodes->resetKey(*m);
+      D.mesh->requestNodeInfo(n.num);
+      toast(L("Chave esquecida; pedida NodeInfo", "Key forgotten; NodeInfo requested"));
+      break;
+    }
   }
   dirty = true;
 }
@@ -373,6 +428,28 @@ static void handleNodes(const InputEvent& ev) {
     else if (ev.kind == IN_DOWN) nodeMenuSel = (nodeMenuSel + 1) % NODE_MENU_N;
     else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && n) nodeAction(nodeMenuSel, *n);
     else if (ev.kind == IN_KEY && ev.key == 0x08) nodeDetail = false;
+    else if (ev.kind == IN_KEY && (ev.key == 'k' || ev.key == 'K') && n) { nodeMenuSel = 7; nodeAction(7, *n); }
+    return;
+  }
+  if (nodeSearching) {
+    if (ev.kind == IN_KEY && (ev.key == '\r' || ev.key == 0x1B)) nodeSearching = false;
+    else if (ev.kind == IN_CLICK) nodeSearching = false;
+    else if (ev.kind == IN_KEY && ev.key == 0x08) {
+      if (nodeSearch[0]) backspaceUtf8(nodeSearch);
+      else nodeSearching = false;
+    } else if (ev.kind == IN_KEY) appendKey(nodeSearch, sizeof(nodeSearch), ev.key, sizeof(nodeSearch) - 1);
+    else if (ev.kind == IN_UP && nodeSel > 0) nodeSel--;
+    else if (ev.kind == IN_DOWN && nodeSel + 1 < int(nodeOrderN)) nodeSel++;
+    nodeSel = nodeSel < 0 ? 0 : nodeSel;
+    return;
+  }
+  if (ev.kind == IN_KEY && (ev.key == 'b' || ev.key == 'B' || ev.key == '/')) {
+    nodeSearching = true;
+    nodeSel = nodeTop = 0;
+    return;
+  }
+  if (ev.kind == IN_KEY && ev.key == 0x08 && nodeSearch[0]) {  // Del na lista filtrada: tira o filtro
+    nodeSearch[0] = 0;
     return;
   }
   if (ev.kind == IN_UP && nodeSel > 0) nodeSel--;
@@ -389,9 +466,10 @@ static void handleNodes(const InputEvent& ev) {
       case 'p': nodeAction(4, *n); break;
       case 'i': nodeAction(5, *n); break;
       case 'f': nodeAction(6, *n); break;
+      case 'k': nodeAction(7, *n); break;
     }
   }
-  if (ev.kind == IN_KEY && ev.key == 's') nodeSort = NodeDB::Sort((nodeSort + 1) % 4);
+  if (ev.kind == IN_KEY && ev.key == 's') nodeSort = NodeDB::Sort((nodeSort + 1) % NodeDB::SORT_COUNT);
 }
 
 // ── Mensagens ───────────────────────────────────────────────────────────────
@@ -525,8 +603,8 @@ static void drawConvList() {
     if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
   }
   cv.clearClipRect();
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;nos N\xC3\xB3s: D = nova direta",
-             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;in Nodes: D = new DM"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;D D|apagar",
+             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;D D|delete"));
 }
 
 static const char* statusLabel(const Message& m) {
@@ -535,7 +613,16 @@ static const char* statusLabel(const Message& m) {
     case MSG_SENT: return m.isDm ? L("enviada", "sent") : L("enviada, n\xC3\xA3o confirmada", "sent, not confirmed");
     case MSG_RELAYED: return m.isDm ? L("retransmitida", "relayed") : L("confirmada", "confirmed");
     case MSG_DELIVERED: return L("entregue", "delivered");
-    case MSG_FAILED: return L("falhou", "failed");
+    case MSG_FAILED:
+      switch (m.errorReason) {
+        case 39: return L("falhou: sem a chave do destino", "failed: no key for them");
+        case 35: return L("falhou: n\xC3\xA3o tem a nossa chave", "failed: they lack our key");
+        case 34: return L("falhou: PKI", "failed: PKI");
+        case 6: return L("falhou: n\xC3\xA3o decifrou", "failed: could not decrypt");
+        case 7: return L("falhou: grande demais", "failed: too large");
+        case 5: return L("falhou: sem resposta", "failed: no answer");
+        default: return L("falhou", "failed");
+      }
     default: return "";
   }
 }
@@ -548,10 +635,19 @@ static void drawChat() {
   if (chatKey.dm) {
     nodeBadge(8, hy - 8, chatKey.peer, 0, 16);
     int x = 8 + txtW(shortLabel(chatKey.peer), F_SMALLB) + 10 + 6;
-    fit(nodeLong(chatKey.peer), W - x - 70, f, sizeof(f), F_BOLD);
+    fit(nodeLong(chatKey.peer), W - x - 110, f, sizeof(f), F_BOLD);
     txt(x, hy, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
-    txt(x + txtW(f, F_BOLD) + 6, hy, L("\xC2\xB7 mensagem direta", "\xC2\xB7 direct message"), C_DIM, F_SMALL,
-        textdatum_t::middle_left);
+    x += txtW(f, F_BOLD) + 8;
+    const Node* pn = D.nodes->get(chatKey.peer);
+    if (!D.mesh->pkiActive()) {
+      txt(x, hy, L("sem cifra (radioamador)", "unencrypted (ham)"), C_ORANGE, F_SMALL, textdatum_t::middle_left);
+    } else if (pn && pn->hasPublicKey) {
+      icLock(x, hy - 5, pn->keyMismatch ? C_RED : C_ACCENT);
+      txt(x + 12, hy, pn->keyMismatch ? L("chave mudou!", "key changed!") : L("cifrada (PKI)", "encrypted (PKI)"),
+          pn->keyMismatch ? C_RED : C_ACCENT, F_SMALL, textdatum_t::middle_left);
+    } else {
+      txt(x, hy, L("sem chave: a pedir NodeInfo", "no key: ask NodeInfo"), C_ORANGE, F_SMALL, textdatum_t::middle_left);
+    }
   } else {
     const ChannelCfg& ch = config::get().channel[chatKey.channel];
     const bool priv = !(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0;
@@ -626,6 +722,16 @@ static void handleMsgs(const InputEvent& ev) {
     else if (ev.kind == IN_DOWN && convSel + 1 < int(n)) convSel++;
     else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && n) openChat(list[convSel]);
     else if (ev.kind == IN_KEY && (ev.key == 'm' || ev.key == 'M') && n) toggleConvSound(list[convSel]);
+    else if (ev.kind == IN_KEY && (ev.key == 'd' || ev.key == 'D') && n) {
+      const ConvKey k = list[convSel];
+      if (!confirmed(100 + convSel, k.dm ? L("D outra vez para apagar esta conversa", "D again to delete this chat")
+                                         : L("D outra vez para limpar o hist\xC3\xB3rico do canal", "D again to clear the channel history")))
+        return;
+      size_t gone = D.msgs->removeConversation(k, D.mesh->localNum());
+      char t[48];
+      snprintf(t, sizeof(t), "%u %s", unsigned(gone), L("mensagens apagadas", "messages deleted"));
+      toast(t);
+    }
     return;
   }
   const uint32_t local = D.mesh->localNum();
@@ -658,10 +764,12 @@ static void handleMsgs(const InputEvent& ev) {
       if (ev.key == '\r') {
         if (!compose[0]) break;
         if (strlen(compose) > 200) { toast(L("Demasiado comprida (200 bytes)", "Too long (200 bytes)")); break; }
-        if (D.mesh->sendText(chatKey, compose, replyTo)) {
+        if (Message* sent = D.mesh->sendText(chatKey, compose, replyTo)) {
           compose[0] = 0;
           replyTo = 0;
           msgSel = -1;
+          if (sent->status == MSG_FAILED && sent->errorReason == 39)
+            toast(L("Sem a chave dele: pedida NodeInfo, tente daqui a pouco", "No key yet: NodeInfo requested, retry soon"));
         } else {
           toast(L("Fila cheia, tenta j\xC3\xA1", "Queue full, try again"));
         }
@@ -1379,8 +1487,8 @@ static void drawBot() {
     (void)f;
   }
   drawHint(editing ? L("Enter|guardar;Del|apagar;OK|acento;vazio = modelo", "Enter|save;Del|delete;OK|accent;empty = default")
-                   : L("OK|alterar;Espa\xC3\xA7o|liga/desliga;W|quem;\xE2\x86\x90\xE2\x86\x92|n\xC3\xBAmeros",
-                       "OK|change;Space|on/off;W|who;\xE2\x86\x90\xE2\x86\x92|numbers"));
+                   : L("OK|alterar;Espa\xC3\xA7o|liga/desliga;W|quem;OK \xE2\x86\x90\xE2\x86\x92|n\xC3\xBAmeros",
+                       "OK|change;Space|on/off;W|who;OK \xE2\x86\x90\xE2\x86\x92|numbers"));
 }
 
 static void botCommitEdit() {
@@ -1413,6 +1521,7 @@ static void handleBot(const InputEvent& ev) {
     else if (ev.kind == IN_CLICK) cycleAccent(editBuf, sizeof(editBuf));
     return;
   }
+  { FieldView af; botGet(botSel, af); if (adjustFilter(ev, af.type)) return; }
   FieldView fv;
   auto step = [&](int dir) {
     int s = botSel;
@@ -1460,13 +1569,14 @@ static void handleBot(const InputEvent& ev) {
 // ── Configuração ────────────────────────────────────────────────────────────
 enum CfgField {
   CF_H_USER, CF_LONG, CF_SHORT, CF_LICENSED,
-  CF_H_LORA, CF_REGION, CF_PRESET, CF_SLOT, CF_POWER, CF_HOPS, CF_ROLE, CF_BOOST,
+  CF_H_LORA, CF_REGION, CF_PRESET, CF_SLOT, CF_POWER, CF_HOPS, CF_ROLE, CF_BOOST, CF_IGN_MQTT, CF_OK_MQTT,
   CF_H_CH, CF_IMPORT, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + MAX_CHANNELS * 3 - 1,
   CF_H_POS, CF_GPS, CF_PREC, CF_NI_MIN, CF_POS_MIN, CF_TEL_MIN,
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_CH_FIRST, CF_SND_CH_LAST = CF_SND_CH_FIRST + MAX_CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
+  CF_H_SEC, CF_SEC_STATE, CF_SEC_PUB, CF_SEC_EXPORT, CF_SEC_IMPORT, CF_SEC_NEW,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
-  CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
+  CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_DEL_DMS, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_COUNT
 };
 static bool cfgDirty = false;
@@ -1495,7 +1605,7 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%s", c.longName[0] ? c.longName : nodeLong(D.mesh->localNum())); break;
     case CF_SHORT: fv.type = FT_TEXT; lab("Nome curto (4)", "Short name (4)");
       snprintf(fv.value, sizeof(fv.value), "%s", c.shortName[0] ? c.shortName : nodeLabel(D.mesh->localNum())); break;
-    case CF_LICENSED: lab("Radioamador (licenciado)", "Licensed (ham)"); yes(c.isLicensed); break;
+    case CF_LICENSED: lab("Radioamador (DMs sem cifra)", "Licensed ham (no DM crypto)"); yes(c.isLicensed); break;
     case CF_H_LORA: fv.type = FT_HEADER; lab("LoRa", "LoRa"); break;
     case CF_REGION: lab("Regi\xC3\xA3o", "Region"); snprintf(fv.value, sizeof(fv.value), "%s", D.mesh->region().name); break;
     case CF_PRESET: lab("Preset", "Preset"); snprintf(fv.value, sizeof(fv.value), "%s", D.mesh->preset().name); break;
@@ -1505,9 +1615,11 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_HOPS: lab("Hop limit", "Hop limit"); num(c.hopLimit); break;
     case CF_ROLE: lab("Papel", "Role"); snprintf(fv.value, sizeof(fv.value), "%s", c.role == 0 ? "CLIENT" : "CLIENT_MUTE"); break;
     case CF_BOOST: lab("RX boosted gain", "RX boosted gain"); yes(c.rxBoostedGain); break;
+    case CF_IGN_MQTT: lab("Ignorar o que vem do MQTT", "Ignore MQTT traffic"); yes(c.ignoreMqtt); break;
+    case CF_OK_MQTT: lab("Permitir as minhas no MQTT", "OK to MQTT"); yes(c.okToMqtt); break;
     case CF_H_CH: fv.type = FT_HEADER; lab("Canais (PSK em Base64)", "Channels (PSK in Base64)"); break;
-    case CF_IMPORT: fv.type = FT_ACTION; lab("Importar URL do SD", "Import URL from SD");
-      snprintf(fv.value, sizeof(fv.value), "%s", MD_SD_DIR "/channels.txt"); break;
+    case CF_IMPORT: fv.type = FT_ACTION; lab("Importar canais do SD", "Import channels from SD");
+      snprintf(fv.value, sizeof(fv.value), "%s", "channels.txt"); break;
     case CF_H_POS: fv.type = FT_HEADER; lab("Posi\xC3\xA7\xC3\xA3o e difus\xC3\xB5" "es", "Position & broadcasts"); break;
     case CF_GPS: lab("GPS", "GPS"); yes(c.gpsEnabled); break;
     case CF_PREC: lab("Precis\xC3\xA3o (bits, 0 = n\xC3\xA3o partilhar)", "Precision (bits, 0 = off)"); num(c.channel[0].positionPrecision); break;
@@ -1535,6 +1647,22 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%06u", unsigned(D.blePin ? D.blePin() : 0)); break;
     case CF_BLE_RESET: fv.type = FT_ACTION; lab("Mudar o PIN", "Change PIN");
       snprintf(fv.value, sizeof(fv.value), "%s", L("esquece os telem\xC3\xB3veis", "forgets paired phones")); break;
+    case CF_H_SEC: fv.type = FT_HEADER; lab("Seguran\xC3\xA7" "a: DMs cifradas (PKI)", "Security: encrypted DMs (PKI)"); break;
+    case CF_SEC_STATE: fv.type = FT_INFO; lab("Estado", "Status");
+      snprintf(fv.value, sizeof(fv.value), "%s", !D.mesh->hasKey() ? L("sem chave!", "no key!")
+                                                 : c.isLicensed ? L("desligada (radioamador)", "off (licensed)")
+                                                                : L("ligada \xC2\xB7 Curve25519", "on \xC2\xB7 Curve25519"));
+      break;
+    case CF_SEC_PUB: fv.type = FT_INFO; lab("Chave p\xC3\xBA" "blica", "Public key");
+      if (D.mesh->hasKey()) mesh::base64Encode(D.mesh->publicKey(), 32, fv.value, sizeof(fv.value));
+      else snprintf(fv.value, sizeof(fv.value), "-");
+      break;
+    case CF_SEC_EXPORT: fv.type = FT_ACTION; lab("Exportar chaves para o SD", "Export keys to SD");
+      snprintf(fv.value, sizeof(fv.value), "keys.txt"); break;
+    case CF_SEC_IMPORT: fv.type = FT_ACTION; lab("Importar chave privada do SD", "Import private key from SD");
+      snprintf(fv.value, sizeof(fv.value), "keys.txt"); break;
+    case CF_SEC_NEW: fv.type = FT_ACTION; lab("Gerar chaves novas", "Generate new keys");
+      snprintf(fv.value, sizeof(fv.value), "%s", L("muda a identidade", "new identity")); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
@@ -1546,6 +1674,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_SAVE: fv.type = FT_ACTION; lab("Guardar e aplicar", "Save & apply");
       snprintf(fv.value, sizeof(fv.value), "%s", cfgDirty ? L("altera\xC3\xA7\xC3\xB5" "es por guardar", "unsaved changes") : ""); break;
     case CF_NODEINFO: fv.type = FT_ACTION; lab("Enviar NodeInfo agora", "Send NodeInfo now"); break;
+    case CF_DEL_DMS: fv.type = FT_ACTION; lab("Apagar todas as diretas", "Delete all DMs"); break;
     case CF_CLEAR: fv.type = FT_ACTION; lab("Esquecer todos os n\xC3\xB3s", "Forget all nodes"); break;
     case CF_RESET: fv.type = FT_ACTION; lab("Repor valores por defeito", "Factory defaults"); break;
     case CF_REBOOT: fv.type = FT_ACTION; lab("Reiniciar", "Reboot"); break;
@@ -1641,6 +1770,7 @@ static void handleConfig(const InputEvent& ev) {
     else if (ev.kind == IN_CLICK) cycleAccent(editBuf, sizeof(editBuf));
     return;
   }
+  { FieldView af; cfgGet(cfgSel, af); if (adjustFilter(ev, af.type)) return; }
   FieldView fv;
   auto step = [&](int dir) {
     int s = cfgSel;
@@ -1682,6 +1812,41 @@ static void handleConfig(const InputEvent& ev) {
     case CF_HOPS: clampAdd(c.hopLimit, delta, 1, 7); break;
     case CF_ROLE: c.role = c.role == 0 ? 1 : 0; break;
     case CF_BOOST: c.rxBoostedGain = !c.rxBoostedGain; break;
+    case CF_IGN_MQTT: c.ignoreMqtt = !c.ignoreMqtt; break;
+    case CF_OK_MQTT: c.okToMqtt = !c.okToMqtt; break;
+    case CF_SEC_STATE:
+    case CF_SEC_PUB:
+      changed = false;
+      break;
+    case CF_SEC_EXPORT:
+    case CF_SEC_IMPORT: {
+      if (!click) return;
+      char msg[64] = "";
+      if (cfgSel == CF_SEC_EXPORT) { if (D.exportKeys) D.exportKeys(msg, sizeof(msg)); }
+      else if (D.importKey) D.importKey(msg, sizeof(msg));
+      toast(msg);
+      changed = false;
+      break;
+    }
+    case CF_SEC_NEW:
+      if (!click) return;
+      changed = false;
+      if (!confirmed(CF_SEC_NEW, L("OK outra vez: os outros n\xC3\xB3s ter\xC3\xA3o de esquecer a chave antiga",
+                                   "OK again: other nodes must forget the old key")))
+        break;
+      if (D.newKeys && D.newKeys()) { D.mesh->sendNodeInfo(); toast(L("Chaves novas; NodeInfo enviada", "New keys; NodeInfo sent")); }
+      else toast(L("Erro a gerar as chaves", "Key generation failed"));
+      break;
+    case CF_DEL_DMS:
+      if (!click) return;
+      changed = false;
+      if (!confirmed(CF_DEL_DMS, L("OK outra vez para apagar todas as diretas", "OK again to delete all DMs"))) break;
+      {
+        char t[48];
+        snprintf(t, sizeof(t), "%u %s", unsigned(D.msgs->removeAllDms()), L("mensagens apagadas", "messages deleted"));
+        toast(t);
+      }
+      break;
     case CF_IMPORT: {
       if (!click) return;
       char err[48];
@@ -1752,6 +1917,7 @@ static void handleConfig(const InputEvent& ev) {
       break;
     case CF_CLEAR:
       if (!click) return;
+      if (!confirmed(CF_CLEAR, L("OK outra vez para esquecer todos os n\xC3\xB3s", "OK again to forget all nodes"))) return;
       D.nodes->clear();
       D.mesh->applyConfig();  // volta a criar o nó local
       toast(L("N\xC3\xB3s esquecidos", "Nodes forgotten"));
@@ -1759,6 +1925,7 @@ static void handleConfig(const InputEvent& ev) {
       break;
     case CF_RESET:
       if (!click) return;
+      if (!confirmed(CF_RESET, L("OK outra vez para repor (canais incl.)", "OK again to reset (channels too)"))) return;
       config::reset();
       D.applyConfig();
       toast(L("Valores por defeito", "Defaults restored"));
@@ -1800,9 +1967,10 @@ static void handleConfig(const InputEvent& ev) {
 
 static void drawConfig() {
   drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
-  drawHint(editing ? L("Enter|confirmar;Del|apagar;OK|acento", "Enter|confirm;Del|delete;OK|accent")
-                   : L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|editar;no fim: Guardar e aplicar",
-                       "\xE2\x86\x90\xE2\x86\x92|change;OK|edit;then Save & apply"));
+  drawHint(editing     ? L("Enter|confirmar;Del|apagar;OK|acento", "Enter|confirm;Del|delete;OK|accent")
+           : adjusting ? L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|confirmar", "\xE2\x86\x90\xE2\x86\x92|change;OK|done")
+                       : L("OK|mudar/editar;\xE2\x86\x90\xE2\x86\x92|separador;no fim: Guardar",
+                           "OK|change/edit;\xE2\x86\x90\xE2\x86\x92|tab;then Save"));
 }
 
 // ── Sniffer ─────────────────────────────────────────────────────────────────
@@ -1894,18 +2062,14 @@ static void handleSniffer(const InputEvent& ev) {
 
 // ── ciclo ───────────────────────────────────────────────────────────────────
 static bool textEntryActive() {
-  return editing || (tab == T_MSGS && inChat);
+  return editing || (tab == T_MSGS && inChat) || (tab == T_NODES && nodeSearching);
 }
 
 // ← → mudam de separador, excepto onde servem para mudar valores.
 static bool arrowsChangeValues() {
   if (editing) return true;
-  if (tab == T_CONFIG) {
-    FieldView fv;
-    cfgGet(cfgSel, fv);
-    return fv.type == FT_NUM || fv.type == FT_ENUM;
-  }
-  if (tab == T_BOT) return botSel == B_COOLDOWN || botSel == B_PERMIN;
+  // Nas definições só depois de OK (modo de ajuste) ou num gesto de ajuste no ecrã.
+  if (tab == T_CONFIG || tab == T_BOT) return adjusting || touchAdjust;
   return false;
 }
 
@@ -1923,7 +2087,8 @@ void handle(const InputEvent& ev) {
   tabGrid = false;
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;
-    tab = Tab((tab + d + T_COUNT) % T_COUNT);
+    if (tab + d < 0 || tab + d >= T_COUNT) return;  // sem dar a volta: pára no primeiro e no último
+    tab = Tab(tab + d);
     nodeDetail = snifDetail = false;
     return;
   }
@@ -1931,6 +2096,7 @@ void handle(const InputEvent& ev) {
   if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key <= '9') {
     tab = Tab(ev.key - '1');
     nodeDetail = snifDetail = false;
+    adjusting = false;
     return;
   }
   switch (tab) {
@@ -1950,12 +2116,15 @@ void handle(const InputEvent& ev) {
 // ── toque ───────────────────────────────────────────────────────────────────
 static void setTab(int t) {
   tab = Tab(t);
+  adjusting = false;
   nodeDetail = snifDetail = false;
   dirty = true;
 }
 
 static void goBack() {
-  if (editing) editing = false;  // cancela a edição
+  if (adjusting) adjusting = false;
+  else if (editing) editing = false;  // cancela a edição
+  else if (tab == T_NODES && nodeSearching) nodeSearching = false;
   else if (tab == T_NODES) nodeDetail = false;
   else if (tab == T_MSGS) { inChat = false; msgSel = -1; replyTo = 0; }
   else if (tab == T_SNIFFER) snifDetail = false;

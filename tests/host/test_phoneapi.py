@@ -102,9 +102,16 @@ def main(sim_path):
         # administração do próprio nó
         iface.localNode.setOwner("CT7BRA movel", "CT7M")
         time.sleep(1)
+        # A app abre a edição (begin_edit_settings) e pode não a fechar: tem de aplicar na mesma.
+        iface.localNode.beginSettingsTransaction()
+        time.sleep(1)
         lora = iface.localNode.localConfig.lora
         lora.hop_limit = 5
+        lora.ignore_mqtt = True
         iface.localNode.writeConfig("lora")
+        time.sleep(1)
+        iface.localNode.moduleConfig.telemetry.device_update_interval = 3600
+        iface.localNode.writeConfig("telemetry")
         time.sleep(1)
         ch = iface.localNode.channels[2]
         ch.role = channel_pb2.Channel.Role.SECONDARY
@@ -117,6 +124,7 @@ def main(sim_path):
         iface.localNode.requestConfig(iface.localNode.localConfig.DESCRIPTOR.fields_by_name["lora"])
         time.sleep(2)
         check(iface.localNode.localConfig.lora.hop_limit == 5, "get_config devolve o hop_limit novo")
+        check(iface.localNode.localConfig.lora.ignore_mqtt, "get_config devolve o ignore_mqtt")
         iface.close()
     finally:
         sim.terminate()
@@ -124,7 +132,9 @@ def main(sim_path):
     last = out.strip().split("\n")[-1]
     print(last)
     check("dono=CT7BRA movel/CT7M" in last, "set_owner guardado")
-    check("hop=5" in last, "set_config lora guardado")
+    check("hop=5" in last, "set_config lora aplicado mesmo sem commit_edit_settings")
+    check("mqtt=ign" in last, "ignore_mqtt guardado")
+    check("tel=60" in last, "intervalo da telemetria (módulo) guardado")
     check("ch2=Novo" in last, "set_channel guardado")
     check(f"from={A:08x} to={C:08x} ch=0 status=4 text=ola do telemovel" in out, "DM da app no ecrã do T-Deck, entregue")
     check("text=eco: ola do telemovel" in out, "resposta também no ecrã do T-Deck")

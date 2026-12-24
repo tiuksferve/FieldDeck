@@ -15,6 +15,9 @@ static constexpr uint32_t TRACE_MIN_INTERVAL_MS = 30000;  // como no MeshDeckWeb
 static constexpr uint32_t NODEINFO_REPLY_MIN_MS = 60000;
 static constexpr uint32_t UNKNOWN_PROBE_MIN_MS = 30000;
 static constexpr uint32_t BOT_REPLY_DELAY_MS = 1500;  // deixa sair o ACK antes
+// Routing.Error (mesh.proto)
+static constexpr uint8_t ERR_NO_CHANNEL = 6, ERR_TOO_LARGE = 7, ERR_PKI_UNKNOWN_PUBKEY = 35,
+                         ERR_PKI_SEND_FAIL_PUBLIC_KEY = 39;
 
 // ── arranque e configuração ─────────────────────────────────────────────────
 void Mesh::begin(uint32_t localNum, RadioIface* radio, LocalInfoFn localInfo) {
@@ -42,6 +45,57 @@ int Mesh::decrypt(const Header& h, const uint8_t* buf, size_t len, Data& d) cons
     if (decodeData(plain, plen, d)) return i;
   }
   return -1;
+}
+
+bool Mesh::setPrivateKey(const uint8_t priv[32]) {
+  uint8_t pub[32];
+  if (!pki::publicFromPrivate(priv, pub)) return false;
+  memcpy(priv_, priv, 32);
+  pki::clampPrivate(priv_);
+  memcpy(pub_, pub, 32);
+  haveKey_ = true;
+  for (SharedKey& k : shared_) k.num = 0;  // as partilhadas eram da chave antiga
+  if (local_) updateLocalNode();
+  return true;
+}
+
+bool Mesh::pkiActive() const { return haveKey_ && !config::get().isLicensed; }
+
+// Como o Router::perhapsEncode do firmware: só os nossos, só DMs, nunca em
+// modo radioamador, e não em portas que não fazem sentido cifrar.
+bool Mesh::usePki(uint32_t to, uint16_t port) const {
+  return pkiActive() && to != BROADCAST && to != local_ && port != PORT_TRACEROUTE && port != PORT_NODEINFO &&
+         port != PORT_ROUTING && port != PORT_POSITION;
+}
+
+bool Mesh::peerKey(uint32_t num, uint8_t key[32]) {
+  const Node* n = nodes_.get(num);
+  if (!haveKey_ || !n || !n->hasPublicKey) return false;
+  for (const SharedKey& k : shared_)
+    if (k.num == num && memcmp(k.pub, n->publicKey, 32) == 0) { memcpy(key, k.key, 32); return true; }
+  SharedKey& k = shared_[sharedNext_];
+  if (!pki::sharedKey(priv_, n->publicKey, k.key)) return false;
+  k.num = num;
+  memcpy(k.pub, n->publicKey, 32);
+  sharedNext_ = uint8_t((sharedNext_ + 1) % (sizeof(shared_) / sizeof(shared_[0])));
+  memcpy(key, k.key, 32);
+  return true;
+}
+
+bool Mesh::decryptPki(const Header& h, const uint8_t* buf, size_t len, Data& d) {
+  if (h.channelHash != 0 || h.to != local_ || len <= HEADER_LEN + pki::OVERHEAD) return false;
+  uint8_t key[32];
+  if (!peerKey(h.from, key)) return false;
+  uint8_t plain[MAX_PAYLOAD];
+  const size_t n = len - HEADER_LEN;
+  if (!pki::decrypt(key, h.from, h.id, buf + HEADER_LEN, n, plain)) return false;
+  return decodeData(plain, n - pki::OVERHEAD, d) && d.portnum != PORT_UNKNOWN;
+}
+
+size_t Mesh::maxTextLen(uint32_t to, bool reply) const {
+  // Data: portnum (2) + cabeçalho do payload (3) + bitfield (2) + reply_id (6).
+  size_t room = MAX_PAYLOAD - 7 - (reply ? 6 : 0) - (usePki(to, PORT_TEXT) ? pki::OVERHEAD : 0);
+  return room < MAX_DATA_PAYLOAD ? room : MAX_DATA_PAYLOAD;
 }
 
 void Mesh::applyConfig() {
@@ -81,6 +135,9 @@ void Mesh::updateLocalNode() {
   me->hwModel = HW_MODEL_T_DECK;
   me->role = c.role;
   me->hops = 0;
+  me->hasPublicKey = haveKey_;
+  memcpy(me->publicKey, pub_, 32);
+  me->keyMismatch = false;
   if (localInfo_) {
     LocalInfo li;
     localInfo_(li);
@@ -171,8 +228,16 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
     return;
   }
 
+  if (h.viaMqtt && config::get().ignoreMqtt) {  // LoRa.ignore_mqtt
+    snprintf(pl.summary, sizeof(pl.summary), "MQTT ignorado");
+    addLog(pl);
+    return;
+  }
+
   Data d;
-  const int chIdx = decrypt(h, buf, len, d);
+  // Como o firmware: tenta primeiro a PKI (DM para nós com hash 0), depois os canais.
+  const bool viaPki = decryptPki(h, buf, len, d);
+  const int chIdx = viaPki ? 0 : decrypt(h, buf, len, d);
 
   Node* n = nodes_.touch(h.from, now);
   nodes_.heard(*n, now, platform::epoch(), snr, rssi, hops, h.viaMqtt, chIdx >= 0 ? d.portnum : 0, h.id);
@@ -181,8 +246,20 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
 
   if (chIdx < 0) {
     pl.port = 0xFFFF;
-    if (h.channelHash == 0 && h.to == local_) snprintf(pl.summary, sizeof(pl.summary), "PKI (DM cifrada)");
-    else snprintf(pl.summary, sizeof(pl.summary), "canal desconhecido #%u", h.channelHash);
+    if (h.channelHash == 0 && h.to == local_) {
+      const bool known = n->hasPublicKey;
+      snprintf(pl.summary, sizeof(pl.summary), known ? "PKI: falhou a decifrar" : "PKI: chave do emissor desconhecida");
+      // Como o ReliableRouter: NAK no primário. Sem a chave dele pedimos-lhe
+      // a NodeInfo (e vai a nossa, com a nossa chave).
+      if (h.wantAck) sendNak(h, known ? ERR_NO_CHANNEL : ERR_PKI_UNKNOWN_PUBKEY);
+      if (!known && (!lastUnknownProbeMs_ || now - lastUnknownProbeMs_ > UNKNOWN_PROBE_MIN_MS)) {
+        lastUnknownProbeMs_ = now;
+        sendNodeInfo(h.from, true);
+      }
+    } else {
+      snprintf(pl.summary, sizeof(pl.summary), "canal desconhecido #%u", h.channelHash);
+      if (h.to == local_ && h.wantAck) sendNak(h, ERR_NO_CHANNEL);
+    }
     addLog(pl);
     maybeRebroadcast(h, buf, len, snr, -1, nullptr);
     return;
@@ -190,7 +267,13 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
   pl.port = d.portnum;
   pl.channel = int8_t(chIdx);
   dispatch(h, d, chIdx, snr, rssi, pl);
-  if (observer_ && (h.to == local_ || h.to == BROADCAST)) observer_->onPacket(h, d, chIdx, snr, rssi);
+  if (viaPki) {
+    if (Message* m = msgs_.findById(h.id, h.from)) m->pki = true;
+    char tmp[sizeof(pl.summary)];
+    snprintf(tmp, sizeof(tmp), "PKI %.*s", int(sizeof(tmp) - 5), pl.summary);
+    memcpy(pl.summary, tmp, sizeof(tmp));
+  }
+  if (observer_ && (h.to == local_ || h.to == BROADCAST)) observer_->onPacket(h, d, chIdx, snr, rssi, viaPki);
   addLog(pl);
   maybeRebroadcast(h, buf, len, snr, chIdx, &d);
 }
@@ -214,7 +297,7 @@ void Mesh::dispatch(const Header& h, const Data& d, int chIdx, float snr, int16_
         nodes_.setUser(*n, u);
         snprintf(pl.summary, sizeof(pl.summary), "%s (%s)", u.longName, u.shortName);
       }
-      if (d.wantResponse && toUsOrAll && now - lastNodeInfoReplyMs_ > NODEINFO_REPLY_MIN_MS) {
+      if (d.wantResponse && toUsOrAll && (!lastNodeInfoReplyMs_ || now - lastNodeInfoReplyMs_ > NODEINFO_REPLY_MIN_MS)) {
         lastNodeInfoReplyMs_ = now;
         sendNodeInfo(h.from, false);
       }
@@ -273,7 +356,7 @@ void Mesh::dispatch(const Header& h, const Data& d, int chIdx, float snr, int16_
 
   // Nó novo sem nome: apresentamo-nos e pedimos a NodeInfo dele.
   if (n && !n->hasUser && d.portnum != PORT_NODEINFO && d.portnum != PORT_ROUTING && !h.viaMqtt &&
-      now - lastUnknownProbeMs_ > UNKNOWN_PROBE_MIN_MS) {
+      (!lastUnknownProbeMs_ || now - lastUnknownProbeMs_ > UNKNOWN_PROBE_MIN_MS)) {
     lastUnknownProbeMs_ = now;
     sendNodeInfo(h.from, true);
   }
@@ -344,6 +427,8 @@ void Mesh::handleRouting(const Header& h, const Data& d) {
   Routing r;
   if (!decodeRouting(d.payload, d.payloadLen, r) || r.kind != Routing::ERROR) return;
   const uint32_t now = platform::millis32();
+  // O destino não conhece a nossa chave: mandamos-lhe a NodeInfo (como o firmware).
+  if (r.errorReason == ERR_PKI_UNKNOWN_PUBKEY && haveKey_) sendNodeInfo(h.from, false);
   for (PendingAck& p : pending_) {
     if (!p.used || p.id != d.requestId) continue;
     Message* m = msgs_.findById(p.id, local_);
@@ -482,13 +567,30 @@ bool Mesh::sendData(uint32_t to, int chIdx, Data& d, bool wantAck, uint32_t* out
   h.relayNode = uint8_t(local_ & 0xFF);
   if (!d.hasBitfield) {
     d.hasBitfield = true;
-    d.bitfield = 0;  // OK_TO_MQTT desligado: o T-Deck não tem uplink
+    d.bitfield = config::get().okToMqtt ? 1 : 0;  // bit 0 = OK_TO_MQTT (para os gateways)
   }
+  lastSendError_ = 0;
+  const bool pkiOut = usePki(to, d.portnum);
+  uint8_t key[32];
+  if (pkiOut && !peerKey(to, key)) {
+    // O firmware 2.7 recusa DMs sem PKI ("refusing to send legacy DM").
+    lastSendError_ = ERR_PKI_SEND_FAIL_PUBLIC_KEY;
+    return false;
+  }
+  if (pkiOut) h.channelHash = 0;
   uint8_t buf[MAX_PACKET];
+  size_t n = encodeData(d, buf + HEADER_LEN, MAX_PAYLOAD - (pkiOut ? pki::OVERHEAD : 0));
+  if (!n) { lastSendError_ = ERR_TOO_LARGE; return false; }
   packHeader(h, buf);
-  size_t n = encodeData(d, buf + HEADER_LEN, MAX_PAYLOAD);
-  if (!n) return false;
-  cryptPayload(key_[chIdx], h.from, h.id, buf + HEADER_LEN, n);
+  if (pkiOut) {
+    if (!pki::encrypt(key, h.from, h.id, platform::random32(), buf + HEADER_LEN, n, buf + HEADER_LEN)) {
+      lastSendError_ = ERR_PKI_SEND_FAIL_PUBLIC_KEY;
+      return false;
+    }
+    n += pki::OVERHEAD;
+  } else {
+    cryptPayload(key_[chIdx], h.from, h.id, buf + HEADER_LEN, n);
+  }
   // Os nossos próprios pacotes não devem voltar como "novos" quando os ouvimos.
   isDuplicate(h.from, h.id, platform::millis32());
   if (outId) *outId = h.id;
@@ -553,10 +655,17 @@ void Mesh::sendAck(const Header& h, int chIdx, uint8_t error) {
   sendData(h.from, chIdx, d, false, nullptr, 0, hl);
 }
 
+void Mesh::sendNak(const Header& h, uint8_t error) { sendAck(h, 0, error); }
+
 Message* Mesh::sendText(const ConvKey& conv, const char* text, uint32_t replyId) {
   size_t len = strlen(text);
   if (!len) return nullptr;
-  if (len > MAX_DATA_PAYLOAD) len = MAX_DATA_PAYLOAD;
+  const uint32_t dest = conv.dm ? conv.peer : BROADCAST;
+  const size_t cap = maxTextLen(dest, replyId != 0);
+  if (len > cap) {
+    len = cap;
+    while (len && (uint8_t(text[len]) & 0xC0) == 0x80) len--;  // não corta um carácter UTF-8 a meio
+  }
   Data d;
   d.portnum = PORT_TEXT;
   memcpy(d.payload, text, len);
@@ -566,9 +675,22 @@ Message* Mesh::sendText(const ConvKey& conv, const char* text, uint32_t replyId)
   uint32_t id = 0;
   // Respostas automáticas esperam um pouco para o ACK do pedido sair primeiro.
   uint32_t delay = replyId ? BOT_REPLY_DELAY_MS : 0;
-  if (!sendData(to, conv.channel, d, conv.dm, &id, delay)) return nullptr;
+  if (!sendData(to, conv.channel, d, conv.dm, &id, delay)) {
+    if (lastSendError_ != ERR_PKI_SEND_FAIL_PUBLIC_KEY) return nullptr;
+    // Fica no ecrã como falhada, com a razão, e pedimos a NodeInfo (com a chave) ao destino.
+    const uint8_t err = lastSendError_;
+    Message* m = recordText(newId(), to, conv.channel, d, replyId);
+    m->status = MSG_FAILED;
+    m->errorReason = err;
+    msgs_.touch();
+    sendNodeInfo(to, true);
+    lastSendError_ = err;
+    return m;
+  }
   if (observer_) observer_->onLocalText(id, to, conv.channel, d);
-  return recordText(id, to, conv.channel, d, replyId);
+  Message* m = recordText(id, to, conv.channel, d, replyId);
+  m->pki = usePki(to, PORT_TEXT);
+  return m;
 }
 
 Message* Mesh::recordText(uint32_t id, uint32_t to, int chIdx, const Data& d, uint32_t replyId) {
@@ -630,6 +752,10 @@ void Mesh::sendNodeInfo(uint32_t dest, bool wantResponse) {
   u.hwModel = HW_MODEL_T_DECK;
   u.role = config::get().role;
   u.isLicensed = config::get().isLicensed;
+  if (pkiActive()) {  // em modo radioamador não há cifra, nem chave anunciada
+    memcpy(u.publicKey, pub_, 32);
+    u.publicKeyLen = 32;
+  }
   Data d;
   d.portnum = PORT_NODEINFO;
   d.wantResponse = wantResponse;
@@ -782,7 +908,8 @@ void Mesh::loop() {
     int ci = decrypt(h, next->buf, next->len, d);
     if (ci >= 0) { pl.port = d.portnum; pl.channel = int8_t(ci); }
   }
-  snprintf(pl.summary, sizeof(pl.summary), next->rebroadcast ? "TX retransmiss\xC3\xA3o" : "TX");
+  snprintf(pl.summary, sizeof(pl.summary), "%s",
+           next->rebroadcast ? "TX retransmiss\xC3\xA3o" : (h.channelHash == 0 && h.to != BROADCAST && pl.port == 0xFFFF) ? "TX PKI" : "TX");
   addLog(pl);
 }
 

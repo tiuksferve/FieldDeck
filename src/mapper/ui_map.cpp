@@ -840,6 +840,7 @@ static void clampAdd(T& v, int delta, int lo, int hi) {
 static void handleConfig(const InputEvent& ev) {
   mapcfg::Config& c = mapcfg::get();
   cov::Settings& s = D.eng->settings;
+  { FieldView af; cfgGet(cfgSel, af); if (adjustFilter(ev, af.type)) return; }
   FieldView fv;
   auto step = [&](int dir) {
     int k = cfgSel;
@@ -919,23 +920,23 @@ static void handleConfig(const InputEvent& ev) {
 
 static void drawConfig() {
   drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
-  drawHint(L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|executar;fica guardado logo", "\xE2\x86\x90\xE2\x86\x92|change;OK|run;saved at once"));
+  drawHint(adjusting ? L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|confirmar", "\xE2\x86\x90\xE2\x86\x92|change;OK|done")
+                     : L("OK|mudar/executar;fica guardado logo", "OK|change/run;saved at once"));
 }
 
 // ── ciclo ───────────────────────────────────────────────────────────────────
 static bool arrowsChangeValues() {
   if (tab == T_SPECTRUM) return true;
   if (tab != T_CONFIG) return false;
-  FieldView fv;
-  cfgGet(cfgSel, fv);
-  return fv.type == FT_NUM || fv.type == FT_ENUM;
+  return adjusting || touchAdjust;  // só depois de OK (modo de ajuste)
 }
 
 static void setTab(int t) {
   tab = Tab(t);
+  adjusting = false;
   dirty = true;
 }
-static void goBack() { dirty = true; }
+static void goBack() { adjusting = false; dirty = true; }
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
@@ -949,10 +950,11 @@ void handle(const InputEvent& ev) {
   dirty = true;
   tabGrid = false;
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues()) {
-    tab = Tab((tab + (ev.kind == IN_RIGHT ? 1 : -1) + T_COUNT) % T_COUNT);
+    const int nt = tab + (ev.kind == IN_RIGHT ? 1 : -1);  // sem dar a volta: pára no primeiro e no último
+    if (nt >= 0 && nt < T_COUNT) tab = Tab(nt);
     return;
   }
-  if (ev.kind == IN_KEY && ev.key >= '1' && ev.key <= '5') { tab = Tab(ev.key - '1'); return; }
+  if (ev.kind == IN_KEY && ev.key >= '1' && ev.key <= '5') { tab = Tab(ev.key - '1'); adjusting = false; return; }
   if (ev.kind == IN_KEY && (ev.key == 'r' || ev.key == 'R')) { cycleMode(); return; }
   if (ev.kind == IN_KEY && (ev.key == 'p' || ev.key == 'P')) {
     if (!D.eng->settings.target[D.eng->active()]) toast(L("Sem alvo nesta rede (Configura\xC3\xA7\xC3\xA3o)", "No target on this network (Settings)"));

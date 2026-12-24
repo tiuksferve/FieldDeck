@@ -33,6 +33,7 @@
 #include "hw/storage.h"
 #include "hw/touch.h"
 #include "mesh/phoneapi.h"
+#include "mesh/pki.h"
 #include "mesh/router.h"
 #include "ui/ui.h"
 
@@ -226,15 +227,84 @@ static int importChannelsFrom(const char* url, char* err, size_t cap) {
   return n;
 }
 
-// Definições → "Importar URL do SD": /fielddeck/meshtastic/channels.txt com o URL de
-// canais do Meshtastic (o mesmo que a app ou o MeshDeckWeb mostram).
+// Definições → "Importar canais do SD": /fielddeck/meshtastic/channels.txt com
+// URLs de canais do Meshtastic e/ou linhas "Nome;PSK" (ver config::importChannelText).
 static int importChannelsFromSd(char* err, size_t cap) {
-  static char buf[1200];
+  static char buf[4096];
   if (!storage::readText(MD_SD_DIR "/channels.txt", buf, sizeof(buf))) {
     snprintf(err, cap, "Sem " MD_SD_DIR "/channels.txt");
     return -1;
   }
-  return importChannelsFrom(buf, err, cap);
+  int n = config::importChannelText(buf, err, cap);
+  if (n > 0) applyConfig();
+  return n;
+}
+
+// ── chaves PKI (DMs cifradas de ponta a ponta) ──────────────────────────────
+static bool setPrivateKey(const uint8_t key[32]) {
+  if (g_mesh->hasKey() && memcmp(key, g_mesh->privateKey(), 32) == 0) return true;
+  if (!g_mesh->setPrivateKey(key)) return false;
+  config::savePrivateKey(g_mesh->privateKey());
+  g_mesh->sendNodeInfo();  // os outros ficam a conhecer a chave nova
+  return true;
+}
+
+static bool newKeys() {
+  uint8_t r[32], priv[32], pub[32];
+  for (int i = 0; i < 8; i++) {
+    esp_fill_random(r, sizeof(r));
+    if (pki::generate(priv, pub, r)) {
+      memset(r, 0, sizeof(r));
+      if (!g_mesh->setPrivateKey(priv)) return false;
+      config::savePrivateKey(g_mesh->privateKey());
+      return true;
+    }
+  }
+  return false;
+}
+
+static void initKeys() {
+  uint8_t k[32];
+  if (config::loadPrivateKey(k) && g_mesh->setPrivateKey(k)) return;
+  newKeys();
+}
+
+static bool exportKeys(char* msg, size_t cap) {
+  char pub[48], priv[48], text[320];
+  mesh::base64Encode(g_mesh->publicKey(), 32, pub, sizeof(pub));
+  mesh::base64Encode(g_mesh->privateKey(), 32, priv, sizeof(priv));
+  int n = snprintf(text, sizeof(text),
+                   "# FieldDeck Meshtastic: chaves PKI do n\xC3\xB3 !%08x\n"
+                   "# A chave privada \xC3\xA9 a identidade do n\xC3\xB3: guarde-a em s\xC3\xADtio seguro e apague-a do cart\xC3\xA3o.\n"
+                   "public: %s\nprivate: %s\n",
+                   unsigned(g_mesh->localNum()), pub, priv);
+  memset(priv, 0, sizeof(priv));
+  bool ok = storage::writeFile(MD_SD_DIR "/keys.txt", (const uint8_t*)text, size_t(n));
+  memset(text, 0, sizeof(text));
+  snprintf(msg, cap, ok ? "Chaves em " MD_SD_DIR "/keys.txt" : "Erro a escrever no cart\xC3\xA3o");
+  return ok;
+}
+
+// keys.txt (linha "private: …") ou só a chave em Base64, como a app Meshtastic a mostra.
+static bool importKey(char* msg, size_t cap) {
+  char buf[400];
+  if (!storage::readText(MD_SD_DIR "/keys.txt", buf, sizeof(buf))) {
+    snprintf(msg, cap, "Sem " MD_SD_DIR "/keys.txt");
+    return false;
+  }
+  const char* p = strstr(buf, "private:");
+  p = p ? p + 8 : buf;
+  while (*p == ' ' || *p == '\t') p++;
+  char b64[64];
+  size_t n = 0;
+  while (*p && *p != '\r' && *p != '\n' && *p != ' ' && n < sizeof(b64) - 1) b64[n++] = *p++;
+  b64[n] = 0;
+  uint8_t key[32];
+  const bool ok = mesh::base64Decode(b64, key, sizeof(key)) == 32 && setPrivateKey(key);
+  memset(key, 0, sizeof(key));
+  memset(buf, 0, sizeof(buf));
+  snprintf(msg, cap, ok ? "Chave privada importada" : "Chave inv\xC3\xA1lida (32 bytes em Base64)");
+  return ok;
 }
 
 // ── consola série (USB, 115200) ─────────────────────────────────────────────
@@ -412,12 +482,18 @@ void setup() {
   phoneHooks.reboot = reboot;
   phoneHooks.setTime = setSystemTime;
   phoneHooks.blePin = blePin;
+  phoneHooks.setPrivateKey = setPrivateKey;
+  phoneHooks.changedByApp = [] {
+    Serial.println("app: definicoes alteradas e aplicadas");
+    ui::toast("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app");
+  };
   phoneHooks.firmwareVersion = "2.7.0.fielddeck-" FIELDDECK_VERSION;
   g_phone = new (heap_caps_malloc(sizeof(PhoneApi), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
       PhoneApi(*g_mesh, *g_nodes, phoneHooks);
 
   ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd,
-                radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled};
+                radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled,
+                newKeys, exportKeys, importKey};
   ui::begin(deps);
   ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas");
   ui::splashWait(400);
@@ -444,6 +520,8 @@ void setup() {
   gps::begin(config::get().gpsEnabled);
 
   g_mesh->begin(nodeNum, &g_meshRadio, localInfo);
+  initKeys();
+  ui::splash(g_mesh->hasKey() ? "Chaves PKI prontas" : "Chaves PKI: erro");
   g_mesh->setPacketLogger(sdlog::packet);
   if (storage::ok()) {
     int nn = 0, nm = 0;

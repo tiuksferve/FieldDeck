@@ -13,6 +13,41 @@ Message& MessageStore::add(const Message& m) {
   return ring_[slot];
 }
 
+// Compacta o anel no lugar, mantendo a ordem e o estado de lida.
+template <typename Pred>
+size_t MessageStore::removeWhere(Pred drop) {
+  size_t kept = 0, removed = 0;
+  const size_t start = (head_ + MAX_MESSAGES - count_) % MAX_MESSAGES;
+  for (size_t i = 0; i < count_; i++) {
+    const size_t from = (start + i) % MAX_MESSAGES;
+    if (drop(ring_[from])) { removed++; continue; }
+    const size_t to = (start + kept) % MAX_MESSAGES;
+    if (to != from) {
+      ring_[to] = ring_[from];
+      read_[to] = read_[from];
+    }
+    kept++;
+  }
+  if (!removed) return 0;
+  for (size_t i = kept; i < count_; i++) ring_[(start + i) % MAX_MESSAGES] = Message();
+  count_ = kept;
+  head_ = (start + kept) % MAX_MESSAGES;
+  version_++;
+  return removed;
+}
+
+size_t MessageStore::removeConversation(const ConvKey& k, uint32_t localNum) {
+  return removeWhere([&](const Message& m) { return keyOf(m, localNum) == k; });
+}
+
+size_t MessageStore::remove(uint32_t id, uint32_t from) {
+  return removeWhere([&](const Message& m) { return m.id == id && m.from == from; });
+}
+
+size_t MessageStore::removeAllDms() {
+  return removeWhere([](const Message& m) { return m.isDm; });
+}
+
 Message* MessageStore::findById(uint32_t id, uint32_t from) {
   for (size_t i = count_; i-- > 0;) {
     Message& m = at(i);
