@@ -28,6 +28,7 @@
 #include "ui/fonts/interb_12.h"
 #include "ui/fonts/interb_16.h"
 #include "ui/fonts/interb_34.h"
+#include "ui/emoji_data.h"  // Twemoji 14 px (tools/mkemoji.py)
 
 namespace ui {
 
@@ -172,51 +173,232 @@ static uint16_t snrColor(float snr) {
   return C_RED;
 }
 
-// O efont não tem emoji: tira-os (e os selectores de variação) para mostrar.
+// ── emoji ──────────────────────────────────────────────────────────────────
+// O Inter não tem emoji: desenham-se a partir das imagens do Twemoji guardadas
+// no firmware (emoji_data.h). Tons de pele, selectores de variação e o resto
+// das sequências com ZWJ não se desenham (fica o emoji de base).
+
+static int utf8Next(const char* s, uint32_t& cp) {
+  const uint8_t* p = (const uint8_t*)s;
+  int n;
+  if (*p < 0x80) { cp = *p; return 1; }
+  if ((*p & 0xE0) == 0xC0) { cp = *p & 0x1F; n = 2; }
+  else if ((*p & 0xF0) == 0xE0) { cp = *p & 0x0F; n = 3; }
+  else if ((*p & 0xF8) == 0xF0) { cp = *p & 0x07; n = 4; }
+  else { cp = '?'; return 1; }
+  for (int i = 1; i < n; i++) {
+    if ((p[i] & 0xC0) != 0x80) { cp = '?'; return i; }
+    cp = (cp << 6) | (p[i] & 0x3F);
+  }
+  return n;
+}
+
+static int emojiIndex(uint32_t key) {
+  int lo = 0, hi = EMOJI_COUNT - 1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    if (EMOJI_KEYS[mid] == key) return mid;
+    if (EMOJI_KEYS[mid] < key) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
+// Símbolos abaixo de U+1F000 que já são emoji sem o FE0F (Emoji_Presentation).
+static bool bmpEmojiDefault(uint32_t c) {
+  static const uint16_t R[][2] = {{0x231A, 0x231B}, {0x23E9, 0x23EC}, {0x23F0, 0x23F0}, {0x23F3, 0x23F3},
+                                  {0x25FD, 0x25FE}, {0x2614, 0x2615}, {0x2648, 0x2653}, {0x267F, 0x267F},
+                                  {0x2693, 0x2693}, {0x26A1, 0x26A1}, {0x26AA, 0x26AB}, {0x26BD, 0x26BE},
+                                  {0x26C4, 0x26C5}, {0x26CE, 0x26CE}, {0x26D4, 0x26D4}, {0x26EA, 0x26EA},
+                                  {0x26F2, 0x26F3}, {0x26F5, 0x26F5}, {0x26FA, 0x26FA}, {0x26FD, 0x26FD},
+                                  {0x2705, 0x2705}, {0x270A, 0x270B}, {0x2728, 0x2728}, {0x274C, 0x274C},
+                                  {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757}, {0x2795, 0x2797},
+                                  {0x27B0, 0x27B0}, {0x27BF, 0x27BF}, {0x2B1B, 0x2B1C}, {0x2B50, 0x2B50},
+                                  {0x2B55, 0x2B55}};
+  for (auto& r : R)
+    if (c >= r[0] && c <= r[1]) return true;
+  return false;
+}
+
+static bool emojiTail(uint32_t c) {  // não se desenham: variação, tons de pele, etiquetas
+  return c == 0xFE0F || c == 0xFE0E || (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0xE0020 && c <= 0xE007F);
+}
+
+// Há um emoji em s? Devolve os bytes que ocupa (com o que vem agarrado) e o
+// índice da imagem em idx (-1 = invisível: só se salta). 0 = texto normal.
+static int emojiAt(const char* s, int& idx) {
+  idx = -1;
+  uint32_t c1, c2 = 0;
+  const int n1 = utf8Next(s, c1);
+  int n = n1;
+  if (c1 < 0x80) {  // tecla: 1 + [FE0F] + U+20E3
+    if (!((c1 >= '0' && c1 <= '9') || c1 == '#' || c1 == '*')) return 0;
+    int m = n1, n2 = utf8Next(s + m, c2);
+    if (c2 == 0xFE0F) { m += n2; n2 = utf8Next(s + m, c2); }
+    if (c2 != 0x20E3) return 0;
+    idx = emojiIndex(0x40000000 | c1);
+    return idx >= 0 ? m + n2 : 0;
+  }
+  if (c1 < 0x2000) return 0;
+  if (c1 == 0x200D || emojiTail(c1)) return n1;  // pedaço solto de uma sequência
+  if (c1 >= 0x1F1E6 && c1 <= 0x1F1FF) {          // bandeira: dois indicadores regionais
+    const int n2 = utf8Next(s + n1, c2);
+    if (c2 >= 0x1F1E6 && c2 <= 0x1F1FF) {
+      idx = emojiIndex(0x80000000 | (c1 - 0x1F1E6) << 8 | (c2 - 0x1F1E6));
+      return n1 + n2;
+    }
+    return n1;
+  }
+  uint32_t next = 0;
+  utf8Next(s + n1, next);
+  if (c1 < 0x1F000 && next != 0xFE0F && !bmpEmojiDefault(c1)) return 0;  // símbolo de texto (↔, ★…)
+  idx = emojiIndex(c1);
+  if (idx < 0 && c1 < 0x1F000) return 0;
+  for (;;) {  // o que vem agarrado: variação, tom de pele, ZWJ + outro emoji
+    uint32_t c;
+    const int k = utf8Next(s + n, c);
+    if (!s[n]) break;
+    if (emojiTail(c)) { n += k; continue; }
+    if (c == 0x200D) {
+      n += k;
+      if (s[n]) n += utf8Next(s + n, c);
+      continue;
+    }
+    break;
+  }
+  return n;
+}
+
+// Tira o que não se consegue mostrar (sequências sem imagem, \r) e espaços duplos.
 static void displayText(const char* in, char* out, size_t cap) {
   size_t o = 0;
-  const uint8_t* p = (const uint8_t*)in;
-  while (*p && o + 4 < cap) {
-    uint32_t cp;
-    int n;
-    if (*p < 0x80) { cp = *p; n = 1; }
-    else if ((*p & 0xE0) == 0xC0) { cp = *p & 0x1F; n = 2; }
-    else if ((*p & 0xF0) == 0xE0) { cp = *p & 0x0F; n = 3; }
-    else if ((*p & 0xF8) == 0xF0) { cp = *p & 0x07; n = 4; }
-    else { p++; continue; }
-    for (int i = 1; i < n; i++) {
-      if ((p[i] & 0xC0) != 0x80) { n = i; cp = '?'; break; }
-      cp = (cp << 6) | (p[i] & 0x3F);
-    }
-    bool drop = cp >= 0x1F000 || (cp >= 0x2600 && cp <= 0x27BF) || cp == 0xFE0F || cp == 0x200D || cp == '\r';
-    if (!drop) {
-      const bool space = cp == ' ' || cp == '\n' || cp == '\t';
-      if (space) {
-        if (o && out[o - 1] != ' ') out[o++] = ' ';  // sem espaços duplos (ex.: emoji retirado)
-      } else {
-        for (int i = 0; i < n; i++) out[o++] = char(p[i]);
+  const char* p = in;
+  while (*p && o + 1 < cap) {
+    int idx;
+    const int e = emojiAt(p, idx);
+    if (e) {
+      if (idx >= 0 && o + e < cap) {
+        memcpy(out + o, p, e);
+        o += e;
       }
+      p += e;
+      continue;
+    }
+    uint32_t cp;
+    const int n = utf8Next(p, cp);
+    if (cp == '\r') { p += n; continue; }
+    if (cp == ' ' || cp == '\n' || cp == '\t') {
+      if (o && out[o - 1] != ' ') out[o++] = ' ';
+    } else if (o + n < cap) {
+      memcpy(out + o, p, n);
+      o += n;
     }
     p += n;
   }
   out[o] = 0;
-  // espaço inicial deixado por um emoji retirado
   size_t lead = 0;
   while (out[lead] == ' ') lead++;
   if (lead) memmove(out, out + lead, strlen(out + lead) + 1);
 }
 
+static bool mayHaveEmoji(const char* s) {
+  for (const uint8_t* p = (const uint8_t*)s; *p; p++)
+    if (*p >= 0xE2) return true;  // U+2000 em diante (e as teclas 1️⃣, que trazem U+20E3)
+  return false;
+}
+
+static int emojiScale() { return cv.fontHeight() >= 28 ? 2 : 1; }
+
+// Desenha a imagem idx com o canto em (x, y), misturada com o que está por baixo.
+static void drawEmoji(int idx, int x, int y, int sc) {
+  uint16_t* buf = static_cast<uint16_t*>(cv.getBuffer());
+  if (!buf) return;
+  int32_t clx, cly, clw, clh;
+  cv.getClipRect(&clx, &cly, &clw, &clh);
+  const int S = EMOJI_SIZE, BW = cv.width();
+  const uint16_t* rgb = EMOJI_RGB + size_t(idx) * S * S;
+  const uint8_t* al = EMOJI_ALPHA + size_t(idx) * (S * S / 2);
+  for (int j = 0; j < S * sc; j++)
+    for (int i = 0; i < S * sc; i++) {
+      const int px = x + i, py = y + j;
+      if (px < clx || py < cly || px >= clx + clw || py >= cly + clh) continue;
+      const int k = (j / sc) * S + i / sc;
+      const int a = (al[k >> 1] >> ((k & 1) * 4)) & 15;
+      if (!a) continue;
+      const uint16_t c = rgb[k];
+      uint16_t& d = buf[py * BW + px];
+      if (a == 15) { d = uint16_t((c >> 8) | (c << 8)); continue; }
+      const uint16_t b = uint16_t((d >> 8) | (d << 8));
+      const int r = (((c >> 11) * a) + ((b >> 11) * (15 - a))) / 15;
+      const int g = ((((c >> 5) & 63) * a) + (((b >> 5) & 63) * (15 - a))) / 15;
+      const int bl = (((c & 31) * a) + ((b & 31) * (15 - a))) / 15;
+      const uint16_t m = uint16_t(r << 11 | g << 5 | bl);
+      d = uint16_t((m >> 8) | (m << 8));
+    }
+}
+
+// Percorre s em pedaços de texto e emoji: run(texto) / emo(idx). Fonte já escolhida.
+template <class TextFn, class EmoFn>
+static void emojiRuns(const char* s, TextFn run, EmoFn emo) {
+  char part[160];
+  size_t n = 0;
+  while (*s) {
+    int idx;
+    const int e = emojiAt(s, idx);
+    if (e) {
+      if (n) { part[n] = 0; run(part); n = 0; }
+      if (idx >= 0) emo(idx);
+      s += e;
+      continue;
+    }
+    uint32_t cp;
+    const int k = utf8Next(s, cp);
+    if (n + k >= sizeof(part) - 1) { part[n] = 0; run(part); n = 0; }
+    memcpy(part + n, s, k);
+    n += k;
+    s += k;
+  }
+  if (n) { part[n] = 0; run(part); }
+}
+
+static int richWidth(const char* s) {
+  const int adv = EMOJI_SIZE * emojiScale() + 2;
+  int w = 0;
+  emojiRuns(s, [&](const char* t) { w += cv.textWidth(t); }, [&](int) { w += adv; });
+  return w;
+}
+
 static void txt(int x, int y, const char* s, uint16_t color, const lgfx::IFont* f = F_BODY,
                 textdatum_t datum = textdatum_t::top_left) {
   cv.setFont(f);
-  cv.setTextDatum(datum);
   cv.setTextColor(color);
-  cv.drawString(s, x, y);
+  if (!mayHaveEmoji(s)) {
+    cv.setTextDatum(datum);
+    cv.drawString(s, x, y);
+    return;
+  }
+  // com emoji: desenha-se pedaço a pedaço, alinhado como um texto só
+  const int w = richWidth(s), fh = cv.fontHeight(), sc = emojiScale();
+  const int hz = datum & 3, vt = datum & ~3;
+  int cx = hz == 1 ? x - w / 2 : hz == 2 ? x - w : x;
+  int top = vt == 0 ? y : vt == 4 ? y - fh / 2 : vt == 8 ? y - fh : y - fh * 4 / 5;
+  const int ey = top + (fh - EMOJI_SIZE * sc) / 2;
+  cv.setTextDatum(textdatum_t(vt));
+  emojiRuns(
+      s,
+      [&](const char* t) {
+        cv.drawString(t, cx, y);
+        cx += cv.textWidth(t);
+      },
+      [&](int idx) {
+        drawEmoji(idx, cx + 1, ey, sc);
+        cx += EMOJI_SIZE * sc + 2;
+      });
 }
 
 static int txtW(const char* s, const lgfx::IFont* f = F_BODY) {
   cv.setFont(f);
-  return cv.textWidth(s);
+  return mayHaveEmoji(s) ? richWidth(s) : cv.textWidth(s);
 }
 
 // Corta com "…" para caber em maxW.
@@ -256,7 +438,7 @@ static int wrap(const char* in, int maxW, char lines[][120], int maxLines, const
       if (len + n >= sizeof(line) - 1) break;
       memcpy(line + len, q, n);
       line[len + n] = 0;
-      if (cv.textWidth(line) > maxW) { line[len] = 0; break; }
+      if ((mayHaveEmoji(line) ? richWidth(line) : cv.textWidth(line)) > maxW) { line[len] = 0; break; }
       if (*q == ' ') { lastBreak = q; lenAtBreak = len; }
       len += n;
       q += n;
@@ -819,6 +1001,7 @@ static void drawTopBar(const TopBarInfo& tb) {
 
 // ── animação de arranque ──────────────────────────────────────────────────
 #include "ui/bootanim.h"
+#include "ui/notifyanim.h"
 
 static void initDisplay(uint8_t brightness) {
   loadFonts();
@@ -882,11 +1065,34 @@ static bool mapCenter(const MapScene& s, double& lat, double& lon) {
   return true;
 }
 
+// Há mosaico deste zoom no centro? (os mapas podem ter mais detalhe só numa
+// região, p. ex. Europa até z7 e Portugal até z14). Guarda a última resposta.
+static bool tileAt(int z, double lat, double lon) {
+  static uint32_t cx[19], cy[19];
+  static int8_t known[19];  // 0 desconhecido, 1 há, -1 não há
+  double px, py;
+  mercator(lat, lon, z, px, py);
+  const uint32_t x = uint32_t(px / 256), y = uint32_t(py / 256);
+  if (known[z] && cx[z] == x && cy[z] == y) return known[z] > 0;
+  char p[48];
+  snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
+  bool ok = storage::exists(p);
+  if (!ok) {
+    snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.png", z, unsigned(x), unsigned(y));
+    ok = storage::exists(p);
+  }
+  cx[z] = x;
+  cy[z] = y;
+  known[z] = ok ? 1 : -1;
+  return ok;
+}
+
 static int autoZoom(const MapScene& s, double clat, double clon) {
   const MapPt* f = s.focus >= 0 ? &s.pts[s.focus] : nullptr;
   int best = -1;
   for (int z = 18; z >= 1; z--) {
     if (!(mapZoomsMask & (1UL << z))) continue;
+    if (!tileAt(z, clat, clon)) continue;  // sem mosaico aqui: um zoom mais largo
     if (best < 0) best = z;
     double cx, cy;
     mercator(clat, clon, z, cx, cy);

@@ -52,7 +52,7 @@ a salta.
 
 | Tecla | O que faz |
 |---|---|
-| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Uma mensagem nova acende o ecrã 8 s para a ver, ainda travado |
+| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Só uma **mensagem direta** nova acorda o ecrã (Meshtastic e MeshCore), com um aviso animado: o envelope forma-se e aparece o nome de quem escreveu. Fica 8 s, ainda travado; o clique no trackball destrava e abre a conversa. As mensagens de canal só tocam o som (se estiver ligado) |
 | trackball ← → | separador anterior ou seguinte (pára no primeiro e no último). Enquanto rola para cima ou para baixo, os pequenos toques para o lado são ignorados |
 | clique num valor das definições | entra no **ajuste**: o campo fica azul, ← → mudam o valor e outro clique confirma (↑ ↓ ou Backspace também saem). Assim um toque sem querer no trackball nunca muda nada |
 | trackball ↑ ↓ | escolher na lista ou deslocar |

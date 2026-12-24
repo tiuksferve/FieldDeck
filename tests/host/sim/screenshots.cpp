@@ -772,6 +772,42 @@ int main() {
   check(!ui::screenIsOn(), "travado: teclas e trackball n\xC3\xA3o acendem o ecr\xC3\xA3");
   press(IN_CLICK);
   check(ui::screenIsOn(), "clique do trackball destrava");
+  // ── aviso animado de mensagem direta (acorda travado; as de canal não) ──
+  press(IN_LOCK);
+  {
+    Message m;
+    m.id = 0x5151;
+    m.from = 0xc41f0d77;
+    m.channel = 0;
+    m.isDm = false;
+    m.to = 0xffffffff;
+    m.ms = g_simMs;
+    m.status = MSG_RECEIVED;
+    snprintf(m.text, sizeof(m.text), "canal: nao acorda");
+    g_msgs.add(m);
+    ui::loop();
+    g_simMs += 200;
+    ui::loop();
+    check(!ui::notifying(), "mensagem de canal n\xC3\xA3o acorda nem anima");
+    m.id = 0x5152;
+    m.isDm = true;
+    m.to = ME;
+    m.ms = g_simMs;
+    snprintf(m.text, sizeof(m.text), "Estou a chegar ao repetidor \xF0\x9F\x93\xA1\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD \xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\x87\xB5\xF0\x9F\x87\xB9 1\xEF\xB8\x8F\xE2\x83\xA3 \xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7 ok");
+    g_msgs.add(m);
+    ui::loop();
+    g_simMs += 700;
+    ui::loop();
+    savePng("aviso-dm-a-formar");
+    g_simMs += 2000;
+    ui::loop();
+    savePng("aviso-dm");
+    check(ui::notifying() && !ui::screenIsOn(), "direta nova: aviso animado, ainda travado");
+    press(IN_CLICK);
+    check(ui::screenIsOn() && !ui::notifying(), "clique abre a conversa e destrava");
+    shot("dm-emoji");
+    key(0x08);
+  }
   // ── procurar um nó ──
   key('b');
   type("ru");

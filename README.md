@@ -179,7 +179,7 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 
 | Tecla | Acção |
 |---|---|
-| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Uma mensagem nova acende o ecrã 8 s para a ver, ainda travado |
+| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Só uma **mensagem direta** nova acorda o ecrã (Meshtastic e MeshCore), com um aviso animado: o envelope forma-se e aparece o nome de quem escreveu. Fica 8 s, ainda travado; o clique no trackball destrava e abre a conversa. As mensagens de canal só tocam o som (se estiver ligado) |
 | trackball ← → | separador anterior/seguinte (pára no primeiro e no último, não dá a volta). O trackball pede alguns impulsos por passo e, enquanto se rola num eixo, ignora o que escapa no outro (`src/hw/trackball.h`) |
 | clique num valor (número ou lista) das definições | modo de ajuste (campo azul): ← → mudam o valor, clique confirma; ↑ ↓ / Backspace saem. Sem o clique o trackball nunca muda um valor |
 | `1`…`9` | saltar para um separador (fora da escrita) |
@@ -574,7 +574,24 @@ Os mosaicos ficam numa cache de 6 em PSRAM.
 python3 tools/maptiles.py origem/ /media/SD/maps   # JPEG escuro; --png, --light
 ```
 
-Use uma fonte que permita descarregar mosaicos em lote: a política de uso do
+**Gerar os mosaicos a partir do OpenStreetMap (recomendado):** `tools/vecmap.py`
+desenha-os já no estilo escuro, a partir de um extracto vectorial
+[Protomaps](https://docs.protomaps.com/basemaps/downloads) (dados OSM, ODbL; o
+download dos extractos é livre). Exemplo: Europa até z7 e Portugal até z14.
+
+```bash
+pip install pmtiles mapbox-vector-tile pillow   # e o binário pmtiles (go-pmtiles)
+B=https://build.protomaps.com/AAAAMMDD.pmtiles
+pmtiles extract $B europa.pmtiles   --bbox=-25,34,45,72        --maxzoom=7
+pmtiles extract $B portugal.pmtiles --bbox=-9.6,36.9,-6.1,42.2 --maxzoom=14
+python3 tools/vecmap.py europa.pmtiles   maps --minzoom 1 --maxzoom 7
+python3 tools/vecmap.py portugal.pmtiles maps --minzoom 8 --maxzoom 14
+# copie maps/ para /maps no cartão
+```
+
+Fora da zona com mais detalhe, o zoom automático usa o maior zoom que existe ali.
+
+Outra fonte de mosaicos tem de permitir descarregá-los em lote: a política de uso do
 `tile.openstreetmap.org` proíbe-o. Boas opções são um extracto próprio com
 OpenMapTiles/TileMill, ou um fornecedor com plano para uso offline. Para uma
 cidade, z10–z14 cabe em poucas dezenas de MB.
@@ -584,6 +601,11 @@ cidade, z10–z14 cabe em poucas dezenas de MB.
 A interface usa a Inter (SIL Open Font License, `src/ui/fonts/LICENSE-Inter.txt`)
 em 10, 12, 16 e 34 px com anti-aliasing. `tools/mkvlw.py` gera os cabeçalhos VLW a partir
 de um TTF.
+
+Os emoji vêm do [Twemoji](https://github.com/jdecked/twemoji) (gráficos © Twitter/X e
+colaboradores, CC-BY 4.0, `src/ui/LICENSE-Twemoji.txt`): 1698 imagens de 14 px no
+firmware (emoji de um código, bandeiras e teclas 0–9), geradas por `tools/mkemoji.py`
+em `src/ui/emoji_data.h`. Tons de pele e sequências com ZWJ mostram o emoji de base.
 
 ## App do telemóvel por Bluetooth
 

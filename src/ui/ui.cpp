@@ -27,6 +27,7 @@ static Tab tab = T_NODES;
 static bool dirty = true;
 static uint32_t lastDraw = 0;
 static bool screenOn = true;
+static ConvKey notifyKey;           // conversa do aviso animado (o clique abre-a)
 static bool locked = false;        // trava: só o clique do trackball a abre
 static uint32_t lockedWakeMs = 0;  // acendeu travado (mensagem nova): apaga-se sozinho
 static void lockNow() {
@@ -2102,6 +2103,8 @@ static bool arrowsChangeValues() {
   return false;
 }
 
+static void setTab(int t);
+
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
   langEn = config::get().lang;
@@ -2109,6 +2112,17 @@ void handle(const InputEvent& ev) {
   // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
   if (ev.kind == IN_LOCK) {
     if (screenOn && !locked) lockNow();
+    return;
+  }
+  if (notify::running() && screenOn) {  // aviso no ecrã: o clique abre a conversa
+    if (locked && ev.kind != IN_CLICK) return;
+    notify::stop();
+    dirty = true;
+    if (ev.kind == IN_CLICK) {
+      locked = false;
+      setTab(T_MSGS);
+      openChat(notifyKey);
+    }
     return;
   }
   if (!screenOn || locked) {
@@ -2205,6 +2219,9 @@ void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
 
 // ── som das mensagens novas ─────────────────────────────────────────────────
 static uint32_t soundMark = 0;  // millis() da mensagem mais recente já vista
+static bool newDm = false;      // soundCheck viu uma direta nova (para o aviso animado)
+static ConvKey newDmKey;
+static uint32_t newDmFrom = 0;
 
 static void soundCheck() {
   const uint32_t local = D.mesh->localNum();
@@ -2216,7 +2233,12 @@ static void soundCheck() {
     if (int32_t(m.ms - newest) > 0) newest = m.ms;
     if (m.from == local || m.bot) continue;
     const ConvKey k = D.msgs->keyOf(m, local);
-    if (screenOn && tab == T_MSGS && inChat && chatKey == k) continue;  // já está a ver
+    if (screenOn && !locked && tab == T_MSGS && inChat && chatKey == k) continue;  // já está a ver
+    if (k.dm && !newDm) {
+      newDm = true;
+      newDmKey = k;
+      newDmFrom = m.from;
+    }
     if (convSounds(k)) tone = max(tone, k.dm ? int(sound::TONE_DM) : int(sound::TONE_CHANNEL));
   }
   soundMark = newest;
@@ -2226,6 +2248,7 @@ static void soundCheck() {
 static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastBotVersion = 0;
 
 bool screenIsOn() { return screenOn && !locked; }
+bool notifying() { return screenOn && notify::running(); }
 
 void loop() {
   const uint32_t now = millis();
@@ -2239,18 +2262,24 @@ void loop() {
   if (D.msgs->version() != lastMsgsVersion) {
     lastMsgsVersion = D.msgs->version();
     dirty = true;
+    newDm = false;
     soundCheck();
-    // Só uma mensagem NOVA por ler acorda o ecrã (não um ACK ou uma mudança de
-    // estado), e fica aceso o tempo normal em vez de se apagar logo a seguir.
-    static unsigned lastUnread = 0;
-    const unsigned unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
-    if (!screenOn && unread > lastUnread) {  // acende para mostrar, mas continua travado
-      screenOn = true;
-      backlightSet(c.brightness);
-      lockedWakeMs = now ? now : 1;
-      toast(L("Travado: carregue no trackball", "Locked: press the trackball"));
+    // Só uma mensagem DIRETA nova acorda o ecrã, com o aviso animado (as de
+    // canal não o acordam). Travado, acende e volta a apagar-se sem destravar.
+    if (newDm) {
+      notify::start(nodeLong(newDmFrom),
+                    locked || !screenOn ? L("Mensagem direta \xC2\xB7 carregue no trackball", "Direct message \xC2\xB7 press the trackball")
+                                        : L("Mensagem direta \xC2\xB7 OK para abrir", "Direct message \xC2\xB7 OK to open"),
+                    0x2EA043);
+      notifyKey = newDmKey;
+      if (!screenOn) {
+        screenOn = true;
+        backlightSet(c.brightness);
+        lockedWakeMs = now ? now : 1;
+      } else if (locked) {
+        lockedWakeMs = now ? now : 1;
+      }
     }
-    lastUnread = unread;
     if (tab == T_MSGS && inChat) D.msgs->markRead(chatKey, D.mesh->localNum());
   }
   if (D.mesh->logVersion() != lastLogVersion) {
@@ -2264,6 +2293,14 @@ void loop() {
     backlightSet(0);
   }
   if (!screenOn) return;
+  if (notify::running()) {  // aviso de mensagem direta: ecrã inteiro, ~25 fps
+    if (now - lastDraw < 40) return;
+    lastDraw = now;
+    notify::draw(notify::elapsed());
+    cv.pushSprite(0, 0);
+    dirty = true;  // ao acabar, volta a desenhar o separador
+    return;
+  }
   // Redesenha no máximo a 8 fps; e uma vez por segundo para relógios e idades.
   if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
   dirty = false;

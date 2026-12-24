@@ -39,6 +39,7 @@ static Tab tab = T_CONTACTS;
 static bool dirty = true;
 static uint32_t lastDraw = 0;
 static bool screenOn = true;
+static ConvKey notifyKey;           // conversa do aviso animado (o clique abre-a)
 static bool locked = false;        // trava: só o clique do trackball a abre
 static uint32_t lockedWakeMs = 0;  // acendeu travado (mensagem nova): apaga-se sozinho
 static void lockNow() {
@@ -1974,6 +1975,8 @@ static bool arrowsChangeValues() {
   return false;
 }
 
+static void setTab(int t);
+
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
   langEn = mc::config().lang;
@@ -1981,6 +1984,17 @@ void handle(const InputEvent& ev) {
   // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
   if (ev.kind == IN_LOCK) {
     if (screenOn && !locked) lockNow();
+    return;
+  }
+  if (notify::running() && screenOn) {  // aviso no ecrã: o clique abre a conversa
+    if (locked && ev.kind != IN_CLICK) return;
+    notify::stop();
+    dirty = true;
+    if (ev.kind == IN_CLICK) {
+      locked = false;
+      setTab(T_MSGS);
+      openChat(notifyKey);
+    }
     return;
   }
   if (!screenOn || locked) {
@@ -2073,6 +2087,9 @@ void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
 // ── som das mensagens novas ─────────────────────────────────────────────────
 static uint32_t soundMark = 0;
 
+static bool newDm = false;  // soundCheck viu uma direta nova (para o aviso animado)
+static ConvKey newDmKey;
+
 static void soundCheck() {
   uint32_t newest = soundMark;
   int tone = -1;
@@ -2081,7 +2098,11 @@ static void soundCheck() {
     if (int32_t(m.ms - soundMark) <= 0) break;
     if (int32_t(m.ms - newest) > 0) newest = m.ms;
     if (m.mine || m.cli) continue;
-    if (screenOn && tab == T_MSGS && inChat && chatKey == m.conv) continue;
+    if (screenOn && !locked && tab == T_MSGS && inChat && chatKey == m.conv) continue;
+    if (m.conv.kind == mc::CONV_DM && !newDm) {
+      newDm = true;
+      newDmKey = m.conv;
+    }
     if (convSounds(m.conv))
       tone = max(tone, m.conv.kind == mc::CONV_CHANNEL ? int(sound::TONE_CHANNEL) : int(sound::TONE_DM));
   }
@@ -2102,17 +2123,22 @@ void loop() {
   if (NODE.messagesVersion() != lastMsgsVersion) {
     lastMsgsVersion = NODE.messagesVersion();
     dirty = true;
+    newDm = false;
     soundCheck();
-    // Só uma mensagem NOVA por ler acorda o ecrã, e fica aceso o tempo normal.
-    static unsigned lastUnread = 0;
-    const unsigned unread = unsigned(NODE.unreadTotal());
-    if (!screenOn && unread > lastUnread) {  // acende para mostrar, mas continua travado
-      screenOn = true;
-      backlightSet(c.brightness);
+    // Só uma mensagem DIRETA nova acorda o ecrã, com o aviso animado (as de
+    // canal e das rooms não o acordam). Travado, acende sem destravar.
+    if (newDm) {
+      notify::start(convName(newDmKey),
+                    locked || !screenOn ? L("Mensagem direta \xC2\xB7 carregue no trackball", "Direct message \xC2\xB7 press the trackball")
+                                        : L("Mensagem direta \xC2\xB7 OK para abrir", "Direct message \xC2\xB7 OK to open"),
+                    0x4AA3FF);
+      notifyKey = newDmKey;
+      if (!screenOn) {
+        screenOn = true;
+        backlightSet(c.brightness);
+      }
       lockedWakeMs = now ? now : 1;
-      toast(L("Travado: carregue no trackball", "Locked: press the trackball"));
     }
-    lastUnread = unread;
     if (tab == T_MSGS && inChat) NODE.markRead(chatKey);
   }
   if (NODE.logVersion() != lastLogVersion) {
@@ -2126,6 +2152,14 @@ void loop() {
     backlightSet(0);
   }
   if (!screenOn) return;
+  if (notify::running()) {  // aviso de mensagem direta: ecrã inteiro, ~25 fps
+    if (now - lastDraw < 40) return;
+    lastDraw = now;
+    notify::draw(notify::elapsed());
+    cv.pushSprite(0, 0);
+    dirty = true;
+    return;
+  }
   if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
   dirty = false;
   lastDraw = now;
