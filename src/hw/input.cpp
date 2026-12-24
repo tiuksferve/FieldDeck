@@ -12,6 +12,8 @@ static uint32_t g_lastActivity = 0;
 static uint32_t g_lastKbPoll = 0;
 static bool g_clickDown = false;
 static uint32_t g_clickChangedMs = 0;
+static bool g_lockSent = false;  // o carregar longo já deu IN_LOCK: o largar não é clique
+static constexpr uint32_t LOCK_HOLD_MS = 900;
 static TrackballFilter g_tb;  // passos e eixo dominante (hw/trackball.h)
 
 static void IRAM_ATTR isrUp() { g_up++; }
@@ -36,6 +38,14 @@ bool input::begin() {
 }
 
 bool input::keyboardOk() { return g_kbOk; }
+
+void input::keyboardLight(bool on) {
+  if (!g_kbOk) return;
+  Wire.beginTransmission(KB_I2C_ADDR);
+  Wire.write(0x01);  // brilho da luz do teclado (firmware LILYGO do C3)
+  Wire.write(on ? 127 : 0);
+  Wire.endTransmission();
+}
 uint32_t input::lastActivityMs() { return g_lastActivity; }
 void input::noteActivity() { g_lastActivity = millis(); }
 
@@ -55,12 +65,19 @@ static void collect(uint32_t now) {
 bool input::next(InputEvent& ev) {
   ev = InputEvent();
   const uint32_t now = millis();
-  // Clique com debounce de 30 ms, evento ao carregar.
+  // Clique com debounce de 30 ms. Sai ao largar; se ficar carregado
+  // LOCK_HOLD_MS, sai IN_LOCK (bloquear) e o largar já não conta.
   bool down = digitalRead(PIN_TB_CLICK) == LOW;
   if (down != g_clickDown && now - g_clickChangedMs > 30) {
     g_clickDown = down;
     g_clickChangedMs = now;
-    if (down) { ev.kind = IN_CLICK; g_lastActivity = now; return true; }
+    if (down) g_lockSent = false;
+    else if (!g_lockSent) { ev.kind = IN_CLICK; g_lastActivity = now; return true; }
+  }
+  if (g_clickDown && !g_lockSent && now - g_clickChangedMs >= LOCK_HOLD_MS) {
+    g_lockSent = true;
+    ev.kind = IN_LOCK;
+    return true;
   }
   collect(now);
   ev.kind = g_tb.next(now);

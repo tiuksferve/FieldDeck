@@ -179,6 +179,7 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 
 | Tecla | Acção |
 |---|---|
+| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Uma mensagem nova acende o ecrã 8 s para a ver, ainda travado |
 | trackball ← → | separador anterior/seguinte (pára no primeiro e no último, não dá a volta). O trackball pede alguns impulsos por passo e, enquanto se rola num eixo, ignora o que escapa no outro (`src/hw/trackball.h`) |
 | clique num valor (número ou lista) das definições | modo de ajuste (campo azul): ← → mudam o valor, clique confirma; ↑ ↓ / Backspace saem. Sem o clique o trackball nunca muda um valor |
 | `1`…`9` | saltar para um separador (fora da escrita) |

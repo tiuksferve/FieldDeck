@@ -45,7 +45,8 @@ void splashDone();            // fim do arranque: anima até ao fim (uma tecla s
 void splashRedraw();          // simulador: redesenha o quadro atual
 void handle(const InputEvent& ev);
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys);  // leitura do ecrã tátil (n = 0: levantou)
-void loop();                    // redesenha quando há mudanças; desliga o ecrã
+void loop();        // redesenha quando há mudanças; desliga o ecrã
+bool screenIsOn();  // false = apagado (travado ou em repouso)
 void toast(const char* text);
 
 }  // namespace ui

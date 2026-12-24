@@ -30,6 +30,14 @@ static Tab tab = T_POS;
 static bool dirty = true;
 static uint32_t lastDraw = 0;
 static bool screenOn = true;
+static bool locked = false;        // trava: só o clique do trackball a abre
+static uint32_t lockedWakeMs = 0;  // acendeu travado (mensagem nova): apaga-se sozinho
+static void lockNow() {
+  locked = true;
+  screenOn = false;
+  backlightSet(0);
+  input::keyboardLight(false);  // volta a acender-se com Alt+B
+}
 
 void toast(const char* text) {
   snprintf(toastText, sizeof(toastText), "%s", text);
@@ -2231,7 +2239,15 @@ static void goBack() {
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
   langEn = hamcfg::get().lang;
-  if (!screenOn) {
+  // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
+  // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
+  if (ev.kind == IN_LOCK) {
+    if (screenOn && !locked) lockNow();
+    return;
+  }
+  if (!screenOn || locked) {
+    if (ev.kind != IN_CLICK) return;
+    locked = false;
     screenOn = true;
     backlightSet(hamcfg::get().brightness);
     dirty = true;
@@ -2268,13 +2284,8 @@ static const TouchHooks touchHooks = {
 
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
   langEn = hamcfg::get().lang;
-  if (!screenOn) {
-    if (n) {
-      screenOn = true;
-      backlightSet(hamcfg::get().brightness);
-      dirty = true;
-      gestures = GestureDetector();
-    }
+  if (!screenOn || locked) {  // travado: o ecrã tátil não faz nada (só o clique do trackball)
+    gestures = GestureDetector();
     return;
   }
   if (touchFeed(touchHooks, millis(), n, xs, ys)) dirty = true;
@@ -2286,10 +2297,9 @@ void loop() {
   const uint32_t now = millis();
   const hamcfg::Config& c = hamcfg::get();
   langEn = c.lang;
-  if (screenOn && c.screenOffS && now - input::lastActivityMs() > c.screenOffS * 1000UL &&
+  if (screenOn && !locked && c.screenOffS && now - input::lastActivityMs() > c.screenOffS * 1000UL &&
       !(tab == T_SAT && satDetail)) {  // a seguir um satélite o ecrã fica ligado
-    screenOn = false;
-    backlightSet(0);
+    lockNow();  // o repouso também trava
   }
   if (touchTick(touchHooks, now)) dirty = true;
   const uint32_t ep = platform::epoch();
@@ -2303,6 +2313,10 @@ void loop() {
     dirty = true;
   }
   if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
+  if (locked && screenOn && now - lockedWakeMs > 8000) {  // espreitar travado: 8 s e apaga
+    screenOn = false;
+    backlightSet(0);
+  }
   if (!screenOn) return;
   if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
   dirty = false;

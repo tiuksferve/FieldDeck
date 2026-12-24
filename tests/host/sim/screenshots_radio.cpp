@@ -47,6 +47,8 @@ const GpsState& gps::state() { return g_gps; }
 int power::percent() { return 81; }
 float power::voltage() { return 4.01f; }
 uint32_t input::lastActivityMs() { return g_simMs; }
+void input::keyboardLight(bool) {}
+void input::noteActivity() {}
 static sound::Settings g_snd;
 sound::Settings& sound::settings() { return g_snd; }
 void sound::saveSettings() {}

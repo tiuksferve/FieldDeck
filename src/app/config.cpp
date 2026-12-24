@@ -1,5 +1,7 @@
 #include "app/config.h"
 
+#include <ctype.h>
+
 #include <stddef.h>
 #include <stdio.h>
 #include <strings.h>
@@ -65,7 +67,10 @@ static int putChannel(const char* name, const uint8_t* psk, uint8_t pskLen, int 
   ChannelCfg& ch = g_config.channel[i];
   if (!ch.enabled || i != 0) {
     const bool existed = ch.enabled && strcmp(ch.name, name) == 0;
-    if (!existed) ch = ChannelCfg();
+    if (!existed) {
+      ch = ChannelCfg();
+      g_config.setMqtt(i, false, false);
+    }
     ch.enabled = true;
   }
   snprintf(ch.name, sizeof(ch.name), "%s", name);
@@ -75,6 +80,21 @@ static int putChannel(const char* name, const uint8_t* psk, uint8_t pskLen, int 
   }
   if (precision >= 0) ch.positionPrecision = uint8_t(precision);
   return i;
+}
+
+// "updown"/"mqtt"/"sim" = enviar e receber; "up" = só enviar; "down" = só
+// receber; "off"/"rf"/"nao" = nenhum. Vazio = não mexe.
+static bool parseMqtt(const char* t, int& up, int& down) {
+  char w[12];
+  size_t n = 0;
+  for (; *t && *t != ' ' && *t != '\r' && *t != '\n' && *t != '#' && n < sizeof(w) - 1; t++) w[n++] = char(tolower(*t));
+  w[n] = 0;
+  if (!w[0]) return true;
+  if (!strcmp(w, "updown") || !strcmp(w, "mqtt") || !strcmp(w, "sim") || !strcmp(w, "both")) { up = down = 1; return true; }
+  if (!strcmp(w, "up") || !strcmp(w, "uplink") || !strcmp(w, "enviar")) { up = 1; down = 0; return true; }
+  if (!strcmp(w, "down") || !strcmp(w, "downlink") || !strcmp(w, "receber")) { up = 0; down = 1; return true; }
+  if (!strcmp(w, "off") || !strcmp(w, "rf") || !strcmp(w, "nao") || !strcmp(w, "no")) { up = down = 0; return true; }
+  return false;
 }
 
 int config::addChannel(const char* name, const char* pskText, char* err, size_t errCap) {
@@ -91,7 +111,9 @@ int config::addChannel(const char* name, const char* pskText, char* err, size_t 
   while (*pskText == ' ') pskText++;
   char pk[64];
   n = 0;
-  for (; *pskText && *pskText != ' ' && *pskText != '\r' && *pskText != '\n' && n < sizeof(pk) - 1; pskText++)
+  for (; *pskText && *pskText != ' ' && *pskText != ';' && *pskText != ',' && *pskText != '\r' && *pskText != '\n' &&
+         n < sizeof(pk) - 1;
+       pskText++)
     pk[n++] = *pskText;
   pk[n] = 0;
   uint8_t key[32];
@@ -103,8 +125,23 @@ int config::addChannel(const char* name, const char* pskText, char* err, size_t 
     snprintf(err, errCap, "PSK invÃ¡lida em %s (1, 16 ou 32 bytes)", nm);
     return -1;
   }
+  // terceiro campo opcional: MQTT (enviar/receber)
+  const char* m = strchr(pskText, ';');
+  if (!m) m = strchr(pskText, ',');
+  int up = -1, down = -1;
+  if (m) {
+    m++;
+    while (*m == ' ') m++;
+    if (!parseMqtt(m, up, down)) {
+      snprintf(err, errCap, "MQTT inv\xC3\xA1lido em %s (updown, up, down, off)", nm);
+      return -1;
+    }
+  }
   int i = putChannel(nm, key, uint8_t(len), -1, err, errCap);
-  if (i >= 0) err[0] = 0;
+  if (i >= 0) {
+    err[0] = 0;
+    if (up >= 0) g_config.setMqtt(i, up, down);
+  }
   return i;
 }
 
@@ -140,10 +177,12 @@ int config::importChannelText(const char* text, char* err, size_t errCap) {
       if (!mesh::decodeChannelUrl(l, set)) { snprintf(err, errCap, "URL invÃ¡lido"); return -1; }
       for (int i = 0; i < set.count; i++) {
         const mesh::UrlChannel& u = set.ch[i];
-        if (putChannel(u.name, u.psk, u.pskLen, u.hasPrecision ? u.positionPrecision : 0, e, sizeof(e)) < 0) {
+        const int slot = putChannel(u.name, u.psk, u.pskLen, u.hasPrecision ? u.positionPrecision : 0, e, sizeof(e));
+        if (slot < 0) {
           snprintf(err, errCap, "%s", e);
           return total ? total : -1;
         }
+        g_config.setMqtt(slot, u.uplink, u.downlink);
         total++;
       }
       continue;
@@ -183,10 +222,10 @@ bool config::load() {
     Config tmp;
     ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == CONFIG_VERSION;
     if (ok) g_config = tmp;
-  } else if (ver == 4 && len == offsetof(Config, ignoreMqtt)) {
+  } else if ((ver == 4 && len == offsetof(Config, ignoreMqtt)) || (ver == 5 && len == offsetof(Config, chUplink))) {
     // Firmware anterior: os campos novos estão no fim e ficam com o valor por defeito.
     Config tmp;
-    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == 4;
+    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == ver;
     if (ok) {
       tmp.version = CONFIG_VERSION;
       g_config = tmp;

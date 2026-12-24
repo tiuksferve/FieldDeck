@@ -200,6 +200,7 @@ struct UrlChannel {
   uint8_t pskLen = 0;
   bool hasPrecision = false;
   uint8_t positionPrecision = 0;
+  bool uplink = false, downlink = false;
 };
 struct ChannelSet {
   UrlChannel ch[MAX_URL_CHANNELS];

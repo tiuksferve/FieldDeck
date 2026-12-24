@@ -56,11 +56,19 @@ As chaves (PSK) são longas e não se escrevem à mão. Há três caminhos:
    https://meshtastic.org/e/#CgcSAQE6AggN...
    # um URL com ?add=true junta os canais sem apagar os que já tem
    https://meshtastic.org/e/?add=true#CgUS...
-   # ou um canal por linha: Nome;PSK
-   Clube;Base64DaChaveCom16ou32Bytes=
-   Emergencia;default
+   # ou um canal por linha: Nome;PSK;MQTT (o MQTT é opcional)
+   Clube;Base64DaChaveCom16ou32Bytes=;off
+   Emergencia;default;updown
    Aberto;none
    ```
+
+   O terceiro campo diz o que o canal faz com o MQTT: `updown` (enviar e
+   receber), `up` (só enviar), `down` (só receber) ou `off` (só rádio).
+   Sem ele, o canal fica sem MQTT. Também se muda em **Definições → Canais →
+   MQTT** ou pela app.
+
+   O T-Deck não tem ligação MQTT própria. Estas opções guardam-se e vão para a
+   app, mas só fazem efeito num nó que esteja ligado ao MQTT (um gateway).
 
    Um canal que já exista com o mesmo nome fica com a chave nova; os outros
    ocupam os lugares livres (até 8). Depois de importar, pode apagar o ficheiro.

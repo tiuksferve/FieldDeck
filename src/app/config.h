@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-constexpr uint16_t CONFIG_VERSION = 5;  // 5: + MQTT no fim (a 4 lê-se como prefixo)
+constexpr uint16_t CONFIG_VERSION = 6;  // 5: + MQTT; 6: + MQTT por canal (as antigas lêem-se como prefixo)
 constexpr int MAX_CHANNELS = 8;  // como o firmware (índices 0–7)
 constexpr int AUTO_BUILTINS = 8;
 constexpr int AUTO_CUSTOM = 8;
@@ -80,6 +80,16 @@ struct Config {
   // ── versão 5 (sempre no fim, para as definições antigas continuarem a ler-se) ──
   bool ignoreMqtt = false;  // descarta o que chega via MQTT (via_mqtt)
   bool okToMqtt = false;    // deixa outros nós pôr as nossas mensagens no MQTT (bitfield)
+  // ── versão 6 ──
+  // MQTT por canal (ChannelSettings uplink/downlink), um bit por canal: enviar
+  // = o gateway (ou a app, como proxy) publica o canal; receber = traz do MQTT.
+  uint8_t chUplink = 0, chDownlink = 0;
+  bool uplink(int ch) const { return chUplink >> ch & 1; }
+  bool downlink(int ch) const { return chDownlink >> ch & 1; }
+  void setMqtt(int ch, bool up, bool down) {
+    chUplink = uint8_t(up ? chUplink | 1 << ch : chUplink & ~(1 << ch));
+    chDownlink = uint8_t(down ? chDownlink | 1 << ch : chDownlink & ~(1 << ch));
+  }
 
   Config() {
     channel[0].enabled = true;

@@ -52,6 +52,7 @@ a salta.
 
 | Tecla | O que faz |
 |---|---|
+| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Uma mensagem nova acende o ecrã 8 s para a ver, ainda travado |
 | trackball ← → | separador anterior ou seguinte (pára no primeiro e no último). Enquanto rola para cima ou para baixo, os pequenos toques para o lado são ignorados |
 | clique num valor das definições | entra no **ajuste**: o campo fica azul, ← → mudam o valor e outro clique confirma (↑ ↓ ou Backspace também saem). Assim um toque sem querer no trackball nunca muda nada |
 | trackball ↑ ↓ | escolher na lista ou deslocar |
@@ -72,7 +73,7 @@ a salta.
 | tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
 | no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |
 
-**Barra de cima:** hora, GPS (verde com posição, amarelo à procura), bateria,
+**Barra de cima:** o nome do separador e, no fundo da barra, uma régua com um traço por separador (o verde é o actual); depois hora, GPS (verde com posição, amarelo à procura), bateria,
 Bluetooth (cinzento à espera, amarelo a emparelhar, azul com a app ligada) e
 mensagens por ler.
 

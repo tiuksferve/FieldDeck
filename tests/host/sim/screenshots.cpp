@@ -55,6 +55,8 @@ const GpsState& gps::state() { return g_gps; }
 int power::percent() { return 78; }
 float power::voltage() { return 3.97f; }
 uint32_t input::lastActivityMs() { return g_simMs; }
+void input::keyboardLight(bool) {}
+void input::noteActivity() {}
 // Som: conta os avisos em vez de tocar.
 static sound::Settings g_snd;
 static int g_tones[5] = {0, 0, 0, 0, 0};
@@ -728,7 +730,7 @@ int main() {
 
   // ── modo de ajuste: ←→ só mudam o valor depois de OK ──
   press(IN_UP, 100);
-  press(IN_DOWN, 43);  // Volume
+  press(IN_DOWN, 51);  // Volume (depois das 4 linhas por canal)
   const uint8_t vol0 = g_snd.volume;
   press(IN_RIGHT);  // sem OK: muda de separador, o volume fica
   check(g_snd.volume == vol0, "sem OK o trackball n\xC3\xA3o muda o volume");
@@ -753,7 +755,7 @@ int main() {
     rui->hasPublicKey = true;
   }
   press(IN_UP, 100);
-  press(IN_DOWN, 61);  // Segurança (até "Gerar chaves novas")
+  press(IN_DOWN, 69);  // Segurança (até "Gerar chaves novas")
   shot("configuracao-seguranca");
   openDm(peers[2].num);
   shot("dm-pki");
@@ -763,6 +765,13 @@ int main() {
   press(IN_CLICK);
   shot("no-detalhe-pki");
   key(0x08);
+  // ── trava: carregar ~1 s bloqueia; só o clique do trackball abre ──
+  press(IN_LOCK);
+  key('x');
+  press(IN_DOWN);
+  check(!ui::screenIsOn(), "travado: teclas e trackball n\xC3\xA3o acendem o ecr\xC3\xA3");
+  press(IN_CLICK);
+  check(ui::screenIsOn(), "clique do trackball destrava");
   // ── procurar um nó ──
   key('b');
   type("ru");

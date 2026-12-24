@@ -27,6 +27,14 @@ static Tab tab = T_NODES;
 static bool dirty = true;
 static uint32_t lastDraw = 0;
 static bool screenOn = true;
+static bool locked = false;        // trava: só o clique do trackball a abre
+static uint32_t lockedWakeMs = 0;  // acendeu travado (mensagem nova): apaga-se sozinho
+static void lockNow() {
+  locked = true;
+  screenOn = false;
+  backlightSet(0);
+  input::keyboardLight(false);  // volta a acender-se com Alt+B
+}
 static uint32_t focusNode = 0;  // nó escolhido: navegação, traceroute, mapa
 
 // Nós
@@ -1570,7 +1578,7 @@ static void handleBot(const InputEvent& ev) {
 enum CfgField {
   CF_H_USER, CF_LONG, CF_SHORT, CF_LICENSED,
   CF_H_LORA, CF_REGION, CF_PRESET, CF_SLOT, CF_POWER, CF_HOPS, CF_ROLE, CF_BOOST, CF_IGN_MQTT, CF_OK_MQTT,
-  CF_H_CH, CF_IMPORT, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + MAX_CHANNELS * 3 - 1,
+  CF_H_CH, CF_IMPORT, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + MAX_CHANNELS * 4 - 1,
   CF_H_POS, CF_GPS, CF_PREC, CF_NI_MIN, CF_POS_MIN, CF_TEL_MIN,
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_CH_FIRST, CF_SND_CH_LAST = CF_SND_CH_FIRST + MAX_CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
@@ -1581,11 +1589,21 @@ enum CfgField {
 };
 static bool cfgDirty = false;
 
-// Três linhas por canal: activo, nome, PSK.
+// Quatro linhas por canal: activo, nome, PSK, MQTT.
 static bool isChField(int f) { return f >= CF_CH_FIRST && f <= CF_CH_LAST; }
-static int chOf(int f) { return (f - CF_CH_FIRST) / 3; }
-enum ChRow { CH_ENABLED, CH_NAME, CH_PSK };
-static ChRow chRow(int f) { return ChRow((f - CF_CH_FIRST) % 3); }
+static int chOf(int f) { return (f - CF_CH_FIRST) / 4; }
+enum ChRow { CH_ENABLED, CH_NAME, CH_PSK, CH_MQTT };
+static ChRow chRow(int f) { return ChRow((f - CF_CH_FIRST) % 4); }
+// MQTT de um canal: 0 nenhum, 1 enviar, 2 receber, 3 enviar e receber
+static int mqttMode(const Config& c, int ch) { return (c.uplink(ch) ? 1 : 0) | (c.downlink(ch) ? 2 : 0); }
+static const char* mqttName(int m) {
+  switch (m) {
+    case 1: return L("s\xC3\xB3 enviar", "uplink");
+    case 2: return L("s\xC3\xB3 receber", "downlink");
+    case 3: return L("enviar e receber", "up + down");
+    default: return L("n\xC3\xA3o (s\xC3\xB3 RF)", "off (RF only)");
+  }
+}
 
 static void pskText(const ChannelCfg& ch, char* out, size_t cap) {
   if (ch.pskLen == 0) { snprintf(out, cap, "%s", L("(sem cifra)", "(none)")); return; }
@@ -1710,6 +1728,10 @@ static void cfgGet(int i, FieldView& fv) {
             fv.type = FT_TEXT;
             snprintf(fv.label, sizeof(fv.label), "  PSK");
             pskText(cc, fv.value, sizeof(fv.value));
+            break;
+          case CH_MQTT:
+            snprintf(fv.label, sizeof(fv.label), "  MQTT");
+            snprintf(fv.value, sizeof(fv.value), "%s", mqttName(mqttMode(c, ch)));
             break;
         }
       }
@@ -1949,7 +1971,14 @@ static void handleConfig(const InputEvent& ev) {
         break;
       }
       if (!isChField(cfgSel)) { changed = false; break; }
-      if (chRow(cfgSel) == CH_ENABLED) {
+      if (chRow(cfgSel) == CH_MQTT) {
+        const int ch = chOf(cfgSel);
+        if (ch != 0 && !c.channel[ch].enabled) return;
+        const int d = delta ? delta : 1;
+        if (!click && !delta) return;
+        const int m = (mqttMode(c, ch) + d + 4) % 4;
+        c.setMqtt(ch, m & 1, m & 2);
+      } else if (chRow(cfgSel) == CH_ENABLED) {
         if (chOf(cfgSel) == 0) { changed = false; break; }  // o primário está sempre activo
         if (!click && !delta) return;
         c.channel[chOf(cfgSel)].enabled = !c.channel[chOf(cfgSel)].enabled;
@@ -2076,8 +2105,15 @@ static bool arrowsChangeValues() {
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
   langEn = config::get().lang;
-  // Primeiro toque com o ecrã desligado só o acorda.
-  if (!screenOn) {
+  // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
+  // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
+  if (ev.kind == IN_LOCK) {
+    if (screenOn && !locked) lockNow();
+    return;
+  }
+  if (!screenOn || locked) {
+    if (ev.kind != IN_CLICK) return;
+    locked = false;
     screenOn = true;
     backlightSet(config::get().brightness);
     dirty = true;
@@ -2160,13 +2196,8 @@ static const TouchHooks touchHooks = {
 
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
   langEn = config::get().lang;
-  if (!screenOn) {  // o primeiro toque só acorda o ecrã
-    if (n) {
-      screenOn = true;
-      backlightSet(config::get().brightness);
-      dirty = true;
-      gestures = GestureDetector();
-    }
+  if (!screenOn || locked) {  // travado: o ecrã tátil não faz nada (só o clique do trackball)
+    gestures = GestureDetector();
     return;
   }
   if (touchFeed(touchHooks, millis(), n, xs, ys)) dirty = true;
@@ -2194,13 +2225,14 @@ static void soundCheck() {
 
 static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastBotVersion = 0;
 
+bool screenIsOn() { return screenOn && !locked; }
+
 void loop() {
   const uint32_t now = millis();
   const Config& c = config::get();
   langEn = c.lang;
-  if (screenOn && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
-    screenOn = false;
-    backlightSet(0);
+  if (screenOn && !locked && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
+    lockNow();  // o repouso também trava
   }
   // Mensagem nova acorda o ecrã.
   if (touchTick(touchHooks, now)) dirty = true;
@@ -2208,10 +2240,17 @@ void loop() {
     lastMsgsVersion = D.msgs->version();
     dirty = true;
     soundCheck();
-    if (!screenOn && D.msgs->unreadTotal(D.mesh->localNum())) {
+    // Só uma mensagem NOVA por ler acorda o ecrã (não um ACK ou uma mudança de
+    // estado), e fica aceso o tempo normal em vez de se apagar logo a seguir.
+    static unsigned lastUnread = 0;
+    const unsigned unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
+    if (!screenOn && unread > lastUnread) {  // acende para mostrar, mas continua travado
       screenOn = true;
       backlightSet(c.brightness);
+      lockedWakeMs = now ? now : 1;
+      toast(L("Travado: carregue no trackball", "Locked: press the trackball"));
     }
+    lastUnread = unread;
     if (tab == T_MSGS && inChat) D.msgs->markRead(chatKey, D.mesh->localNum());
   }
   if (D.mesh->logVersion() != lastLogVersion) {
@@ -2220,6 +2259,10 @@ void loop() {
   }
   if (D.bot->version() != lastBotVersion) { lastBotVersion = D.bot->version(); dirty = true; }
   if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
+  if (locked && screenOn && now - lockedWakeMs > 8000) {  // espreitar travado: 8 s e apaga
+    screenOn = false;
+    backlightSet(0);
+  }
   if (!screenOn) return;
   // Redesenha no máximo a 8 fps; e uma vez por segundo para relógios e idades.
   if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;

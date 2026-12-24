@@ -650,16 +650,24 @@ static void testTrackballAndSearch() {
   // Um impulso solto não faz nada, e esquece-se.
   t += 1000;
   u = d = l = r = 0;
-  feed(0, 0, 0, 2);
+  feed(0, 0, 0, 1);
   drain(u, d, l, r);
-  t += 600;
-  feed(0, 0, 0, 2);
+  t += 800;
+  feed(0, 0, 0, 1);
   drain(u, d, l, r);
   CHECK(r == 0, "impulsos soltos esquecem-se: r=%d", r);
-  // Um gesto lateral deliberado passa.
-  feed(0, 0, 0, 4);
+  // Um gesto lateral curto, mesmo lento, passa.
+  t += 300;
+  feed(0, 0, 0, 1);
   drain(u, d, l, r);
-  CHECK(r == 1, "lateral deliberado: r=%d", r);
+  CHECK(r == 1, "lateral curto e lento: r=%d", r);
+  // Logo a seguir a rolar na vertical, um impulso lateral perdido não passa.
+  u = d = l = r = 0;
+  t += 2000;
+  feed(0, 3, 0, 0);
+  feed(0, 0, 0, 2);
+  drain(u, d, l, r);
+  CHECK(d == 1 && r == 0, "lateral perdido depois de rolar: d=%d r=%d", d, r);
 
   // Pesquisa e filtros RF/MQTT na lista de nós.
   NodeDB db;
@@ -677,6 +685,26 @@ static void testTrackballAndSearch() {
   CHECK(db.sorted(out, 8, NodeDB::ONLY_RF, nullptr, 0, 0, false) == 1 && out[0] == 0, "s\xC3\xB3 RF");
 }
 
+static void testChannelMqtt() {
+  config::get() = Config();
+  uint8_t k1[32], k2[16];
+  for (auto& b : k1) b = uint8_t(rand());
+  for (auto& b : k2) b = uint8_t(rand());
+  char b1[64], b2[32], text[400], err[64];
+  mesh::base64Encode(k1, 32, b1, sizeof(b1));
+  mesh::base64Encode(k2, 16, b2, sizeof(b2));
+  snprintf(text, sizeof(text), "# teste\nSOS;AQ==;updown\nPriv;%s;off\nSo;%s;up\nSem;AQ==\n", b1, b2);
+  CHECK(config::importChannelText(text, err, sizeof(err)) == 4, "importa 4 canais com MQTT (%s)", err);
+  const Config& c = config::get();
+  CHECK(!strcmp(c.channel[1].name, "SOS") && c.uplink(1) && c.downlink(1), "SOS: enviar e receber");
+  CHECK(!strcmp(c.channel[2].name, "Priv") && c.channel[2].pskLen == 32 && !memcmp(c.channel[2].psk, k1, 32) &&
+            !c.uplink(2) && !c.downlink(2), "privado: PSK certa e s\xC3\xB3 RF");
+  CHECK(c.uplink(3) && !c.downlink(3) && c.channel[3].pskLen == 16, "s\xC3\xB3 enviar");
+  CHECK(!c.uplink(4) && !c.downlink(4), "sem campo MQTT: desligado");
+  CHECK(config::importChannelText("X;AQ==;talvez\n", err, sizeof(err)) < 0, "MQTT inv\xC3\xA1lido recusado");
+  config::get() = Config();
+}
+
 int main() {
   testAutomationsPure();
   testFrequencyAndAirtime();
@@ -688,6 +716,7 @@ int main() {
   testPkiUnknownSender();
   testDeleteAndChannels();
   testTrackballAndSearch();
+  testChannelMqtt();
   printf("%d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

@@ -771,13 +771,18 @@ static void drawTopBar(const TopBarInfo& tb) {
     tx = 26;
   }
   txt(tx, 11, tb.title, C_TEXT, F_BOLD, textdatum_t::middle_left);
-  // pontos: em que separador estamos
-  int x = tx + txtW(tb.title, F_BOLD) + 8;
-  hitAdd(tx - 4, 0, x + tb.tabs * 6 + 10 - tx, TOP + 6, HK_GRID);
-  for (int i = 0; i < tb.tabs; i++) {
-    if (i == tb.tab) cv.fillRoundRect(x, 9, 9, 4, 2, C_ACCENT);
-    else cv.fillCircle(x + 1, 11, 1, C_FAINT);
-    x += i == tb.tab ? 12 : 6;
+  const int x = tx + txtW(tb.title, F_BOLD) + 8;
+  hitAdd(tx - 4, 0, x + 10 - tx, TOP + 6, HK_GRID);
+  // Em que separador estamos: uma régua fixa ao longo do fundo da barra, um
+  // segmento por separador. Não depende do tamanho do título.
+  if (tb.tabs > 1) {
+    const int gap = 3, seg = (W - 12 - gap * (tb.tabs - 1)) / tb.tabs;
+    const int x0 = (W - (seg * tb.tabs + gap * (tb.tabs - 1))) / 2;
+    for (int i = 0; i < tb.tabs; i++) {
+      const int sx = x0 + i * (seg + gap);
+      if (i == tb.tab) cv.fillRoundRect(sx, TOP - 3, seg, 3, 1, C_ACCENT);
+      else cv.fillRect(sx, TOP - 2, seg, 1, C_FAINT);
+    }
   }
   int r = W - 6;
   // bateria

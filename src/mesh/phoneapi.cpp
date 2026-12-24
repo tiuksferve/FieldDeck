@@ -85,6 +85,8 @@ void writeChannel(pb::Writer& w, int idx) {
     sub(w, 2, [&](pb::Writer& s) {
       if (c.pskLen) s.bytes(2, c.psk, c.pskLen);
       if (c.name[0]) s.str(3, c.name);
+      if (config::get().uplink(idx)) s.boolean(5, true);
+      if (config::get().downlink(idx)) s.boolean(6, true);
       sub(s, 7, [&](pb::Writer& m) {
         if (c.positionPrecision) m.u32(1, c.positionPrecision);
       });
@@ -409,7 +411,7 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
         int32_t idx = 0;
         uint32_t role = 0;
         ChannelCfg ch;
-        bool hasSettings = false;
+        bool hasSettings = false, up = false, down = false;
         pb::Reader cr(f.p, f.n);
         pb::Field cf;
         while (cr.next(cf)) {
@@ -423,6 +425,8 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
             while (sr.next(sf)) {
               if (sf.num == 2 && sf.wt == pb::LEN && sf.n <= 32) { memcpy(ch.psk, sf.p, sf.n); ch.pskLen = uint8_t(sf.n); }
               else if (sf.num == 3 && sf.wt == pb::LEN) sf.str(ch.name, sizeof(ch.name));
+              else if (sf.num == 5) up = sf.v != 0;
+              else if (sf.num == 6) down = sf.v != 0;
               else if (sf.num == 7 && sf.wt == pb::LEN) {
                 pb::Reader mr(sf.p, sf.n);
                 pb::Field mf;
@@ -436,6 +440,7 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
         ch.enabled = idx == 0 || (role != 0 && hasSettings);
         if (!ch.enabled) ch = ChannelCfg();
         c.channel[idx] = ch;
+        c.setMqtt(idx, ch.enabled && up, ch.enabled && down);
         changed = true;
         break;
       }

@@ -39,6 +39,14 @@ static Tab tab = T_CONTACTS;
 static bool dirty = true;
 static uint32_t lastDraw = 0;
 static bool screenOn = true;
+static bool locked = false;        // trava: só o clique do trackball a abre
+static uint32_t lockedWakeMs = 0;  // acendeu travado (mensagem nova): apaga-se sozinho
+static void lockNow() {
+  locked = true;
+  screenOn = false;
+  backlightSet(0);
+  input::keyboardLight(false);  // volta a acender-se com Alt+B
+}
 static uint32_t focusKey = 0;  // contacto escolhido: navegação, mapa, repetidores
 
 // Contactos
@@ -1969,7 +1977,15 @@ static bool arrowsChangeValues() {
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
   langEn = mc::config().lang;
-  if (!screenOn) {
+  // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
+  // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
+  if (ev.kind == IN_LOCK) {
+    if (screenOn && !locked) lockNow();
+    return;
+  }
+  if (!screenOn || locked) {
+    if (ev.kind != IN_CLICK) return;
+    locked = false;
     screenOn = true;
     backlightSet(mc::config().brightness);
     dirty = true;
@@ -2047,13 +2063,8 @@ static const TouchHooks touchHooks = {
 
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
   langEn = mc::config().lang;
-  if (!screenOn) {
-    if (n) {
-      screenOn = true;
-      backlightSet(mc::config().brightness);
-      dirty = true;
-      gestures = GestureDetector();
-    }
+  if (!screenOn || locked) {  // travado: o ecrã tátil não faz nada (só o clique do trackball)
+    gestures = GestureDetector();
     return;
   }
   if (touchFeed(touchHooks, millis(), n, xs, ys)) dirty = true;
@@ -2084,19 +2095,24 @@ void loop() {
   const uint32_t now = millis();
   const mc::Config& c = mc::config();
   langEn = c.lang;
-  if (screenOn && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
-    screenOn = false;
-    backlightSet(0);
+  if (screenOn && !locked && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
+    lockNow();  // o repouso também trava
   }
   if (touchTick(touchHooks, now)) dirty = true;
   if (NODE.messagesVersion() != lastMsgsVersion) {
     lastMsgsVersion = NODE.messagesVersion();
     dirty = true;
     soundCheck();
-    if (!screenOn && NODE.unreadTotal()) {
+    // Só uma mensagem NOVA por ler acorda o ecrã, e fica aceso o tempo normal.
+    static unsigned lastUnread = 0;
+    const unsigned unread = unsigned(NODE.unreadTotal());
+    if (!screenOn && unread > lastUnread) {  // acende para mostrar, mas continua travado
       screenOn = true;
       backlightSet(c.brightness);
+      lockedWakeMs = now ? now : 1;
+      toast(L("Travado: carregue no trackball", "Locked: press the trackball"));
     }
+    lastUnread = unread;
     if (tab == T_MSGS && inChat) NODE.markRead(chatKey);
   }
   if (NODE.logVersion() != lastLogVersion) {
@@ -2105,6 +2121,10 @@ void loop() {
   }
   if (NODE.contactsVersion() != lastContactsVersion) { lastContactsVersion = NODE.contactsVersion(); dirty = true; }
   if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
+  if (locked && screenOn && now - lockedWakeMs > 8000) {  // espreitar travado: 8 s e apaga
+    screenOn = false;
+    backlightSet(0);
+  }
   if (!screenOn) return;
   if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
   dirty = false;

@@ -545,6 +545,8 @@ bool decodeChannelUrl(const char* url, ChannelSet& out) {
       while (m.next(g)) {
         if (g.num == 2 && g.wt == pb::LEN && g.n <= 32) { memcpy(c.psk, g.p, g.n); c.pskLen = uint8_t(g.n); }
         else if (g.num == 3 && g.wt == pb::LEN) g.str(c.name, sizeof(c.name));
+        else if (g.num == 5) c.uplink = g.v != 0;
+        else if (g.num == 6) c.downlink = g.v != 0;
         else if (g.num == 7 && g.wt == pb::LEN) {
           pb::Reader ms(g.p, g.n);
           pb::Field h;
