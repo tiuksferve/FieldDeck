@@ -459,7 +459,9 @@ static void render(float t) {
                     textdatum_t::top_center);
   // nome da app: sobe um pouco enquanto aparece
   const float la = clampf((t - 1.7f) / 0.5f);
-  if (la > 0)
+  if (la > 0 && S.app == BOOT_MESHTASTIC)
+    drawMPowered(W / 2 - MPWR_BIG_W / 2, LABEL_Y - 4 + int(6 * (1 - ease(la))), true, int(la * 256));
+  else if (la > 0)
     txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), S.label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
         F_TITLE, textdatum_t::top_center);
   // créditos
@@ -482,19 +484,19 @@ static void start(BootApp app, const char* version) {
   S.app = app;
   switch (app) {
     case BOOT_MESHTASTIC:
-      S.label = "Meshtastic";
+      S.label = "";  // no lugar do nome: o logótipo M-Powered
       S.accent = 0x67EA94;  // verde
       S.libs = "RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 TinyGPS++ \xC2\xB7 NimBLE \xC2\xB7 Inter";
       break;
     case BOOT_MESHCORE:
-      S.label = "MeshCore";
+      S.label = "para MeshCore";
       S.accent = 0x4AA3FF;  // azul
       S.libs = "MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 NimBLE \xC2\xB7 Inter";
       break;
     case BOOT_MAPPER:
       S.label = "Cobertura";
       S.accent = 0xFF9A4D;  // laranja
-      S.libs = "Meshtastic + MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
+      S.libs = "M-Powered + MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
     case BOOT_RADIO:
       S.label = "R\xC3\xA1" "dio";

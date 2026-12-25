@@ -5,6 +5,7 @@
 // lib/MeshCore): identidade Ed25519, contactos por advert, mensagens diretas
 // com caminho aprendido e ACK, canais, repetidores e room servers.
 // Definições em NVS "fd-meshcore"; contactos e registos em /fielddeck/meshcore.
+#include "app/etsi.h"
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -130,7 +131,9 @@ static LoRaParams loraParams() {
   p.cr = c.cr;
   p.syncWord = 0x12;  // RADIOLIB_SX126X_SYNC_WORD_PRIVATE, como o MeshCore
   p.preamble = 16;
-  p.powerDbm = c.txPower > 22 ? 22 : c.txPower;
+  int8_t pw = c.txPower > 22 ? 22 : c.txPower;
+  const int8_t legal = etsi::powerLimitDbm(c.freqMHz, c.bwKHz);  // ETSI na Europa
+  p.powerDbm = pw > legal ? legal : pw;
   p.boostedGain = c.boostedGain;
   return p;
 }
@@ -507,7 +510,7 @@ void setup() {
     bleName(name, sizeof(name));
     ui::splash(ble::begin(name, ble::NUS) ? "Bluetooth: \xC3\xA0 espera da app MeshCore" : "Bluetooth: erro");
   }
-  Serial.printf("FieldDeck MeshCore %s  %s\n", FIELDDECK_VERSION, line);
+  Serial.printf("FieldDeck para MeshCore %s  %s\n", FIELDDECK_VERSION, line);
   ui::splashDone();
 }
 

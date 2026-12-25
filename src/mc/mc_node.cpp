@@ -1,3 +1,4 @@
+#include "app/etsi.h"
 #include "mc/mc_node.h"
 
 #include <stdio.h>
@@ -227,6 +228,11 @@ int Node::importContacts(const uint8_t* in, size_t len) {
   }
   contactsVersion_++;
   return added;
+}
+
+float Node::getAirtimeBudgetFactor() const {
+  const float duty = etsi::dutyPercent(config().freqMHz, config().bwKHz);
+  return duty >= 50 ? 1.0f : 100.0f / duty - 1.0f;  // emite d, espera (100 − d)
 }
 
 bool Node::isAutoAddEnabled() const { return config().autoAdd; }

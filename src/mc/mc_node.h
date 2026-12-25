@@ -285,6 +285,9 @@ class Node : public BaseChatMesh {
                         char* reply) override {}
   void onSignedMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t sender_timestamp,
                            const uint8_t* sender_prefix, const char* text) override;
+  // Duty cycle: o MeshCore deixa emitir até 50 % por hora (fator 1,0); nas
+  // bandas europeias aplica-se o limite ETSI (869,4–869,65 MHz: 10 %).
+  float getAirtimeBudgetFactor() const override;
   uint32_t calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const override;
   uint32_t calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const override;
   void onSendTimeout() override {}

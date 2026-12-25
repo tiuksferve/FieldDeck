@@ -274,7 +274,7 @@ static bool exportKeys(char* msg, size_t cap) {
   mesh::base64Encode(g_mesh->publicKey(), 32, pub, sizeof(pub));
   mesh::base64Encode(g_mesh->privateKey(), 32, priv, sizeof(priv));
   int n = snprintf(text, sizeof(text),
-                   "# FieldDeck Meshtastic: chaves PKI do n\xC3\xB3 !%08x\n"
+                   "# FieldDeck: chaves PKI do n\xC3\xB3 !%08x\n"
                    "# A chave privada \xC3\xA9 a identidade do n\xC3\xB3: guarde-a em s\xC3\xADtio seguro e apague-a do cart\xC3\xA3o.\n"
                    "public: %s\nprivate: %s\n",
                    unsigned(g_mesh->localNum()), pub, priv);

@@ -68,7 +68,7 @@ static bool showSample(const cov::Sample& s) {
 }
 
 static const char* modeName(uint8_t m) {
-  if (m == cov::MODE_MT) return "Meshtastic";
+  if (m == cov::MODE_MT) return "M-Powered";
   if (m == cov::MODE_MC) return "MeshCore";
   return L("Alternar", "Alternate");
 }
@@ -249,7 +249,7 @@ static void legend() {
   txt(x + 2, y, "dB", C_FAINT, F_SMALL, textdatum_t::middle_left);
   x += 22;
   cv.fillCircle(x + 3, y, 3, C_TEXT);
-  txt(x + 9, y, "MT", C_DIM, F_SMALL, textdatum_t::middle_left);
+  txt(x + 9, y, "MP", C_DIM, F_SMALL, textdatum_t::middle_left);
   x += 28;
   cv.fillRect(x, y - 3, 7, 7, C_TEXT);
   txt(x + 10, y, "MC", C_DIM, F_SMALL, textdatum_t::middle_left);
@@ -288,8 +288,8 @@ static void handleMap(const InputEvent& ev) {
   if (ev.kind == IN_KEY && (ev.key == 'f' || ev.key == 'F')) {
     mapcfg::Config& c = mapcfg::get();
     c.filter = uint8_t((c.filter + 1) % 3);
-    static const char* fpt[] = {"Filtro: as duas redes", "Filtro: s\xC3\xB3 Meshtastic", "Filtro: s\xC3\xB3 MeshCore"};
-    static const char* fen[] = {"Filter: both networks", "Filter: Meshtastic only", "Filter: MeshCore only"};
+    static const char* fpt[] = {"Filtro: as duas redes", "Filtro: s\xC3\xB3 M-Powered", "Filtro: s\xC3\xB3 MeshCore"};
+    static const char* fen[] = {"Filter: both networks", "Filter: M-Powered only", "Filter: MeshCore only"};
     toast((langEn ? fen : fpt)[c.filter]);
     D.saveCfg();
   }
@@ -692,7 +692,7 @@ static void drawSpectrum() {
     cv.fillRoundRect(cx, cy, cw, ch, 8, C_PANEL);
     cv.drawRoundRect(cx, cy, cw, ch, 8, C_LINE);
     txt(W / 2, cy + 16, L("OK para varrer a banda", "OK to sweep the band"), C_TEXT, F_BOLD, textdatum_t::middle_center);
-    txt(W / 2, cy + 36, L("Enquanto varre, as redes Meshtastic", "While sweeping, Meshtastic and"), C_DIM, F_SMALL,
+    txt(W / 2, cy + 36, L("Enquanto varre, as redes M-Powered", "While sweeping, M-Powered and"), C_DIM, F_SMALL,
         textdatum_t::middle_center);
     txt(W / 2, cy + 49, L("e MeshCore ficam paradas.", "MeshCore are paused."), C_DIM, F_SMALL, textdatum_t::middle_center);
   }
@@ -768,6 +768,7 @@ enum CfgField {
   CF_H_PROBE, CF_PROBES, CF_T_MT, CF_T_MC, CF_EVERY_M, CF_EVERY_S, CF_PROBE_NOW, CF_SND, CF_VOL,
   CF_H_SAMPLES, CF_HEARD, CF_PROBES_ONLY, CF_SAVE_SD, CF_COUNT_INFO, CF_EXPORT, CF_CLEAR,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
+  CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
 };
 
@@ -789,7 +790,7 @@ static void cycleTarget(uint8_t net, int dir) {
   if (next < -1) next = n - 1;
   if (next >= n) next = -1;
   t = next < 0 ? 0 : c[next].id;
-  if (!n) toast(net == cov::NET_MT ? L("Ainda n\xC3\xA3o ouvimos n\xC3\xB3s Meshtastic", "No Meshtastic nodes heard yet")
+  if (!n) toast(net == cov::NET_MT ? L("Ainda n\xC3\xA3o ouvimos n\xC3\xB3s M-Powered", "No M-Powered nodes heard yet")
                                    : L("Sem repetidores MeshCore nos contactos", "No MeshCore repeaters in contacts"));
 }
 
@@ -801,15 +802,17 @@ static void cfgGet(int i, FieldView& fv) {
   auto yes = [&](bool b) { fv.type = FT_BOOL; snprintf(fv.value, sizeof(fv.value), "%s", b ? L("sim", "on") : L("n\xC3\xA3o", "off")); };
   auto lab = [&](const char* pt, const char* en) { snprintf(fv.label, sizeof(fv.label), "%s", L(pt, en)); };
   auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
+  if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
+  if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
   switch (i) {
     case CF_H_NET: fv.type = FT_HEADER; lab("Redes (um r\xC3\xA1" "dio: uma de cada vez)", "Networks (one radio: one at a time)"); break;
     case CF_MODE: lab("Rede", "Network"); snprintf(fv.value, sizeof(fv.value), "%s", modeName(s.mode)); break;
     case CF_ALT: lab("  Alternar a cada (s)", "  Alternate every (s)"); num(s.altSec); break;
-    case CF_MT_INFO: fv.type = FT_INFO; lab("  Meshtastic", "  Meshtastic"); D.radioInfo(cov::NET_MT, fv.value, sizeof(fv.value)); break;
+    case CF_MT_INFO: fv.type = FT_INFO; lab("  M-Powered", "  M-Powered"); D.radioInfo(cov::NET_MT, fv.value, sizeof(fv.value)); break;
     case CF_MC_INFO: fv.type = FT_INFO; lab("  MeshCore", "  MeshCore"); D.radioInfo(cov::NET_MC, fv.value, sizeof(fv.value)); break;
     case CF_H_PROBE: fv.type = FT_HEADER; lab("Sondas (ida e volta)", "Probes (round trip)"); break;
     case CF_PROBES: lab("Sondas autom\xC3\xA1ticas", "Automatic probes"); yes(s.probes); break;
-    case CF_T_MT: lab("  Alvo Meshtastic", "  Meshtastic target"); targetText(cov::NET_MT, fv.value, sizeof(fv.value)); break;
+    case CF_T_MT: lab("  Alvo M-Powered", "  M-Powered target"); targetText(cov::NET_MT, fv.value, sizeof(fv.value)); break;
     case CF_T_MC: lab("  Alvo MeshCore", "  MeshCore target"); targetText(cov::NET_MC, fv.value, sizeof(fv.value)); break;
     case CF_EVERY_M: lab("  A cada (m, 0 = n\xC3\xA3o)", "  Every (m, 0 = off)"); num(s.plan.everyM); break;
     case CF_EVERY_S: lab("  Ou a cada (s, 0 = n\xC3\xA3o)", "  Or every (s, 0 = off)"); num(s.plan.everyS); break;
@@ -860,6 +863,7 @@ static void handleConfig(const InputEvent& ev) {
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;
+  if (cfgSel >= CF_H_ABOUT) return;  // o aviso é só texto
   switch (cfgSel) {
     case CF_MODE: {
       const uint8_t m = uint8_t((s.mode + 3 + delta) % 3);

@@ -7,8 +7,8 @@
 
 namespace cov {
 
-const char* netName(uint8_t n) { return n == NET_MC ? "MeshCore" : "Meshtastic"; }
-const char* netShort(uint8_t n) { return n == NET_MC ? "MC" : "MT"; }
+const char* netName(uint8_t n) { return n == NET_MC ? "MeshCore" : "M-Powered"; }
+const char* netShort(uint8_t n) { return n == NET_MC ? "MC" : "MP"; }
 
 uint8_t snrLevel(float snr) {
   if (snr >= 5) return 0;
@@ -72,7 +72,7 @@ bool fromCsv(const char* line, Sample& s) {
   s = Sample();
   s.epoch = uint32_t(strtoul(f[0], nullptr, 10));
   if (!strcmp(f[1], "MC")) s.net = NET_MC;
-  else if (!strcmp(f[1], "MT")) s.net = NET_MT;
+  else if (!strcmp(f[1], "MP") || !strcmp(f[1], "MT")) s.net = NET_MT;  // MT: registos antigos
   else return false;
   s.kind = K_HEARD;
   for (uint8_t k = 0; k < 3; k++)

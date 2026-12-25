@@ -1960,6 +1960,7 @@ enum CfgField {
   CF_H_CW, CF_WPM, CF_FWPM, CF_TONE, CF_IDMIN,
   CF_H_SND, CF_SND, CF_VOL,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
+  CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
 };
 static int cfgSel = 1, cfgTop = 0;
@@ -1984,6 +1985,8 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%.*s\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2", n > 8 ? 2 : 0, v);
     } else snprintf(fv.value, sizeof(fv.value), "%s", v);
   };
+  if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
+  if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
   switch (i) {
     case CF_H_ST: fv.type = FT_HEADER; lab("Esta\xC3\xA7\xC3\xA3o", "Station"); break;
     case CF_CALL: lab("Indicativo", "Callsign"); text(c.call); break;
@@ -2102,6 +2105,7 @@ static void handleConfig(const InputEvent& ev) {
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;
+  if (cfgSel >= CF_H_ABOUT) return;  // o aviso é só texto
   char msg[64];
   cfgGet(cfgSel, fv);
   if (fv.type == FT_TEXT) {

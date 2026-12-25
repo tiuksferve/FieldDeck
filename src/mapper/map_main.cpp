@@ -7,6 +7,7 @@
 //
 // Rádio, canais e identidade MeshCore vêm das apps Meshtastic e MeshCore (só
 // leitura). Amostras em /fielddeck/mapper/samples.csv; exporta KML.
+#include "app/etsi.h"
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -183,7 +184,9 @@ static LoRaParams mcParams() {
   p.cr = c.cr;
   p.syncWord = 0x12;
   p.preamble = 16;
-  p.powerDbm = c.txPower > 22 ? 22 : c.txPower;
+  int8_t pw = c.txPower > 22 ? 22 : c.txPower;
+  const int8_t legal = etsi::powerLimitDbm(c.freqMHz, c.bwKHz);  // ETSI na Europa
+  p.powerDbm = pw > legal ? legal : pw;
   p.boostedGain = c.boostedGain;
   return p;
 }
@@ -330,7 +333,7 @@ static void printInfo() {
   radioInfo(cov::NET_MT, mt, sizeof(mt));
   radioInfo(cov::NET_MC, mcInfo, sizeof(mcInfo));
   Serial.printf("rede activa %s (modo %u, alternar %us)\n", cov::netName(g_eng->active()), s.mode, s.altSec);
-  Serial.printf("  Meshtastic %s  alvo %08x\n  MeshCore   %s  alvo %08x\n", mt, unsigned(s.target[0]), mcInfo,
+  Serial.printf("  M-Powered  %s  alvo %08x\n  MeshCore   %s  alvo %08x\n", mt, unsigned(s.target[0]), mcInfo,
                 unsigned(s.target[1]));
   for (uint8_t n = 0; n < cov::NET_COUNT; n++) {
     const cov::Store::Stats& st = g_store->stats(n);
@@ -444,7 +447,7 @@ void setup() {
                    rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
                    &g_spec, scanSet, netFreq};
   ui::begin(deps);
-  ui::splash(hadMt ? "Defini\xC3\xA7\xC3\xB5" "es Meshtastic (fd-meshtastic)" : "Meshtastic: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
+  ui::splash(hadMt ? "Defini\xC3\xA7\xC3\xB5" "es M-Powered carregadas" : "M-Powered: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
   ui::splash(hadMc ? "Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)" : "MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
 
   // Identidades: o número Meshtastic é o do MAC; a chave MeshCore é a da app MeshCore.
@@ -495,7 +498,7 @@ void setup() {
     char a[48], b[48];
     radioInfo(cov::NET_MT, a, sizeof(a));
     radioInfo(cov::NET_MC, b, sizeof(b));
-    snprintf(line, sizeof(line), "MT %s", a);
+    snprintf(line, sizeof(line), "MP %s", a);
     ui::splash(line);
     snprintf(line, sizeof(line), "MC %s", b);
   } else {

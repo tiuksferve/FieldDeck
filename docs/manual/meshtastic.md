@@ -1,4 +1,4 @@
-# FieldDeck Meshtastic
+# FieldDeck M-Powered
 
 [← Manual](README.md)
 
@@ -151,7 +151,7 @@ encher o canal.
 num canal, três a subir numa direta). Em *Mensagens*, `M` ou um toque longo
 liga e desliga o som dessa conversa.
 
-**App no telemóvel:** em **Configuração › App Meshtastic no telemóvel ›
+**App no telemóvel:** em **Configuração › App no telemóvel (Bluetooth) ›
 Bluetooth**, ligue o Bluetooth. Na app Meshtastic procure `FieldDeck_xxxx` e
 emparelhe com o PIN de 6 dígitos que aparece no T-Deck. O que escrever num lado
 aparece no outro.

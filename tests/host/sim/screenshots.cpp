@@ -630,6 +630,10 @@ int main() {
   background(25UL * 60 * 1000);
 
   // ── capturas ──
+  // As DMs de cima acordam o ecrã com o aviso animado; uma tecla fecha-o.
+  draw();
+  if (ui::notifying()) key('1');
+  check(ui::screenIsOn() && !ui::notifying(), "aviso fechado para as capturas");
   key('1');
   shot("nos");
   selectNode(peers[2].num);
@@ -757,6 +761,10 @@ int main() {
   press(IN_UP, 100);
   press(IN_DOWN, 69);  // Segurança (até "Gerar chaves novas")
   shot("configuracao-seguranca");
+  press(IN_DOWN, 200);  // fim da lista: aviso de independência
+  shot("configuracao-aviso");
+  press(IN_UP, 200);
+  press(IN_DOWN, 69);
   openDm(peers[2].num);
   shot("dm-pki");
   key(0x08);

@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "mc_sim.h"
+#include "app/etsi.h"
 
 static constexpr size_t MAX_MSGS_BYTES = sizeof(persist::Header) + mc::MAX_MSGS * sizeof(mc::Message);
 
@@ -54,6 +55,20 @@ static const mc::Message* lastIn(mc::Node* n, uint8_t kind) {
 int main() {
   mc::Config& cfg = mc::config();
   mc::defaults(cfg);
+
+  // Duty cycle ETSI: o canal por omissão (869,618 MHz, 62,5 kHz) fica nos 10 %,
+  // e o MeshCore passa a esperar 9× o tempo de emissão em vez de 1×.
+  {
+    CHECK(etsi::dutyPercent(869.618f, 62.5f) == 10.0f);
+    CHECK(etsi::dutyPercent(869.525f, 250.0f) == 10.0f);
+    CHECK(etsi::dutyPercent(868.1f, 125.0f) == 1.0f);
+    CHECK(etsi::dutyPercent(869.65f, 125.0f) == 0.1f);  // a sair da sub-banda dos 10 %
+    CHECK(etsi::dutyPercent(915.0f, 250.0f) == 100.0f);  // fora da Europa: regras locais
+    CHECK(etsi::dutyPercent(433.875f, 125.0f) == 10.0f);
+    CHECK(etsi::powerLimitDbm(869.618f, 62.5f) == 27);
+    CHECK(etsi::powerLimitDbm(868.1f, 125.0f) == 14);
+    CHECK(etsi::powerLimitDbm(915.0f, 250.0f) == 127);
+  }
   cfg.channel[1].enabled = true;
   strcpy(cfg.channel[1].name, "#teste");
   mc::hashtagKey("#teste", cfg.channel[1].secret);

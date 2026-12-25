@@ -13,6 +13,7 @@
 
 #include <functional>
 
+#include "ui/mpowered_logo.h"
 #include "app/appinfo.h"
 #include "app/geo.h"
 #include "app/platform.h"
@@ -166,11 +167,44 @@ static uint16_t freshColor(uint32_t ageMs) {
   return C_DIM;
 }
 
+// Cores do SNR como no MeshDeckWeb: medem a margem até ao SNR mínimo que o
+// LoRa ainda descodifica, que depende do spreading factor (datasheets Semtech:
+// −7,5 dB em SF7 e menos 2,5 dB por SF acima). −8 dB é confortável em LongFast
+// (SF11) e quase inaudível em SF7. Verde ≥ limite+10, laranja ≥ limite+5.
+static float snrFloorDb = -17.5f;  // LongFast por omissão
+static void setSnrSpreadingFactor(int sf) {
+  if (sf < 7 || sf > 12) sf = 11;
+  snrFloorDb = -7.5f - 2.5f * (sf - 7);
+}
+static float snrGoodDb() { return snrFloorDb + 10; }
+static float snrFairDb() { return snrFloorDb + 5; }
 static uint16_t snrColor(float snr) {
-  if (snr >= 0) return C_ACCENT;
-  if (snr >= -7) return C_GOLD;
-  if (snr >= -13) return C_ORANGE;
+  if (snr >= snrGoodDb()) return C_ACCENT;
+  if (snr >= snrFairDb()) return C_ORANGE;
   return C_RED;
+}
+
+// Restantes cores por valor, com os limites do MeshDeckWeb (verde/laranja/vermelho).
+static uint16_t rssiColor(float dbm) { return dbm > -100 ? C_ACCENT : dbm > -115 ? C_ORANGE : C_RED; }
+static uint16_t chutilColor(float pct) { return pct < 25 ? C_ACCENT : pct < 50 ? C_ORANGE : C_RED; }
+// Duty cycle TX da última hora: laranja a 70 % do limite, vermelho no limite.
+static uint16_t dutyColor(float pct, float limit) {
+  if (limit >= 100) return C_ACCENT;
+  return pct >= limit ? C_RED : pct >= limit * 0.7f ? C_ORANGE : C_ACCENT;
+}
+// Bateria em %; acima de 100 = alimentado por USB.
+static uint16_t battColor(int pct) { return pct > 100 ? C_BLUE : pct > 60 ? C_ACCENT : pct > 20 ? C_ORANGE : C_RED; }
+static uint16_t battVoltColor(float v) { return v >= 3.7f ? C_ACCENT : v >= 3.5f ? C_ORANGE : C_RED; }
+// Taxa de entrega (ACK) em %.
+static uint16_t rateColor(float pct) { return pct >= 90 ? C_ACCENT : pct >= 70 ? C_ORANGE : C_RED; }
+// Percentagem "má" (hop limit esgotado, duplicados…): verde abaixo de warn.
+static uint16_t badPctColor(float pct, float warn, float crit) { return pct < warn ? C_ACCENT : pct < crit ? C_ORANGE : C_RED; }
+// Ruído de fundo (dBm): acima de −105 já incomoda, acima de −95 é alto.
+static uint16_t noiseColor(int dbm) { return dbm < -105 ? C_ACCENT : dbm < -95 ? C_ORANGE : C_RED; }
+// A pior de duas cores (vermelho > laranja > verde), para um KPI com duas medidas.
+static uint16_t worseColor(uint16_t a, uint16_t b) {
+  auto rank = [](uint16_t c) { return c == C_RED ? 2 : c == C_ORANGE ? 1 : 0; };
+  return rank(b) > rank(a) ? b : a;
 }
 
 // ── emoji ──────────────────────────────────────────────────────────────────
@@ -335,6 +369,40 @@ static void drawEmoji(int idx, int x, int y, int sc) {
       const uint16_t m = uint16_t(r << 11 | g << 5 | bl);
       d = uint16_t((m >> 8) | (m << 8));
     }
+}
+
+// Imagem RGB565 com alfa de 4 bits (como os emoji), misturada no ecrã com uma
+// opacidade extra 0–256 (para aparecer aos poucos).
+static void drawImageA(const uint16_t* rgb, const uint8_t* al, int w, int h, int x, int y, int fade = 256) {
+  uint16_t* buf = static_cast<uint16_t*>(cv.getBuffer());
+  if (!buf || fade <= 0) return;
+  if (fade > 256) fade = 256;
+  int32_t clx, cly, clw, clh;
+  cv.getClipRect(&clx, &cly, &clw, &clh);
+  const int BW = cv.width();
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) {
+      const int px = x + i, py = y + j;
+      if (px < clx || py < cly || px >= clx + clw || py >= cly + clh) continue;
+      const int k = j * w + i;
+      const int a = ((al[k >> 1] >> ((k & 1) * 4)) & 15) * fade / 16;  // 0–240
+      if (!a) continue;
+      const uint16_t c = rgb[k];
+      uint16_t& d = buf[py * BW + px];
+      const uint16_t b = uint16_t((d >> 8) | (d << 8));
+      const int r = (((c >> 11) * a) + ((b >> 11) * (240 - a))) / 240;
+      const int g = ((((c >> 5) & 63) * a) + (((b >> 5) & 63) * (240 - a))) / 240;
+      const int bl = (((c & 31) * a) + ((b & 31) * (240 - a))) / 240;
+      const uint16_t m = uint16_t(r << 11 | g << 5 | bl);
+      d = uint16_t((m >> 8) | (m << 8));
+    }
+}
+
+// Logótipo "M-Powered" oficial: mostra que a app funciona na rede M-Powered,
+// sem usar o nome nem o logótipo principal (que pedem autorização).
+static void drawMPowered(int x, int y, bool big, int fade = 256) {
+  if (big) drawImageA(MPWR_BIG_RGB, MPWR_BIG_ALPHA, MPWR_BIG_W, MPWR_BIG_H, x, y, fade);
+  else drawImageA(MPWR_SMALL_RGB, MPWR_SMALL_ALPHA, MPWR_SMALL_W, MPWR_SMALL_H, x, y, fade);
 }
 
 // Percorre s em pedaços de texto e emoji: run(texto) / emo(idx). Fonte já escolhida.
@@ -506,15 +574,16 @@ static bool appendKey(char* buf, size_t cap, char c, size_t maxBytes) {
 // ── ícones desenhados (a fonte não tem estes símbolos) ──────────────────────
 static void icBattery(int x, int y, int pct) {  // 21×10
   const bool usb = pct > 100;
-  uint16_t c = usb ? C_BLUE : pct <= 15 ? C_RED : pct < 35 ? C_GOLD : C_ACCENT;
+  uint16_t c = battColor(usb ? 101 : pct);
   cv.drawRoundRect(x, y, 19, 10, 2, C_DIM);
   cv.fillRect(x + 19, y + 3, 2, 4, C_DIM);
   int w = usb ? 15 : 15 * (pct < 0 ? 0 : pct) / 100;
   if (w > 0) cv.fillRoundRect(x + 2, y + 2, w, 6, 1, c);
 }
 static void icSignal(int x, int y, float snr, bool mqtt = false) {  // 15×9
-  int lvl = snr > 5 ? 4 : snr > 0 ? 3 : snr > -7 ? 2 : snr > -13 ? 1 : 0;
-  uint16_t on = mqtt ? C_PURPLE : lvl >= 3 ? C_ACCENT : lvl == 2 ? C_GOLD : C_RED;
+  // 4 barras: excelente (limite+15), boa, razoável, ainda descodificável.
+  int lvl = snr >= snrFloorDb + 15 ? 4 : snr >= snrGoodDb() ? 3 : snr >= snrFairDb() ? 2 : snr >= snrFloorDb ? 1 : 0;
+  uint16_t on = mqtt ? C_PURPLE : snrColor(snr);
   for (int i = 0; i < 4; i++) {
     int bh = 3 + i * 2;
     cv.fillRoundRect(x + i * 4, y + 9 - bh, 3, bh, 1, i < lvl ? on : C_LINE);
@@ -765,7 +834,7 @@ static void scaleBar(int right, int y, double mPerPx) {
 // ── gráficos e linhas de valores ────────────────────────────────────────────
 // Gráfico de barras num cartão: título em cima, barras arredondadas.
 static void chartCard(int x, int y, int w, int h, const char* title, const char* right, const float* v, int n,
-                      float maxV, uint16_t color, float limit = -1) {
+                      float maxV, uint16_t color, float limit = -1, const uint16_t* colors = nullptr) {
   cv.fillRoundRect(x, y, w, h, 7, C_PANEL);
   txt(x + 8, y + 5, title, C_DIM, F_SMALL);
   if (right) txt(x + w - 8, y + 5, right, C_FAINT, F_SMALL, textdatum_t::top_right);
@@ -777,12 +846,26 @@ static void chartCard(int x, int y, int w, int h, const char* title, const char*
     int bh = int(gh * f);
     int bx = gx + int(i * bw), bwi = max(1, int(bw) - (bw >= 4 ? 2 : 0));
     if (bh < 2) cv.fillRect(bx, gy + gh - 2, bwi, 2, C_LINE);
-    else cv.fillRoundRect(bx, gy + gh - bh, bwi, bh, bwi >= 4 ? 2 : 0, color);
+    else cv.fillRoundRect(bx, gy + gh - bh, bwi, bh, bwi >= 4 ? 2 : 0, colors ? colors[i] : color);
   }
   if (limit >= 0 && limit <= maxV) {
     int ly = gy + gh - int(gh * limit / maxV);
     for (int xx = gx; xx < gx + gw; xx += 5) cv.drawFastHLine(xx, ly, 3, C_RED);
   }
+}
+
+// Histograma do SNR (16 colunas de 2 dB, −20 … +12): cada coluna com a cor do
+// seu SNR, no meio da coluna.
+static void snrHistCard(int x, int y, int w, int h, const float* v, float maxV) {
+  uint16_t colors[16];
+  for (int i = 0; i < 16; i++) colors[i] = snrColor(-20.0f + 2 * i + 1);
+  chartCard(x, y, w, h, "SNR", "-20 \xE2\x80\xA6 +12 dB", v, 16, maxV, C_ACCENT, -1, colors);
+}
+// Histograma do RSSI (10 colunas de 10 dB, −130 … −30), cor pelo meio da coluna.
+static void rssiHistCard(int x, int y, int w, int h, const float* v, float maxV) {
+  uint16_t colors[10];
+  for (int i = 0; i < 10; i++) colors[i] = rssiColor(-130.0f + 10 * i + 5);
+  chartCard(x, y, w, h, "RSSI", "-130 \xE2\x80\xA6 -30", v, 10, maxV, C_BLUE, -1, colors);
 }
 
 // Linha chave → valor dentro de um cartão, com divisória.
@@ -808,7 +891,8 @@ static void kpi(int x, int y, int w, int h, const char* k, const char* v, const 
 }
 
 // ── campos editáveis (definições) ───────────────────────────────────────────
-enum FieldType : uint8_t { FT_BOOL, FT_NUM, FT_ENUM, FT_TEXT, FT_ACTION, FT_HEADER, FT_INFO };  // INFO: só leitura
+enum FieldType : uint8_t { FT_BOOL, FT_NUM, FT_ENUM, FT_TEXT, FT_ACTION, FT_HEADER, FT_INFO,  // INFO: só leitura
+                           FT_NOTE };  // NOTE: uma linha de texto corrido, sem cartão
 struct FieldView {
   FieldType type;
   char label[40];
@@ -816,6 +900,33 @@ struct FieldView {
   int8_t on = -1;    // ponto ligado/desligado antes do nome (-1 = sem ponto)
   bool fav = false;  // estrela depois do nome
 };
+
+// Aviso no fim das definições de todas as apps: o FieldDeck é independente.
+// É o único sítio das apps com o nome da marca: a atribuição que as regras de
+// marca pedem para quem usa o logótipo M-Powered.
+static constexpr int NOTE_LINES = 7;
+static void noteGet(int i, FieldView& fv) {
+  static const char* const pt[NOTE_LINES] = {
+      "As apps FieldDeck s\xC3\xA3o independentes e n\xC3\xA3o oficiais:",
+      "n\xC3\xA3o s\xC3\xA3o afiliadas nem aprovadas pelas redes que",
+      "suportam nem pelas outras tecnologias usadas.",
+      "O log\xC3\xB3tipo M-Powered e a marca Meshtastic\xC2\xAE s\xC3\xA3o",
+      "da Meshtastic LLC. MeshCore: software livre (MIT);",
+      "o nome e outras marcas s\xC3\xA3o dos seus titulares.",
+      "Sem garantia: use por sua conta e risco."};
+  static const char* const en[NOTE_LINES] = {
+      "FieldDeck apps are independent and unofficial:",
+      "not affiliated with or endorsed by the networks",
+      "they support or by any other technology used.",
+      "The M-Powered logo and the Meshtastic\xC2\xAE mark",
+      "belong to Meshtastic LLC. MeshCore: free software (MIT);",
+      "the name and other marks belong to their owners.",
+      "No warranty: use at your own risk."};
+  fv.type = FT_NOTE;
+  if (i < 0 || i >= NOTE_LINES) i = 0;
+  fv.label[0] = 0;
+  snprintf(fv.value, sizeof(fv.value), "%s", L(pt[i], en[i]));  // label só tem 40
+}
 
 // Filtro das listas de definições, antes do resto do tratamento. Num campo
 // numérico ou de lista: OK entra e sai do ajuste; fora do ajuste ←→ não mudam
@@ -845,6 +956,10 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
     get(idx, fv);
     const int y = y0 + i * RH;
     const bool s = idx == sel;
+    if (fv.type == FT_NOTE) {  // texto corrido (o aviso no fim das definições)
+      txt(12, y + RH / 2, fv.value, C_FAINT, F_SMALL, textdatum_t::middle_left);
+      continue;
+    }
     if (fv.type != FT_HEADER && fv.type != FT_INFO)
       hitAdd(0, y, W, RH, HK_ROW, idx, &sel,
              fv.type == FT_BOOL ? HF_DIRECT
@@ -971,7 +1086,7 @@ static void drawTopBar(const TopBarInfo& tb) {
   int pct = power::percent();
   if (pct > 100) snprintf(buf, sizeof(buf), "USB");
   else snprintf(buf, sizeof(buf), "%d%%", pct < 0 ? 0 : pct);
-  txt(r, 11, buf, pct >= 0 && pct <= 15 ? C_RED : C_TEXT, F_SMALL, textdatum_t::middle_right);
+  txt(r, 11, buf, pct >= 0 && pct <= 20 ? C_RED : C_TEXT, F_SMALL, textdatum_t::middle_right);
   r -= txtW(buf, F_SMALL) + 4 + 21;
   icBattery(r, 6, pct);
   r -= 8;

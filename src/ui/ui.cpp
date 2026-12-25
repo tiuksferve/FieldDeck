@@ -259,10 +259,10 @@ static void drawNodeDetail(const Node& n) {
   bx[0].c = n.viaMqtt ? C_PURPLE : snrColor(n.snr);
   bx[1].k = "RSSI";
   snprintf(bx[1].v, sizeof(bx[1].v), "%d", n.rssi);
-  bx[1].c = C_TEXT;
+  bx[1].c = n.viaMqtt ? C_PURPLE : n.rssi ? rssiColor(n.rssi) : C_TEXT;
   bx[2].k = L("Bateria", "Battery");
   batteryText(n, bx[2].v, sizeof(bx[2].v));
-  bx[2].c = n.hasMetrics && n.metrics.hasBattery && n.metrics.batteryLevel < 20 ? C_RED : C_TEXT;
+  bx[2].c = n.hasMetrics && n.metrics.hasBattery ? battColor(int(n.metrics.batteryLevel)) : C_TEXT;
   bx[3].k = L("Dist\xC3\xA2ncia", "Distance");
   if (n.hasPos && g.fix) fmtDist(haversineKm(g.lat, g.lon, n.lat(), n.lon()), bx[3].v, sizeof(bx[3].v));
   else snprintf(bx[3].v, sizeof(bx[3].v), "%s", n.hasPos ? L("sem GPS", "no GPS") : "-");
@@ -1113,11 +1113,12 @@ static void drawMetrics() {
       kpi(8 + gw + 6, y, gw, gh, L("N\xC3\xB3s (1 h)", "Nodes (1 h)"), v, sub, C_ACCENT);
       snprintf(v, sizeof(v), "%.1f dB", m.avgSnr());
       kpi(8 + 2 * (gw + 6), y, gw, gh, L("SNR m\xC3\xA9" "dio", "Avg SNR"), m.snrN ? v : "-",
-          m.avgSnr() < -10 ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
+          m.avgSnr() < snrFairDb() ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
       y += gh + 6;
       snprintf(v, sizeof(v), "%.1f%%", m.channelUtilization(now));
       snprintf(sub, sizeof(sub), "TX %.2f%% / %.0f%%", m.airUtilTx(now), D.mesh->region().dutyCycle);
-      kpi(8, y, gw, gh, L("Canal (ChU)", "Channel (ChU)"), v, sub, m.airUtilTx(now) > 8 ? C_RED : C_CYAN);
+      kpi(8, y, gw, gh, L("Canal (ChU)", "Channel (ChU)"), v, sub,
+          worseColor(chutilColor(m.channelUtilization(now)), dutyColor(m.airUtilTx(now), D.mesh->region().dutyCycle)));
       if (m.dmSent) {
         snprintf(v, sizeof(v), "%u%%", unsigned(m.dmAcked * 100 / m.dmSent));
         snprintf(sub, sizeof(sub), "%u %s %u", unsigned(m.dmAcked), L("de", "of"), unsigned(m.dmSent));
@@ -1125,7 +1126,8 @@ static void drawMetrics() {
         snprintf(v, sizeof(v), "-");
         snprintf(sub, sizeof(sub), "%s", L("nenhuma enviada", "none sent"));
       }
-      kpi(8 + gw + 6, y, gw, gh, L("DMs entregues", "DMs delivered"), v, sub, C_ACCENT);
+      kpi(8 + gw + 6, y, gw, gh, L("DMs entregues", "DMs delivered"), v, sub,
+          m.dmSent ? rateColor(m.dmAcked * 100.0f / m.dmSent) : C_DIM);
       snprintf(v, sizeof(v), "%.2f", m.avgHops());
       snprintf(sub, sizeof(sub), "hop limit %u", config::get().hopLimit);
       kpi(8 + 2 * (gw + 6), y, gw, gh, L("Saltos m\xC3\xA9" "dios", "Avg hops"), v, sub, C_PURPLE);
@@ -1152,7 +1154,7 @@ static void drawMetrics() {
       kvRow(8, y, CW, L("R\xC3\xA1" "dio", "Radio"), v);
       y += 21;
       snprintf(v, sizeof(v), "%.2f V (%d%%)", power::voltage(), min(power::percent(), 100));
-      kvRow(8, y, CW, L("Bateria", "Battery"), v);
+      kvRow(8, y, CW, L("Bateria", "Battery"), v, battColor(power::percent()));
       y += 21;
       uint32_t up = D.mesh->uptimeS();
       snprintf(v, sizeof(v), "%ud %02uh %02um", unsigned(up / 86400), unsigned(up % 86400 / 3600), unsigned(up % 3600 / 60));
@@ -1184,7 +1186,9 @@ static void drawMetrics() {
       }
       snprintf(buf, sizeof(buf), "ChU %.1f%% %s", m.channelUtilization(now), L("agora", "now"));
       const int h1 = 92;
-      if (n) chartCard(8, y, CW, h1, buf, L("a cada 10 min", "every 10 min"), s, n, mx, C_CYAN);
+      uint16_t sc[CHUTIL_SAMPLES];
+      for (int i = 0; i < n; i++) sc[i] = chutilColor(s[i]);
+      if (n) chartCard(8, y, CW, h1, buf, L("a cada 10 min", "every 10 min"), s, n, mx, C_CYAN, -1, sc);
       else {
         cv.fillRoundRect(8, y, CW, h1, 7, C_PANEL);
         txt(16, y + 5, buf, C_DIM, F_SMALL);
@@ -1199,8 +1203,10 @@ static void drawMetrics() {
       const float limit = D.mesh->region().dutyCycle;
       snprintf(buf, sizeof(buf), "%s", L("Duty cycle TX por hora", "TX duty cycle per hour"));
       snprintf(v, sizeof(v), "%s %.0f%%", L("limite", "limit"), limit);
+      uint16_t dc[HOURS];
+      for (int i = 0; i < HOURS; i++) dc[i] = dutyColor(duty[i], limit);
       chartCard(8, y, CW, BOTTOM - 5 - y, buf, limit < 100 ? v : nullptr, duty, HOURS, limit < 100 ? limit * 1.2f : 10,
-                C_ORANGE, limit < 100 ? limit : -1);
+                C_ORANGE, limit < 100 ? limit : -1, dc);
       break;
     }
     case 3: {
@@ -1210,19 +1216,20 @@ static void drawMetrics() {
       for (int i = 0; i < RSSI_BINS; i++) mr = max(mr, r[i] = float(m.rssiHist[i]));
       for (int i = 0; i < 8; i++) mh = max(mh, h[i] = float(m.hopsHist[i]));
       const int hw = (CW - 6) / 2;
-      chartCard(8, y, hw, 92, "SNR", "-20 \xE2\x80\xA6 +12 dB", s, SNR_BINS, ms, C_ACCENT);
-      chartCard(8 + hw + 6, y, hw, 92, "RSSI", "-130 \xE2\x80\xA6 -30", r, RSSI_BINS, mr, C_BLUE);
+      snrHistCard(8, y, hw, 92, s, ms);
+      rssiHistCard(8 + hw + 6, y, hw, 92, r, mr);
       y += 98;
       chartCard(8, y, hw, BOTTOM - 5 - y, L("Saltos", "Hops"), "0 \xE2\x80\xA6 7", h, 8, mh, C_GOLD);
       const int kx = 8 + hw + 6;
       cv.fillRoundRect(kx, y, hw, BOTTOM - 5 - y, 7, C_PANEL);
       snprintf(v, sizeof(v), "%u", unsigned(m.hopExhausted));
-      kvRow(kx, y + 2, hw, L("hop limit esgotado", "hop limit hit"), v, m.hopExhausted ? C_ORANGE : C_TEXT);
+      kvRow(kx, y + 2, hw, L("hop limit esgotado", "hop limit hit"), v,
+            m.rxTotal ? badPctColor(m.hopExhausted * 100.0f / m.rxTotal, 20, 40) : C_TEXT);
       snprintf(v, sizeof(v), "%u/%u", unsigned(m.rxDirect), unsigned(m.rxRelayed));
       kvRow(kx, y + 23, hw, L("diretos/relay", "direct/relayed"), v);
       if (m.snrN)
-        txt(kx + 8, y + 54, m.avgSnr() < -10 ? L("sinal fraco: antena?", "weak: check antenna") : L("sinal razo\xC3\xA1vel", "signal fine"),
-            m.avgSnr() < -10 ? C_ORANGE : C_ACCENT, F_SMALL);
+        txt(kx + 8, y + 54, m.avgSnr() < snrFairDb() ? L("sinal fraco: antena?", "weak: check antenna") : L("sinal razo\xC3\xA1vel", "signal fine"),
+            m.avgSnr() < snrFairDb() ? C_ORANGE : C_ACCENT, F_SMALL);
       break;
     }
     case 4: {
@@ -1253,7 +1260,8 @@ static void drawMetrics() {
       snprintf(v, sizeof(v), "%u", unsigned(m.txRebroadcast));
       kvRow(8 + hw + 6, y + 1, hw, L("retransmitidos", "rebroadcast"), v);
       snprintf(v, sizeof(v), "%u", unsigned(m.rxDup));
-      kvRow(8 + hw + 6, y + 21, hw, L("duplicados", "duplicates"), v, C_TEXT, false);
+      kvRow(8 + hw + 6, y + 21, hw, L("duplicados", "duplicates"), v, m.rxTotal ? badPctColor(m.rxDup * 100.0f / m.rxTotal, 80, 90) : C_TEXT,
+            false);
       break;
     }
     case 5: {
@@ -1262,14 +1270,15 @@ static void drawMetrics() {
       cv.fillRoundRect(8, y, CW, 4 * 21 + 2, 7, C_PANEL);
       if (m.dmSent) snprintf(v, sizeof(v), "%u/%u (%u%%)", unsigned(m.dmAcked), unsigned(m.dmSent), unsigned(m.dmAcked * 100 / m.dmSent));
       else snprintf(v, sizeof(v), "-");
-      kvRow(8, y + 1, CW, L("DMs com ACK", "DMs ACKed"), v, C_ACCENT);
+      kvRow(8, y + 1, CW, L("DMs com ACK", "DMs ACKed"), v, m.dmSent ? rateColor(m.dmAcked * 100.0f / m.dmSent) : C_TEXT);
       snprintf(v, sizeof(v), "%u", unsigned(m.dmFailed));
       kvRow(8, y + 22, CW, L("DMs falhadas", "DMs failed"), v, m.dmFailed ? C_RED : C_TEXT);
       if (m.chSent) snprintf(v, sizeof(v), "%u/%u", unsigned(m.chConfirmed), unsigned(m.chSent));
       else snprintf(v, sizeof(v), "-");
       kvRow(8, y + 43, CW, L("Canal confirmadas", "Channel confirmed"), v);
       snprintf(v, sizeof(v), "%u", unsigned(m.rxDup));
-      kvRow(8, y + 64, CW, L("Duplicados ouvidos", "Duplicates heard"), v, C_TEXT, false);
+      kvRow(8, y + 64, CW, L("Duplicados ouvidos", "Duplicates heard"), v,
+            m.rxTotal ? badPctColor(m.rxDup * 100.0f / m.rxTotal, 80, 90) : C_TEXT, false);
       y += 4 * 21 + 10;
       sectionLabel(10, y + 5, L("Lat\xC3\xAAncia envio \xE2\x86\x92 ACK", "Send \xE2\x86\x92 ACK latency"));
       y += 12;
@@ -1368,7 +1377,7 @@ static void drawMetrics() {
         cv.fillRoundRect(62, y + 3, 90, 9, 4, C_LINE);
         if (n.metrics.hasBattery) {
           float pct = n.metrics.batteryLevel > 100 ? 100 : float(n.metrics.batteryLevel);
-          uint16_t c = n.metrics.batteryLevel > 100 ? C_BLUE : (pct < 20 ? C_RED : pct < 40 ? C_GOLD : C_ACCENT);
+          uint16_t c = battColor(int(n.metrics.batteryLevel));
           cv.fillRoundRect(62, y + 3, max(4, int(90 * pct / 100)), 9, 4, c);
         }
         batteryText(n, buf, sizeof(buf));
@@ -1586,6 +1595,7 @@ enum CfgField {
   CF_H_SEC, CF_SEC_STATE, CF_SEC_PUB, CF_SEC_EXPORT, CF_SEC_IMPORT, CF_SEC_NEW,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_DEL_DMS, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
+  CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
 };
 static bool cfgDirty = false;
@@ -1618,6 +1628,8 @@ static void cfgGet(int i, FieldView& fv) {
   auto yes = [&](bool b) { fv.type = FT_BOOL; snprintf(fv.value, sizeof(fv.value), "%s", b ? L("sim", "on") : L("n\xC3\xA3o", "off")); };
   auto lab = [&](const char* pt, const char* en) { snprintf(fv.label, sizeof(fv.label), "%s", L(pt, en)); };
   auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
+  if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
+  if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
   switch (i) {
     case CF_H_USER: fv.type = FT_HEADER; lab("Utilizador", "User"); break;
     case CF_LONG: fv.type = FT_TEXT; lab("Nome longo", "Long name");
@@ -1650,7 +1662,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_SND_VOL: lab("Volume", "Volume"); num(sound::settings().volume, " / 10"); break;
     case CF_SND_DM: lab("  Mensagens diretas", "  Direct messages"); yes(sound::settings().dm); break;
     case CF_TOUCH: lab("Ecr\xC3\xA3 t\xC3\xA1til", "Touchscreen"); yes(D.touchEnabled && D.touchEnabled()); break;
-    case CF_H_APP: fv.type = FT_HEADER; lab("App Meshtastic no telem\xC3\xB3vel", "Meshtastic phone app"); break;
+    case CF_H_APP: fv.type = FT_HEADER; lab("App no telem\xC3\xB3vel (Bluetooth)", "Phone app (Bluetooth)"); break;
     case CF_BLE: lab("Bluetooth", "Bluetooth"); yes(D.bleState && D.bleState()); break;
     case CF_BLE_STATE: {
       fv.type = FT_INFO;
@@ -1805,6 +1817,7 @@ static void handleConfig(const InputEvent& ev) {
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;
+  if (cfgSel >= CF_H_ABOUT) return;  // o aviso é só texto
   bool changed = true;
   switch (cfgSel) {
     case CF_LONG: case CF_SHORT:
@@ -2254,6 +2267,7 @@ void loop() {
   const uint32_t now = millis();
   const Config& c = config::get();
   langEn = c.lang;
+  setSnrSpreadingFactor(D.mesh->preset().sf);
   if (screenOn && !locked && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
     lockNow();  // o repouso também trava
   }

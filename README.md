@@ -13,14 +13,14 @@ O ecrã inicial diz qual está a correr:
 
 | Firmware | Ambiente | Ficheiro para o Launcher |
 |---|---|---|
-| **FieldDeck Meshtastic** | `pio run -e tdeck` | `dist/FieldDeck-TDeck.bin` |
-| **FieldDeck MeshCore** | `pio run -e tdeck-meshcore` | `dist/FieldDeck-MeshCore-TDeck.bin` |
+| **FieldDeck M-Powered** | `pio run -e tdeck` | `dist/FieldDeck-TDeck.bin` |
+| **FieldDeck para MeshCore** | `pio run -e tdeck-meshcore` | `dist/FieldDeck-MeshCore-TDeck.bin` |
 | **FieldDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/FieldDeck-Cobertura-TDeck.bin` |
 | **FieldDeck Rádio** | `pio run -e tdeck-radio` | `dist/FieldDeck-Radio-TDeck.bin` |
 
 Manual de utilização de cada app: [docs/manual](docs/manual/README.md).
 
-Ver [FieldDeck MeshCore](#fielddeck-meshcore), [FieldDeck Cobertura](#fielddeck-cobertura) e
+Ver [FieldDeck para MeshCore](#fielddeck-para-meshcore), [FieldDeck Cobertura](#fielddeck-cobertura) e
 [FieldDeck Rádio](#fielddeck-rádio) (ferramentas de radioamador, sem LoRa).
 
 > Estado: compilado e testado no Linux (protocolo, rede simulada, automações).
@@ -290,7 +290,7 @@ src/
   app/persist.*       formato dos ficheiros de estado e a deslocação dos instantes
   ui/kit.h            peças comuns da interface (paleta, cartões, mapa, bússola, balões)
   ui/                 LovyanGFX: display.h + ui.cpp (os 9 separadores Meshtastic)
-  mc/                 FieldDeck MeshCore (só no ambiente tdeck-meshcore):
+  mc/                 FieldDeck para MeshCore (só no ambiente tdeck-meshcore):
     mc_main.cpp       arranque, rádio para o Dispatcher, relógio, SD, consola
     mc_node.*         o nó MeshCore (BaseChatMesh): mensagens, ACKs, sessões, métricas
     mc_config.*       definições (NVS fd-meshcore), presets, canais #hashtag
@@ -331,7 +331,7 @@ make -C tests/host test
   ajuda), canal privado e CLIENT_MUTE. Persistência: guardar, "desligar" uma
   hora e repor (idades, lidas/por ler, fila → falhada, sem duplicar um pacote
   repetido), repor sem hora e corrigir quando ela chega, e ficheiros inválidos.
-- **`mc_tests`** corre o FieldDeck MeshCore numa rede simulada com o código
+- **`mc_tests`** corre o FieldDeck para MeshCore numa rede simulada com o código
   oficial do MeshCore em todos os nós (T-Deck, repetidor, room server, outros
   clientes): adverts e contactos, DM em inundação com ACK e caminho aprendido,
   DM seguinte por rota direta, canal público com eco do repetidor, canal
@@ -383,8 +383,8 @@ apaga nem mistura os dados da outra:
 
 | App | NVS | Cartão SD |
 |---|---|---|
-| FieldDeck Meshtastic | `fd-meshtastic` | `/fielddeck/meshtastic/` |
-| FieldDeck MeshCore | `fd-meshcore` | `/fielddeck/meshcore/` |
+| FieldDeck M-Powered | `fd-meshtastic` | `/fielddeck/meshtastic/` |
+| FieldDeck para MeshCore | `fd-meshcore` | `/fielddeck/meshcore/` |
 | FieldDeck Cobertura | `fd-mapper` | `/fielddeck/mapper/` |
 | FieldDeck Rádio | `fd-radio` | `/fielddeck/radio/` |
 
@@ -519,14 +519,14 @@ Limitações: a tabela de frequências dos satélites é a do arranque desta ver
 nenhum rádio (sem CAT). O cluster precisa do indicativo. A hora vem do GPS ou do
 NTP; sem ela não há passagens nem registo.
 
-## FieldDeck MeshCore
+## FieldDeck para MeshCore
 
 Nó [MeshCore](https://github.com/meshcore-dev/MeshCore) standalone (cliente,
 como a app companion, mas sem telemóvel). Usa a biblioteca oficial (MIT,
 copiada em `lib/MeshCore`), por isso a cifra, os pacotes, os ACKs e os caminhos
 são os mesmos dos outros nós MeshCore.
 
-![Ecrãs do FieldDeck MeshCore (simulação)](docs/screenshots/galeria-meshcore.jpg)
+![Ecrãs do FieldDeck para MeshCore (simulação)](docs/screenshots/galeria-meshcore.jpg)
 
 O MeshCore organiza a rede de outra forma, e a interface acompanha:
 
@@ -662,3 +662,45 @@ ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
   volume do altifalante seguem os exemplos da LilyGO e podem precisar de acerto.
 - Retransmissão (papel `CLIENT`) desligada por defeito (`CLIENT_MUTE`), para não
   gastar airtime enquanto não estiver validada no ar.
+
+## Feedback
+
+Sugestões e problemas: ct7bra.radio@gmail.com. Indique a app, a versão
+(aparece no ecrã de arranque) e o que aconteceu.
+
+## Aviso legal e duty cycle
+
+O FieldDeck é um projeto independente e não oficial. Não é afiliado nem aprovado
+pelos projetos Meshtastic ou MeshCore, nem pelas outras tecnologias e serviços
+que usa (OpenStreetMap, CelesTrak, REP, HamQSL, QRZ).
+
+- Meshtastic® é uma marca registada da Meshtastic LLC. Os componentes de
+  software do Meshtastic são distribuídos sob várias licenças (ver o GitHub do
+  projeto). O FieldDeck M-Powered é uma implementação de raiz, compatível
+  com o protocolo, e não inclui código do Meshtastic. As apps não usam o nome
+  nem o logótipo principal do Meshtastic. Mostram só o logótipo "M-Powered",
+  que as regras de marca deixam usar sem autorização a projetos compatíveis e
+  que não implica aprovação nem patrocínio. A imagem é a oficial
+  (github.com/meshtastic/design), apenas reduzida por `tools/mklogo.py`.
+- O MeshCore é software livre (licença MIT, © Scott Powell / rippleradios.com).
+  O núcleo copiado para `lib/MeshCore` mantém o aviso de copyright e a licença.
+  O nome MeshCore aparece só para indicar a rede compatível. As apps não usam o
+  logótipo do MeshCore: não há regras públicas de uso por terceiros e a marca
+  está em disputa.
+- Sem garantia: use por sua conta e risco.
+
+**Duty cycle.** O utilizador é responsável por cumprir as regras de rádio do
+seu país. Na Europa (ETSI EN 300 220), as apps limitam o tempo de emissão:
+
+- **Meshtastic**: o limite vem da região, por exemplo EU_868 a 10 % por hora,
+  medido numa janela deslizante de uma hora. Antes de emitir, a app escuta o
+  canal (CAD). Também respeita o limite de potência da região. Quando o limite
+  se esgota, as mensagens ficam em fila ("DUTY" na barra) e as retransmissões
+  são descartadas.
+- **MeshCore**: o limite é o da sub-banda ETSI em que o canal cai
+  (`src/app/etsi.h`), por exemplo 869,4–869,65 MHz a 10 %. O núcleo do MeshCore,
+  por si só, deixa emitir até 50 %. A potência também fica no máximo da
+  sub-banda: 27 dBm (500 mW) nos 869,4–869,65 MHz e 14 dBm (25 mW) na maior
+  parte das restantes. Fora das bandas europeias valem as regras locais.
+- **Cobertura**: usa os mesmos limites que as apps acima para cada rede.
+- **Rádio**: não emite em LoRa.

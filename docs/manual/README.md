@@ -84,3 +84,11 @@ As apps com mapa leem mosaicos do cartão em `/maps/{z}/{x}/{y}.jpg` (ou
 de distância. A ferramenta `tools/maptiles.py` converte mosaicos para o estilo
 escuro da interface. Use uma fonte que permita descarregar mosaicos em lote: a
 do openstreetmap.org não o permite.
+
+Sugestões e problemas: ct7bra.radio@gmail.com.
+
+---
+
+As apps FieldDeck são independentes e não oficiais. Não são afiliadas nem
+aprovadas pelos projetos Meshtastic ou MeshCore. Meshtastic® é uma marca
+registada da Meshtastic LLC. Sem garantia: use por sua conta e risco.

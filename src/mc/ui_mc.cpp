@@ -7,6 +7,7 @@
 //
 // Separadores (trackball ← →, ou 1–8): Contactos · Mensagens · Mapa ·
 // Navegação · Repetidores · Métricas · Sniffer · Configuração.
+#include "app/etsi.h"
 #include "mc/ui_mc.h"
 
 #include <helpers/AdvertDataHelpers.h>
@@ -1128,10 +1129,10 @@ static void drawRepeaterDetail(ContactInfo& c) {
     fmtUptime(st.total_up_time_secs, a, sizeof(a));
     char sub[32];
     snprintf(sub, sizeof(sub), "%s %s", L("ligado h\xC3\xA1", "up"), a);
-    kpi(8, y, gw, gh, L("Bateria", "Battery"), buf, sub, st.batt_milli_volts < 3500 ? C_RED : C_ACCENT);
+    kpi(8, y, gw, gh, L("Bateria", "Battery"), buf, sub, battVoltColor(st.batt_milli_volts / 1000.0f));
     snprintf(buf, sizeof(buf), "%d dBm", st.noise_floor);
     snprintf(sub, sizeof(sub), "SNR %.1f \xC2\xB7 %d", st.last_snr / 4.0f, st.last_rssi);
-    kpi(8 + gw + 6, y, gw, gh, L("Ru\xC3\xAD" "do", "Noise floor"), buf, sub, C_CYAN);
+    kpi(8 + gw + 6, y, gw, gh, L("Ru\xC3\xAD" "do", "Noise floor"), buf, sub, noiseColor(st.noise_floor));
     fmtUptime(st.total_air_time_secs, a, sizeof(a));
     snprintf(buf, sizeof(buf), "%s", a);
     snprintf(sub, sizeof(sub), "%s %u", L("fila", "queue"), st.curr_tx_queue_len);
@@ -1337,12 +1338,13 @@ static void drawMetrics() {
       kpi(8 + gw + 6, y, gw, gh, L("Ouvidos (1 h)", "Heard (1 h)"), v, sub, C_ACCENT);
       snprintf(v, sizeof(v), "%.1f dB", m.avgSnr());
       kpi(8 + 2 * (gw + 6), y, gw, gh, L("SNR m\xC3\xA9" "dio", "Avg SNR"), m.snrN ? v : "-",
-          m.avgSnr() < -10 ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
+          m.avgSnr() < snrFairDb() ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
       y += gh + 6;
       const float up = now / 1000.0f;
       snprintf(v, sizeof(v), "%.2f%%", up > 0 ? NODE.airTxMs() / 10.0f / up : 0);
       snprintf(sub, sizeof(sub), "RX %.1f%%", up > 0 ? NODE.airRxMs() / 10.0f / up : 0);
-      kpi(8, y, gw, gh, "Airtime TX", v, sub, C_CYAN);
+      kpi(8, y, gw, gh, "Airtime TX", v, sub,
+          dutyColor(up > 0 ? NODE.airTxMs() / 10.0f / up : 0, etsi::dutyPercent(mc::config().freqMHz, mc::config().bwKHz)));
       if (m.dmSent) {
         snprintf(v, sizeof(v), "%lu%%", (unsigned long)(m.dmAcked * 100 / m.dmSent));
         snprintf(sub, sizeof(sub), "%lu %s %lu", (unsigned long)m.dmAcked, L("de", "of"), (unsigned long)m.dmSent);
@@ -1350,7 +1352,8 @@ static void drawMetrics() {
         snprintf(v, sizeof(v), "-");
         snprintf(sub, sizeof(sub), "%s", L("nenhuma enviada", "none sent"));
       }
-      kpi(8 + gw + 6, y, gw, gh, L("DMs com ACK", "DMs ACKed"), v, sub, C_ACCENT);
+      kpi(8 + gw + 6, y, gw, gh, L("DMs com ACK", "DMs ACKed"), v, sub,
+          m.dmSent ? rateColor(m.dmAcked * 100.0f / m.dmSent) : C_DIM);
       if (m.chSent) {
         snprintf(v, sizeof(v), "%lu%%", (unsigned long)(m.chHeard * 100 / m.chSent));
         snprintf(sub, sizeof(sub), "%lu %s %lu", (unsigned long)m.chHeard, L("de", "of"), (unsigned long)m.chSent);
@@ -1377,8 +1380,8 @@ static void drawMetrics() {
       for (int i = 0; i < 16; i++) { s[i] = m.snrHist[i]; ms = max(ms, s[i]); }
       for (int i = 0; i < 10; i++) { r[i] = m.rssiHist[i]; mr = max(mr, r[i]); }
       for (int i = 0; i < 8; i++) { h[i] = m.hopsHist[i]; mh = max(mh, h[i]); }
-      chartCard(8, y, hw, 86, "SNR", "-20 \xE2\x80\xA6 +12 dB", s, 16, ms, C_ACCENT);
-      chartCard(8 + hw + 6, y, hw, 86, "RSSI", "-130 \xE2\x80\xA6 -30", r, 10, mr, C_BLUE);
+      snrHistCard(8, y, hw, 86, s, ms);
+      rssiHistCard(8 + hw + 6, y, hw, 86, r, mr);
       y += 92;
       chartCard(8, y, hw, BOTTOM - 5 - y, L("Saltos (inund.)", "Hops (flood)"), "0 \xE2\x80\xA6 7", h, 8, mh, C_GOLD);
       const int x2 = 8 + hw + 6;
@@ -1579,6 +1582,7 @@ enum CfgField {
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
+  CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
 };
 
@@ -1596,6 +1600,8 @@ static void cfgGet(int i, FieldView& fv) {
   auto yes = [&](bool b) { fv.type = FT_BOOL; snprintf(fv.value, sizeof(fv.value), "%s", b ? L("sim", "on") : L("n\xC3\xA3o", "off")); };
   auto lab = [&](const char* pt, const char* en) { snprintf(fv.label, sizeof(fv.label), "%s", L(pt, en)); };
   auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
+  if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
+  if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
   switch (i) {
     case CF_H_ID: fv.type = FT_HEADER; lab("Identidade", "Identity"); break;
     case CF_NAME: fv.type = FT_TEXT; lab("Nome", "Name"); snprintf(fv.value, sizeof(fv.value), "%s", NODE.name()); break;
@@ -1784,6 +1790,7 @@ static void handleConfig(const InputEvent& ev) {
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;
+  if (cfgSel >= CF_H_ABOUT) return;  // o aviso é só texto
   bool changed = true;
   auto custom = [&]() { c.preset = uint8_t(mc::presetCount()); };
   switch (cfgSel) {
@@ -2116,6 +2123,7 @@ void loop() {
   const uint32_t now = millis();
   const mc::Config& c = mc::config();
   langEn = c.lang;
+  setSnrSpreadingFactor(c.sf);
   if (screenOn && !locked && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
     lockNow();  // o repouso também trava
   }

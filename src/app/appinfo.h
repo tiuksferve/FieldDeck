@@ -38,7 +38,7 @@
 #define MD_NVS_NS "fd-meshcore"
 #endif
 #else
-#define MD_PROTOCOL "Meshtastic"
+#define MD_PROTOCOL "M-Powered"
 #define MD_APP_DIR "/meshtastic"
 #ifndef MD_NVS_NS
 #define MD_NVS_NS "fd-meshtastic"  // máximo 15 caracteres (limite do NVS)

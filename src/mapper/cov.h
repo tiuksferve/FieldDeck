@@ -13,8 +13,8 @@ namespace cov {
 enum Net : uint8_t { NET_MT, NET_MC, NET_COUNT };
 enum Kind : uint8_t { K_HEARD, K_PROBE_OK, K_PROBE_FAIL };
 
-const char* netName(uint8_t n);   // "Meshtastic" / "MeshCore"
-const char* netShort(uint8_t n);  // "MT" / "MC"
+const char* netName(uint8_t n);   // "M-Powered" / "MeshCore"
+const char* netShort(uint8_t n);  // "MP" (M-Powered) / "MC"
 
 struct Sample {
   uint32_t epoch = 0;     // UTC (0 = sem hora)

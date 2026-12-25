@@ -1,4 +1,4 @@
-# FieldDeck MeshCore
+# FieldDeck para MeshCore
 
 [← Manual](README.md)
 
