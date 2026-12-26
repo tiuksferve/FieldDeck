@@ -28,6 +28,7 @@
 #include "hw/power.h"
 #include "hw/sound.h"
 #include "hw/radio.h"
+#include "hw/rxpump.h"
 #include "hw/storage.h"
 #include "hw/touch.h"
 #include "mc/mc_companion.h"
@@ -35,10 +36,14 @@
 #include "mc/mc_node.h"
 #include "mc/ui_mc.h"
 
+// Textos do arranque e avisos no idioma das definições.
+#define TR(pt, en) (mc::config().lang ? (en) : (pt))
+
 // A recepção + criptografia + interface encadeiam várias estruturas na pilha.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 static LoRaRadio g_radio;
+static uint32_t g_loopMax = 0, g_loopMaxPrev = 0;  // ms, minuto atual e anterior
 static mc::Node* g_node;
 
 // ── relógio ─────────────────────────────────────────────────────────────────
@@ -192,7 +197,7 @@ static void applyConfig() {
   mc::save();
   g_node->applyConfig();
   gps::setEnabled(mc::config().gpsEnabled);
-  if (!g_radio.reconfigure(loraParams())) ui::toast("Erro ao configurar o LoRa");
+  if (!g_radio.reconfigure(loraParams())) ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
 }
 
 // ── persistência: mensagens e o que ouvimos de cada contacto ───────────────
@@ -247,7 +252,7 @@ static void persistLoop() {
     g_msgsSeenVer = g_node->messagesVersion();
     g_msgsChangedMs = now;
   }
-  if (g_node->messagesVersion() != g_msgsSavedVer && now - g_msgsChangedMs > 5000) saveMessages();
+  if (g_node->messagesVersion() != g_msgsSavedVer && now - g_msgsChangedMs > 20000) saveMessages();
   if (g_node->extrasVersion() != g_extrasSavedVer && now - g_extrasSavedMs > 300000) saveExtras();
 }
 
@@ -403,7 +408,7 @@ static void setBle(bool on) {
   if (on) {
     char name[48];
     bleName(name, sizeof(name));
-    if (!ble::begin(name, ble::NUS)) ui::toast("Bluetooth: erro ao iniciar");
+    if (!ble::begin(name, ble::NUS)) ui::toast(TR("Bluetooth: erro ao iniciar", "Bluetooth: start error"));
   } else {
     ble::setEnabled(false);
   }
@@ -418,7 +423,7 @@ static void bleLoop() {
     snprintf(t, sizeof(t), "Bluetooth: PIN %06u", unsigned(ble::settings().pin));
     ui::toast(t);
   }
-  if (ble::takeConnected()) ui::toast("App ligada por Bluetooth");
+  if (ble::takeConnected()) ui::toast(TR("App ligada por Bluetooth", "App connected over Bluetooth"));
   ble::takeDisconnected();
   ble::poll();
 }
@@ -445,7 +450,7 @@ void setup() {
   mc::CompanionHooks ch;
   ch.applyConfig = [] {  // a app mudou definições: aplica e avisa no ecrã
     applyConfig();
-    ui::toast("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app");
+    ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app", "Settings changed by the app"));
   };
   ch.reboot = reboot;
   ch.batteryMv = batteryMv;
@@ -456,8 +461,16 @@ void setup() {
 
   ui::McDeps deps{g_node,  applyConfig, reboot,    rebootToLauncher, saveContacts, radioOk, sdOk,
                   bleState, setBle,     blePin,    newBlePin,        appName,      touchEnabled, touch::setEnabled};
+  deps.radioStats = [](ui::RadioStats& s) {
+    s.rx = g_radio.rxCount();
+    s.crc = g_radio.crcErrors();
+    s.queued = g_radio.queuedReads();
+    s.late = g_radio.lateReads();
+    s.maxDelayMs = g_radio.maxReadDelayMs();
+    s.loopMaxMs = g_loopMaxPrev > g_loopMax ? g_loopMaxPrev : g_loopMax;
+  };
   ui::begin(deps);
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")");
+  ui::splash(TR("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")", "Settings loaded (" MD_NVS_NS ")"));
 
   // Identidade: guardada no NVS; a primeira vez cria-se uma nova.
   uint8_t id[PRV_KEY_SIZE + PUB_KEY_SIZE];
@@ -471,51 +484,56 @@ void setup() {
   memset(id, 0, sizeof(id));
 
   power::begin();
-  ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  ui::splash(input::begin() ? TR("Teclado OK", "Keyboard OK") : TR("Teclado n\xC3\xA3o responde (0x55)", "Keyboard not responding (0x55)"));
   touch::loadSettings();
   sound::loadSettings();
   {
     const bool tp = touch::begin(), snd = sound::begin();
     char l[80];
-    snprintf(l, sizeof(l), "Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", tp ? "OK" : "n\xC3\xA3o encontrado", snd ? "OK" : "erro");
+    snprintf(l, sizeof(l), TR("Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", "Touchscreen %s \xC2\xB7 sound %s"), tp ? "OK" : TR("n\xC3\xA3o encontrado", "not found"), snd ? "OK" : TR("erro", "error"));
     ui::splash(l);
   }
   const bool sd = storage::begin();
   int loaded = sd ? loadContacts() : -1;
   char line[96];
   const uint8_t* k = g_node->self_id.pub_key;
-  snprintf(line, sizeof(line), "Identidade %02x%02x%02x%02x\xE2\x80\xA6 \xC2\xB7 %d contactos", k[0], k[1], k[2], k[3],
+  snprintf(line, sizeof(line), TR("Identidade %02x%02x%02x%02x\xE2\x80\xA6 \xC2\xB7 %d contactos", "Identity %02x%02x%02x%02x\xE2\x80\xA6 \xC2\xB7 %d contacts"), k[0], k[1], k[2], k[3],
            loaded > 0 ? loaded : 0);
   ui::splash(line);
-  ui::splash(sd ? "Cart\xC3\xA3o SD OK (" MD_SD_DIR ")" : "Sem cart\xC3\xA3o SD (contactos s\xC3\xB3 na RAM)");
+  ui::splash(sd ? TR("Cart\xC3\xA3o SD OK (" MD_SD_DIR ")", "SD card OK (" MD_SD_DIR ")") : TR("Sem cart\xC3\xA3o SD (contactos s\xC3\xB3 na RAM)", "No SD card (contacts in RAM only)"));
   if (sd) {
     int nm = 0, nx = 0;
     loadState(nm, nx);
-    snprintf(line, sizeof(line), "Do cart\xC3\xA3o: %d mensagens \xC2\xB7 sinal de %d contactos%s", nm > 0 ? nm : 0,
-             nx > 0 ? nx : 0, nm < 0 || nx < 0 ? " (antigo ignorado)" : "");
+    // #hashtags a testar nos canais ouvidos (um por linha, além dos comuns)
+    static char names[2048];
+    const size_t n = storage::readFile(MD_SD_DIR "/hashtags.txt", (uint8_t*)names, sizeof(names) - 1);
+    if (n) g_node->setCandidateNames(names, n);
+    snprintf(line, sizeof(line), TR("Do cart\xC3\xA3o: %d mensagens \xC2\xB7 sinal de %d contactos%s", "From SD: %d messages \xC2\xB7 signal of %d contacts%s"), nm > 0 ? nm : 0,
+             nx > 0 ? nx : 0, nm < 0 || nx < 0 ? TR(" (antigo ignorado)", " (old file ignored)") : "");
     ui::splash(line);
   }
   gps::begin(mc::config().gpsEnabled);
 
   const mc::Config& c = mc::config();
+  rxpump::hook = [] { g_radio.service(); };  // SD e mapa: o rádio não fica à espera
   if (g_radio.begin(loraParams()))
     snprintf(line, sizeof(line), "LoRa %.3f MHz \xC2\xB7 SF%u \xC2\xB7 %g kHz \xC2\xB7 4/%u", c.freqMHz, c.sf, c.bwKHz, c.cr);
   else
-    snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
+    snprintf(line, sizeof(line), TR("LoRa ERRO %d", "LoRa ERROR %d"), g_radio.lastError());
   ui::splash(line);
   g_companion->begin();
   ble::loadSettings();
   if (ble::settings().enabled) {
     char name[48];
     bleName(name, sizeof(name));
-    ui::splash(ble::begin(name, ble::NUS) ? "Bluetooth: \xC3\xA0 espera da app MeshCore" : "Bluetooth: erro");
+    ui::splash(ble::begin(name, ble::NUS) ? TR("Bluetooth: \xC3\xA0 espera da app MeshCore", "Bluetooth: waiting for the MeshCore app") : TR("Bluetooth: erro", "Bluetooth: error"));
   }
   Serial.printf("FieldDeck para MeshCore %s  %s\n", FIELDDECK_VERSION, line);
   ui::splashDone();
 }
 
 void loop() {
-  static uint32_t lastGps = 0, lastSave = 0, lastClock = 0;
+  static uint32_t lastGps = 0, lastSave = 0, lastClock = 0, loopWin = 0;
   static bool bootAdvert = false;
   const uint32_t now = millis();
   serialConsole();
@@ -562,5 +580,13 @@ void loop() {
   persistLoop();
   power::update();
   ui::loop();
+  // o ciclo mais lento: por ele se vê se o rádio pode ficar à espera
+  const uint32_t took = millis() - now;
+  if (took > g_loopMax) g_loopMax = took;
+  if (now - loopWin > 60000) {
+    loopWin = now;
+    g_loopMaxPrev = g_loopMax;
+    g_loopMax = 0;
+  }
   delay(2);
 }

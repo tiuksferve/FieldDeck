@@ -295,7 +295,7 @@ src/
     mc_node.*         o nó MeshCore (BaseChatMesh): mensagens, ACKs, sessões, métricas
     mc_config.*       definições (NVS fd-meshcore), presets, canais #hashtag
     mc_companion.*    a app MeshCore: protocolo Companion (frames)
-    ui_mc.cpp         os 8 separadores MeshCore
+    ui_mc.cpp         os 9 separadores MeshCore
   mapper/             FieldDeck Cobertura (só no ambiente tdeck-mapper):
     cov.*             amostras, anel, CSV e KML, relógio das sondas (portátil)
     net.h             NetPort: o que o motor pede a cada rede
@@ -539,6 +539,10 @@ O MeshCore organiza a rede de outra forma, e a interface acompanha:
   com chave aleatória), diretas e rooms. As diretas mostram *enviada →
   retransmitida → entregue · 1,2 s* (ACK) ou *sem ACK* ao fim de 3 tentativas
   (a última volta a inundação). Nos canais conta-se o eco dos repetidores.
+- **Canais**: os canais de grupo ouvidos no ar (1 byte de hash por pacote),
+  com o nome quando se consegue decifrar: os configurados, o Public, uma lista
+  de `#hashtags` comuns e os de `/fielddeck/meshcore/hashtags.txt`. `B` procura
+  um `#nome`; `OK` junta o canal às definições e abre a conversa.
 - **Repetidores**: entrar com palavra-passe (vazia = convidado), pedir o estado
   (bateria, ruído, airtime, pacotes, duplicados) e abrir as rooms.
 - **Mapa** e **Navegação** como no Meshtastic; o mapa desenha o caminho até ao

@@ -30,12 +30,16 @@
 #include "hw/power.h"
 #include "hw/sound.h"
 #include "hw/radio.h"
+#include "hw/rxpump.h"
 #include "hw/storage.h"
 #include "hw/touch.h"
 #include "mesh/phoneapi.h"
 #include "mesh/pki.h"
 #include "mesh/router.h"
 #include "ui/ui.h"
+
+// Textos do arranque e avisos no idioma das definições.
+#define TR(pt, en) (config::get().lang ? (en) : (pt))
 
 // A recepção + bot + interface encadeiam várias estruturas na pilha.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
@@ -129,7 +133,7 @@ static void applyConfig() {
   g_mesh->applyConfig();
   gps::setEnabled(config::get().gpsEnabled);
   if (!g_radio.reconfigure(loraParams()))
-    ui::toast("Erro ao configurar o LoRa");
+    ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
 }
 
 // ── persistência: nós e mensagens no cartão (sobrevivem a reinícios) ──────
@@ -232,7 +236,7 @@ static int importChannelsFrom(const char* url, char* err, size_t cap) {
 static int importChannelsFromSd(char* err, size_t cap) {
   static char buf[4096];
   if (!storage::readText(MD_SD_DIR "/channels.txt", buf, sizeof(buf))) {
-    snprintf(err, cap, "Sem " MD_SD_DIR "/channels.txt");
+    snprintf(err, cap, TR("Sem " MD_SD_DIR "/channels.txt", "No " MD_SD_DIR "/channels.txt"));
     return -1;
   }
   int n = config::importChannelText(buf, err, cap);
@@ -281,7 +285,7 @@ static bool exportKeys(char* msg, size_t cap) {
   memset(priv, 0, sizeof(priv));
   bool ok = storage::writeFile(MD_SD_DIR "/keys.txt", (const uint8_t*)text, size_t(n));
   memset(text, 0, sizeof(text));
-  snprintf(msg, cap, ok ? "Chaves em " MD_SD_DIR "/keys.txt" : "Erro a escrever no cart\xC3\xA3o");
+  snprintf(msg, cap, ok ? TR("Chaves em " MD_SD_DIR "/keys.txt", "Keys in " MD_SD_DIR "/keys.txt") : TR("Erro a escrever no cart\xC3\xA3o", "SD card write error"));
   return ok;
 }
 
@@ -289,7 +293,7 @@ static bool exportKeys(char* msg, size_t cap) {
 static bool importKey(char* msg, size_t cap) {
   char buf[400];
   if (!storage::readText(MD_SD_DIR "/keys.txt", buf, sizeof(buf))) {
-    snprintf(msg, cap, "Sem " MD_SD_DIR "/keys.txt");
+    snprintf(msg, cap, TR("Sem " MD_SD_DIR "/keys.txt", "No " MD_SD_DIR "/keys.txt"));
     return false;
   }
   const char* p = strstr(buf, "private:");
@@ -303,7 +307,7 @@ static bool importKey(char* msg, size_t cap) {
   const bool ok = mesh::base64Decode(b64, key, sizeof(key)) == 32 && setPrivateKey(key);
   memset(key, 0, sizeof(key));
   memset(buf, 0, sizeof(buf));
-  snprintf(msg, cap, ok ? "Chave privada importada" : "Chave inv\xC3\xA1lida (32 bytes em Base64)");
+  snprintf(msg, cap, ok ? TR("Chave privada importada", "Private key imported") : TR("Chave inv\xC3\xA1lida (32 bytes em Base64)", "Invalid key (32 bytes in Base64)"));
   return ok;
 }
 
@@ -420,7 +424,7 @@ static void setBle(bool on) {
   if (on) {
     char name[24];
     bleName(name, sizeof(name));
-    if (!ble::begin(name, ble::MESHTASTIC)) ui::toast("Bluetooth: erro ao iniciar");
+    if (!ble::begin(name, ble::MESHTASTIC)) ui::toast(TR("Bluetooth: erro ao iniciar", "Bluetooth: start error"));
   } else {
     ble::setEnabled(false);
     g_phone->onDisconnect();
@@ -441,7 +445,7 @@ static void bleLoop() {
     snprintf(t, sizeof(t), "Bluetooth: PIN %06u", unsigned(ble::settings().pin));
     ui::toast(t);
   }
-  if (ble::takeConnected()) ui::toast("App ligada por Bluetooth");
+  if (ble::takeConnected()) ui::toast(TR("App ligada por Bluetooth", "App connected over Bluetooth"));
   ble::poll();
 }
 
@@ -485,7 +489,7 @@ void setup() {
   phoneHooks.setPrivateKey = setPrivateKey;
   phoneHooks.changedByApp = [] {
     Serial.println("app: definicoes alteradas e aplicadas");
-    ui::toast("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app");
+    ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app", "Settings changed by the app"));
   };
   phoneHooks.firmwareVersion = "2.7.0.fielddeck-" FIELDDECK_VERSION;
   g_phone = new (heap_caps_malloc(sizeof(PhoneApi), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
@@ -495,7 +499,7 @@ void setup() {
                 radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled,
                 newKeys, exportKeys, importKey};
   ui::begin(deps);
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas");
+  ui::splash(TR("Defini\xC3\xA7\xC3\xB5" "es carregadas", "Settings loaded"));
   ui::splashWait(400);
 
   // ID do nó como no Meshtastic: os últimos 4 bytes do MAC.
@@ -503,37 +507,38 @@ void setup() {
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   const uint32_t nodeNum = (uint32_t(mac[2]) << 24) | (uint32_t(mac[3]) << 16) | (uint32_t(mac[4]) << 8) | mac[5];
   char line[64];
-  snprintf(line, sizeof(line), "N\xC3\xB3 !%08x", unsigned(nodeNum));
+  snprintf(line, sizeof(line), TR("N\xC3\xB3 !%08x", "Node !%08x"), unsigned(nodeNum));
   ui::splash(line);
 
   power::begin();
-  ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  ui::splash(input::begin() ? TR("Teclado OK", "Keyboard OK") : TR("Teclado n\xC3\xA3o responde (0x55)", "Keyboard not responding (0x55)"));
   touch::loadSettings();
   sound::loadSettings();
   {
     const bool tp = touch::begin(), snd = sound::begin();
     char l[80];
-    snprintf(l, sizeof(l), "Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", tp ? "OK" : "n\xC3\xA3o encontrado", snd ? "OK" : "erro");
+    snprintf(l, sizeof(l), TR("Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", "Touchscreen %s \xC2\xB7 sound %s"), tp ? "OK" : TR("n\xC3\xA3o encontrado", "not found"), snd ? "OK" : TR("erro", "error"));
     ui::splash(l);
   }
-  ui::splash(storage::begin() ? "Cart\xC3\xA3o SD OK" : "Sem cart\xC3\xA3o SD");
+  ui::splash(storage::begin() ? TR("Cart\xC3\xA3o SD OK", "SD card OK") : TR("Sem cart\xC3\xA3o SD", "No SD card"));
   gps::begin(config::get().gpsEnabled);
 
   g_mesh->begin(nodeNum, &g_meshRadio, localInfo);
   initKeys();
-  ui::splash(g_mesh->hasKey() ? "Chaves PKI prontas" : "Chaves PKI: erro");
+  ui::splash(g_mesh->hasKey() ? TR("Chaves PKI prontas", "PKI keys ready") : TR("Chaves PKI: erro", "PKI keys: error"));
   g_mesh->setPacketLogger(sdlog::packet);
   if (storage::ok()) {
     int nn = 0, nm = 0;
     loadState(nn, nm);
-    snprintf(line, sizeof(line), "Do cart\xC3\xA3o: %d n\xC3\xB3s \xC2\xB7 %d mensagens%s", nn > 0 ? nn : 0, nm > 0 ? nm : 0,
-             nn < 0 || nm < 0 ? " (antigo ignorado)" : "");
+    snprintf(line, sizeof(line), TR("Do cart\xC3\xA3o: %d n\xC3\xB3s \xC2\xB7 %d mensagens%s", "From SD: %d nodes \xC2\xB7 %d messages%s"), nn > 0 ? nn : 0, nm > 0 ? nm : 0,
+             nn < 0 || nm < 0 ? TR(" (antigo ignorado)", " (old file ignored)") : "");
     ui::splash(line);
   }
+  rxpump::hook = [] { g_radio.service(); };  // SD e mapa: o rádio não fica à espera
   if (g_radio.begin(loraParams())) {
     snprintf(line, sizeof(line), "LoRa %.3f MHz %s %s", g_mesh->frequency(), g_mesh->region().name, g_mesh->preset().name);
   } else {
-    snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
+    snprintf(line, sizeof(line), TR("LoRa ERRO %d", "LoRa ERROR %d"), g_radio.lastError());
   }
   ui::splash(line);
   g_phone->begin();
@@ -541,7 +546,7 @@ void setup() {
   if (ble::settings().enabled) {
     char name[24];
     bleName(name, sizeof(name));
-    ui::splash(ble::begin(name, ble::MESHTASTIC) ? "Bluetooth: \xC3\xA0 espera da app" : "Bluetooth: erro");
+    ui::splash(ble::begin(name, ble::MESHTASTIC) ? TR("Bluetooth: \xC3\xA0 espera da app", "Bluetooth: waiting for the app") : TR("Bluetooth: erro", "Bluetooth: error"));
   }
   Serial.printf("FieldDeck %s node !%08x %s\n", FIELDDECK_VERSION, unsigned(nodeNum), line);
   ui::splashDone();

@@ -4,8 +4,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <new>
+#ifdef ARDUINO
+#include <esp_heap_caps.h>
+#endif
+
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+
+// Resumos do sniffer no idioma das definições.
+#define TR(pt, en) (config().lang ? (en) : (pt))
 
 namespace mc {
 
@@ -31,7 +39,12 @@ bool Metrics::latency(uint32_t& avg, uint32_t& med, uint32_t& p90) const {
 Node::Node(mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::PacketManager& mgr,
            SimpleMeshTables& tables)
     : BaseChatMesh(radio, ms, rng, rtc, mgr, tables), tables_(tables) {
-  msgs_ = new Message[MAX_MSGS];
+#ifdef ARDUINO
+  // ~200 KB: na PSRAM, longe da RAM interna (rádio, BLE, Wi-Fi)
+  if (void* p = heap_caps_malloc(sizeof(Message) * MAX_MSGS, MALLOC_CAP_SPIRAM)) msgs_ = new (p) Message[MAX_MSGS];
+  else
+#endif
+    msgs_ = new Message[MAX_MSGS];
 }
 
 uint32_t Node::keyOf(const uint8_t* pub) {
@@ -78,6 +91,15 @@ void Node::applyConfig() {
     }
     setChannel(i, cd);
   }
+  // os canais mudaram: volta a ver quais dos ouvidos já estão configurados
+  for (int i = 0; i < nHeardCh_; i++) {
+    HeardChannel& h = heardCh_[i];
+    h.slot = -1;
+    h.known = false;
+    h.name[0] = h.text[0] = 0;
+    identifyChannel(h);
+  }
+  heardChVersion_++;
 }
 
 void Node::setName(const char* n) {
@@ -268,8 +290,9 @@ void Node::onDiscoveredContact(ContactInfo& contact, bool is_new, uint8_t path_l
   }
   if (curRx_) {
     static const char* types[] = {"?", "chat", "repetidor", "room", "sensor"};
+    static const char* typesEn[] = {"?", "chat", "repeater", "room", "sensor"};
     snprintf(curRx_->summary, sizeof(curRx_->summary), "%s (%s)", contact.name,
-             contact.type < 5 ? types[contact.type] : "?");
+             contact.type < 5 ? (config().lang ? typesEn : types)[contact.type] : "?");
   }
 }
 
@@ -282,6 +305,15 @@ void Node::onContactPathUpdated(const ContactInfo& contact) {
 
 // ── mensagens ───────────────────────────────────────────────────────────────
 Message& Node::pushMessage() {
+  if (nMsgs_ == MAX_MSGS && msgs_[headMsg_].conv.kind != CONV_CHANNEL) {
+    // A mais antiga é uma direta ou de room: sai antes a de canal mais antiga
+    // (as mais antigas descem um lugar e a direta fica).
+    size_t ch = 0;
+    while (ch < nMsgs_ && messageAt(ch).conv.kind != CONV_CHANNEL) ch++;
+    if (ch < nMsgs_) {
+      for (size_t j = ch; j > 0; j--) msgs_[(headMsg_ + j) % MAX_MSGS] = msgs_[(headMsg_ + j - 1) % MAX_MSGS];
+    }
+  }
   Message& m = msgs_[headMsg_];
   headMsg_ = (headMsg_ + 1) % MAX_MSGS;
   if (nMsgs_ < MAX_MSGS) nMsgs_++;
@@ -405,7 +437,7 @@ void Node::onMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, uint32_t
   x.heardMs = _ms->getMillis();
   x.snr = pkt->getSNR();
   x.rssi = lastRssi_;
-  if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "DM de %s", contact.name);
+  if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), TR("DM de %s", "DM from %s"), contact.name);
   if (isDuplicate(k, key, sender_timestamp, text)) return;
   if (listener_) listener_->onContactMessage(contact, pkt, sender_timestamp, TXT_TYPE_PLAIN, nullptr, 0, text);
   Message& m = pushMessage();
@@ -654,7 +686,7 @@ ContactInfo* Node::processAck(const uint8_t* data) {
       metrics_.latHead = (metrics_.latHead + 1) % 32;
       if (metrics_.latN < 32) metrics_.latN++;
       msgsVersion_++;
-      if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "ACK de %s", contactName(m.conv.key));
+      if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), TR("ACK de %s", "ACK from %s"), contactName(m.conv.key));
       return contactByKey(m.conv.key);
     }
   }
@@ -806,7 +838,7 @@ void Node::onContactResponse(const ContactInfo& contact, const uint8_t* data, ui
       s.state = SS_FAILED;
     }
     s.sinceMs = _ms->getMillis();
-    if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "login %s: %s", contact.name, s.state == SS_OK ? "ok" : "recusado");
+    if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "login %s: %s", contact.name, s.state == SS_OK ? "ok" : TR("recusado", "refused"));
     contactsVersion_++;
     return;
   }
@@ -819,7 +851,7 @@ void Node::onContactResponse(const ContactInfo& contact, const uint8_t* data, ui
     memset(&s.st, 0, sizeof(s.st));
     size_t n = len - 4;
     memcpy(&s.st, &data[4], n < sizeof(s.st) ? n : sizeof(s.st));
-    if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), "estado de %s", contact.name);
+    if (curRx_) snprintf(curRx_->summary, sizeof(curRx_->summary), TR("estado de %s", "status of %s"), contact.name);
     contactsVersion_++;
   }
 }
@@ -972,7 +1004,8 @@ void Node::logRx(mesh::Packet* pkt, int len, float score) {
   e.pathN = uint8_t(pkt->getPathByteLen() > 8 ? 8 : pkt->getPathByteLen());
   memcpy(e.path, pkt->path, e.pathN);
   fillAddresses(e, pkt);
-  snprintf(e.summary, sizeof(e.summary), "%s", pkt->isRouteDirect() ? "rota direta" : "");
+  snprintf(e.summary, sizeof(e.summary), "%s", pkt->isRouteDirect() ? TR("rota direta", "direct route") : "");
+  if (e.type == PAYLOAD_TYPE_GRP_TXT) noteGroupPacket(pkt);
   if (e.type == PAYLOAD_TYPE_ADVERT && pkt->payload_len > PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) {
     const int off = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
     AdvertDataParser p(&pkt->payload[off], uint8_t(pkt->payload_len - off));
@@ -1011,7 +1044,7 @@ void Node::logRx(mesh::Packet* pkt, int len, float score) {
     }
     msgsVersion_++;
     const char* rel = e.pathN ? nameForHash(e.path[e.pathN - 1]) : nullptr;
-    snprintf(e.summary, sizeof(e.summary), "eco nosso%s%s", rel ? " via " : "", rel ? rel : "");
+    snprintf(e.summary, sizeof(e.summary), TR("eco nosso%s%s", "our echo%s%s"), rel ? " via " : "", rel ? rel : "");
     break;
   }
 }
@@ -1030,7 +1063,7 @@ void Node::logTx(mesh::Packet* pkt, int len) {
       e.type == PAYLOAD_TYPE_PATH || e.type == PAYLOAD_TYPE_RESPONSE)
     who = nameForHash(e.dst);
   if (e.type == PAYLOAD_TYPE_ADVERT) snprintf(e.summary, sizeof(e.summary), "%s", name_);
-  else if (who) snprintf(e.summary, sizeof(e.summary), "para %s", who);
+  else if (who) snprintf(e.summary, sizeof(e.summary), TR("para %s", "to %s"), who);
   else if (e.type == PAYLOAD_TYPE_GRP_TXT) {
     for (int i = 0; i < CHANNELS; i++) {
       ChannelDetails cd;
@@ -1043,6 +1076,167 @@ void Node::logTx(mesh::Packet* pkt, int len) {
   metrics_.txTotal++;
   metrics_.txByType[e.type & 15]++;
   countHour(true);
+}
+
+// ── canais ouvidos ──────────────────────────────────────────────────────────
+// Nomes #hashtag que se testam sozinhos (mais os do cartão). Só servem para
+// dar nome a canais que já se ouviram: um nome que não decifra nada não aparece.
+static const char* const COMMON_CHANNELS[] = {
+    "#portugal", "#pt", "#lisboa", "#lisbon", "#porto", "#braga", "#coimbra", "#aveiro", "#leiria", "#setubal",
+    "#faro", "#algarve", "#evora", "#alentejo", "#viseu", "#guarda", "#viana", "#vilareal", "#braganca",
+    "#castelobranco", "#portalegre", "#santarem", "#beja", "#madeira", "#funchal", "#acores", "#azores",
+    "#sintra", "#cascais", "#almada", "#oeiras", "#amadora", "#seixal", "#barreiro", "#gaia", "#matosinhos",
+    "#minho", "#douro", "#norte", "#centro", "#sul", "#teste", "#testes", "#test", "#testing", "#emergencia",
+    "#emergency", "#sos", "#socorro", "#help", "#meteo", "#tempo", "#weather", "#wx", "#noticias", "#news",
+    "#geral", "#general", "#chat", "#conversa", "#local", "#mesh", "#meshcore", "#meshpt", "#ptmesh", "#lora",
+    "#bot", "#ping", "#radioamador", "#hamradio", "#ham", "#offgrid", "#iberia", "#espana", "#spain", "#galicia",
+    "#madrid", "#europa", "#europe", "#uk", "#london",
+};
+
+bool Node::keyForName(const char* name, uint8_t secret[16]) {
+  if (!name || !name[0]) return false;
+  if (!strcmp(name, "Public")) return mc::base64Decode("izOH6cXN6mrJ5e26oRXNcg==", secret, 16) == 16;
+  if (name[0] != '#' || !name[1]) return false;
+  hashtagKey(name, secret);
+  return true;
+}
+
+bool Node::decodeSample(const HeardChannel& h, const uint8_t secret[16], char* text, size_t cap) {
+  if (h.sampleLen <= CIPHER_MAC_SIZE) return false;
+  uint8_t key[PUB_KEY_SIZE] = {0};
+  memcpy(key, secret, 16);
+  uint8_t data[MAX_PACKET_PAYLOAD + 1];
+  const int len = mesh::Utils::MACThenDecrypt(key, data, h.sample, h.sampleLen);
+  if (len < 5 || (data[4] >> 2) != 0) return false;
+  data[len] = 0;
+  if (text && cap) snprintf(text, cap, "%s", (const char*)&data[5]);
+  return true;
+}
+
+static uint8_t hashOfKey(const uint8_t secret[16]) {
+  uint8_t h = 0;
+  mesh::Utils::sha256(&h, 1, secret, 16);
+  return h;
+}
+
+static bool sameName(const char* a, const char* b) {
+  for (; *a && *b; a++, b++)
+    if ((*a | 0x20) != (*b | 0x20)) return false;
+  return *a == *b;
+}
+
+// Dá nome a um canal ouvido: primeiro os configurados, depois os comuns.
+bool Node::identifyChannel(HeardChannel& h) {
+  for (int i = 0; i < CHANNELS && i < MAX_GROUP_CHANNELS; i++) {
+    ChannelDetails cd;
+    if (!getChannel(i, cd) || !cd.name[0] || cd.channel.hash[0] != h.hash) continue;
+    if (decodeSample(h, cd.channel.secret, h.text, sizeof(h.text))) {
+      h.slot = int8_t(i);
+      h.known = true;
+      snprintf(h.name, sizeof(h.name), "%s", cd.name);
+      return true;
+    }
+  }
+  if (h.known) return true;
+  uint8_t key[16];
+  auto test = [&](const char* name) {
+    if (!keyForName(name, key) || hashOfKey(key) != h.hash) return false;
+    if (!decodeSample(h, key, h.text, sizeof(h.text))) return false;
+    h.known = true;
+    snprintf(h.name, sizeof(h.name), "%s", name);
+    return true;
+  };
+  if (test("Public")) return true;
+  for (const char* n : COMMON_CHANNELS)
+    if (test(n)) return true;
+  if (extraNames_) {
+    char line[32];
+    for (const char* p = extraNames_; *p;) {
+      size_t n = 0;
+      while (*p && *p != '\n' && *p != '\r') {
+        if (n + 1 < sizeof(line) && *p != ' ' && *p != '\t') line[n++] = *p;
+        p++;
+      }
+      while (*p == '\n' || *p == '\r') p++;
+      line[n] = 0;
+      if (line[0] && line[0] != '#') {  // "nome" sem # também vale
+        char tag[33];
+        snprintf(tag, sizeof(tag), "#%s", line);
+        if (test(tag)) return true;
+      } else if (line[0] == '#' && line[1] && line[1] != ' ' && test(line)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void Node::noteGroupPacket(const mesh::Packet* pkt) {
+  if (pkt->payload_len < 1 + CIPHER_MAC_SIZE + 1) return;
+  const uint8_t hash = pkt->payload[0];
+  HeardChannel* h = nullptr;
+  for (int i = 0; i < nHeardCh_ && !h; i++)
+    if (heardCh_[i].hash == hash) h = &heardCh_[i];
+  if (!h) {
+    if (nHeardCh_ < MAX_HEARD_CHANNELS) {
+      h = &heardCh_[nHeardCh_++];
+    } else {  // cheio: sai o ouvido há mais tempo
+      h = &heardCh_[0];
+      for (int i = 1; i < nHeardCh_; i++)
+        if (heardCh_[i].lastMs < h->lastMs) h = &heardCh_[i];
+    }
+    *h = HeardChannel();
+    h->hash = hash;
+  }
+  h->packets++;
+  h->lastMs = _ms->getMillis();
+  h->snr = lastSnr_;
+  // guarda este pacote como amostra (um canal já identificado só troca a
+  // amostra por outra do mesmo canal: dois canais podem partilhar o hash)
+  HeardChannel tmp = *h;
+  tmp.sampleLen = uint8_t(pkt->payload_len - 1);
+  memcpy(tmp.sample, &pkt->payload[1], tmp.sampleLen);
+  if (h->known) {
+    uint8_t key[16];
+    ChannelDetails cd;
+    bool ok = false;
+    if (h->slot >= 0 && getChannel(h->slot, cd)) ok = decodeSample(tmp, cd.channel.secret, tmp.text, sizeof(tmp.text));
+    else if (keyForName(h->name, key)) ok = decodeSample(tmp, key, tmp.text, sizeof(tmp.text));
+    if (ok) *h = tmp;
+  } else {
+    *h = tmp;
+    identifyChannel(*h);
+  }
+  heardChVersion_++;
+}
+
+int Node::tryChannelName(const char* name) {
+  uint8_t key[16];
+  if (!keyForName(name, key)) return 0;
+  const uint8_t hash = hashOfKey(key);
+  int found = 0;
+  for (int i = 0; i < nHeardCh_; i++) {
+    HeardChannel& h = heardCh_[i];
+    if (h.hash != hash) continue;
+    if (h.known && sameName(h.name, name)) { found++; continue; }
+    if (h.known) continue;
+    if (decodeSample(h, key, h.text, sizeof(h.text))) {
+      h.known = true;
+      snprintf(h.name, sizeof(h.name), "%s", name);
+      found++;
+    }
+  }
+  if (found) heardChVersion_++;
+  return found;
+}
+
+void Node::setCandidateNames(const char* text, size_t len) {
+  delete[] extraNames_;
+  extraNames_ = nullptr;
+  if (!text || !len) return;
+  extraNames_ = new char[len + 1];
+  memcpy(extraNames_, text, len);
+  extraNames_[len] = 0;
 }
 
 }  // namespace mc

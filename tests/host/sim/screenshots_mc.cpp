@@ -23,6 +23,9 @@
 // A interface entra aqui inteira para o simulador poder escolher o que mostrar.
 #include "../../../src/mc/ui_mc.cpp"
 
+// Linhas do arranque nas capturas em inglês (FIELDDECK_LANG_EN=1).
+#define SL(pt, en) (getenv("FIELDDECK_LANG_EN") ? (en) : (pt))
+
 // ── relógio e plataforma ────────────────────────────────────────────────────
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797757200;  // 20/12/2026 09:00 UTC
@@ -75,6 +78,10 @@ size_t storage::readFile(const char* path, uint8_t* out, size_t cap) {
 static sim::Air air;
 static sim::Env envMe(air, 0xC7B4A);
 static mc::Node* me;
+static const char* mc_heardName() {  // o canal ouvido escolhido no separador Canais
+  ui::refreshChannels();
+  return ui::chN ? me->heardChannel(ui::chOrder[ui::chSel]).name : "";
+}
 static std::vector<sim::ChatPeer*> chats;
 static std::vector<sim::Repeater*> servers;
 
@@ -250,6 +257,7 @@ int main() {
   if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
   mc::Config& c = mc::config();
   mc::defaults(c);
+  if (getenv("FIELDDECK_LANG_EN")) c.lang = 1;  // capturas em inglês
   snprintf(c.name, sizeof(c.name), "CT7BRA T-Deck");
   c.channel[1].enabled = true;
   snprintf(c.channel[1].name, sizeof(c.channel[1].name), "#lisboa");
@@ -280,6 +288,14 @@ int main() {
   deps.rebootToLauncher = [] { return true; };
   deps.saveContacts = [] {};
   deps.radioOk = [] { return true; };
+  deps.radioStats = [](ui::RadioStats& s) {  // valores de exemplo para a captura
+    s.rx = 4812;
+    s.crc = 131;
+    s.queued = 9;
+    s.late = 2;
+    s.maxDelayMs = 140;
+    s.loopMaxMs = 62;
+  };
   deps.sdOk = [] { return true; };
   deps.bleState = [] { return g_bleState; };
   deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
@@ -287,16 +303,16 @@ int main() {
   deps.touchEnabled = [] { return true; };
   ui::begin(deps);
 
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es carregadas (fd-meshcore)");
+  ui::splash(SL("Defini\xC3\xA7\xC3\xB5" "es carregadas (fd-meshcore)", "Settings loaded (fd-meshcore)"));
   char line[96];
   const uint8_t* pk = me->self_id.pub_key;
   snprintf(line, sizeof(line), "Identidade %02x%02x%02x%02x\xE2\x80\xA6 \xC2\xB7 0 contactos", pk[0], pk[1], pk[2], pk[3]);
   ui::splash(line);
-  ui::splash("Teclado OK \xC2\xB7 trackball OK");
-  ui::splash("Cart\xC3\xA3o SD OK (/fielddeck/meshcore)");
-  ui::splash("GPS: u-blox a 38400 baud");
-  ui::splash("LoRa 869.618 MHz \xC2\xB7 SF7 \xC2\xB7 62,5 kHz \xC2\xB7 4/6");
-  ui::splash("Pronto.");
+  ui::splash(SL("Teclado OK \xC2\xB7 trackball OK", "Keyboard OK \xC2\xB7 trackball OK"));
+  ui::splash(SL("Cart\xC3\xA3o SD OK (/fielddeck/meshcore)", "SD card OK (/fielddeck/meshcore)"));
+  ui::splash(SL("GPS: u-blox a 38400 baud", "GPS: u-blox at 38400 baud"));
+  ui::splash("LoRa 869.618 MHz \xC2\xB7 SF7 \xC2\xB7 62.5 kHz \xC2\xB7 4/6");
+  ui::splash(SL("Pronto.", "Ready."));
   {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
     const uint32_t t0 = g_simMs;
     if (getenv("BOOT_FRAMES")) {
@@ -359,6 +375,33 @@ int main() {
   ana->node->sendChannel(1, "Conta comigo, levo o repetidor port\xC3\xA1til");
   step(9000);
   me->sendChannel(2, "Teste do canal privado, ouvem?");
+  step(9000);
+  // Canais que o T-Deck não tem: um #hashtag comum, um que só se acha
+  // procurando pelo nome e um privado.
+  auto extraChannel = [](mc::Node* n, int idx, const char* name, const uint8_t* key) {
+    ChannelDetails cd;
+    memset(&cd, 0, sizeof(cd));
+    snprintf(cd.name, sizeof(cd.name), "%s", name);
+    memcpy(cd.channel.secret, key, 16);
+    n->setChannel(idx, cd);
+  };
+  {
+    uint8_t k[16];
+    mc::hashtagKey("#porto", k);
+    extraChannel(rui->node, 5, "#porto", k);
+    mc::hashtagKey("#serra-sintra", k);
+    extraChannel(pedro->node, 5, "#serra-sintra", k);
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(0x5A ^ (i * 29));
+    extraChannel(carla->node, 5, "Clube", k);
+    extraChannel(ana->node, 5, "Clube", k);
+  }
+  rui->node->sendChannel(5, "Algu\xC3\xA9m do Porto por aqui?");
+  step(9000);
+  carla->node->sendChannel(5, "Reuni\xC3\xA3o do clube \xC3\xA0s 21h");
+  step(9000);
+  pedro->node->sendChannel(5, "Subida \xC3\xA0 Pena domingo de manh\xC3\xA3");
+  step(9000);
+  ana->node->sendChannel(5, "Confirmado");
   step(9000);
 
   // Mensagens diretas: a primeira vai em inundação e aprende o caminho.
@@ -440,7 +483,7 @@ int main() {
   key(0x08);
 
   // Repetidores: entrar no Monsanto com palavra-passe e pedir o estado.
-  key('5');
+  key('6');
   shot("repetidores");
   ui::focusKey = K(mons);
   ui::rptDetail = true;
@@ -456,9 +499,24 @@ int main() {
   shot("repetidor-estado");
   key(0x08);
 
+  // Canais ouvidos: o #porto tem nome sozinho; o #serra-sintra acha-se a procurar.
+  key('3');
+  ui::chSel = 0;
+  shot("canais");
+  key('b');
+  type("serra-sintra");
+  shot("canais-procurar");
+  key('\r');
+  check(ui::chSel >= 0 && !strcmp(mc_heardName(), "#serra-sintra"), "canais: procurar acha o #serra-sintra");
+  shot("canais-encontrado");
+  key('\r');
+  check(ui::tab == ui::T_MSGS && ui::inChat, "canais: OK junta e abre a conversa");
+  check(mc::config().channel[3].enabled && !strcmp(mc::config().channel[3].name, "#serra-sintra"), "canais: ficou nas defini\xC3\xA7\xC3\xB5" "es");
+  key(0x08);
+
   // Mapa (caminho até ao Pedro: Monsanto › Sintra), radar e navegação.
   ui::focusKey = K(rui->node);
-  key('3');
+  key('4');
   press(IN_DOWN);  // um nível mais afastado: vê-se o Monsanto no caminho
   shot("mapa-caminho");
   key('0');
@@ -467,17 +525,17 @@ int main() {
   shot("mapa-radar");
   g_sdMaps = true;
   ui::focusKey = K(pedro->node);
-  key('4');
+  key('5');
   shot("navegacao");
 
-  key('6');
+  key('7');
   for (int pg = 0; pg < ui::METRICS_PAGES; pg++) {
     char name[32];
     snprintf(name, sizeof(name), "metricas-%d", pg + 1);
     shot(name);
     press(IN_DOWN);
   }
-  key('7');
+  key('8');
   shot("sniffer");
   press(IN_DOWN, 3);
   press(IN_CLICK);
@@ -493,13 +551,13 @@ int main() {
   shot("mensagens-sem-som");
   tap(40, 10);
   shot("toque-separadores");
-  tap(260, 60);  // Mapa
+  tap(55, 130);  // Mapa (4.º, segunda fila)
   check(ui::tab == ui::T_MAP, "grelha: toque no Mapa");
   drag(160, 130, 90, 110);
   check(ui::mapFree, "arrastar desloca o mapa");
   tap(300, 170);  // centrar
   check(!ui::mapFree, "centrar volta ao centro");
-  key('8');
+  key('9');
   shot("configuracao");
   press(IN_DOWN, 4);
   shot("configuracao-radio");

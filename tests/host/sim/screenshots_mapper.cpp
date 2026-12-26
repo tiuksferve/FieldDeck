@@ -33,6 +33,9 @@
 
 #include "../../../src/mapper/ui_map.cpp"
 
+// Linhas do arranque nas capturas em inglês (FIELDDECK_LANG_EN=1).
+#define SL(pt, en) (getenv("FIELDDECK_LANG_EN") ? (en) : (pt))
+
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797757200;  // 20/12/2026 09:00 UTC
 static uint32_t g_rng = 0x6A09E667;
@@ -298,6 +301,7 @@ int main() {
   g_mtLink[2][1] = 4.25f;
 
   mc::defaults(mc::config());
+  if (getenv("FIELDDECK_LANG_EN")) mapcfg::get().lang = 1;  // capturas em inglês
   M = new mc::Node(envM.radio, envM.clock, envM.rng, envM.rtc, envM.mgr, envM.tables);
   M->begin(nullptr, 0);
   M->setName("CT7BRA T-Deck");
@@ -347,11 +351,11 @@ int main() {
   };
   deps.netFreq = [](uint8_t net) { return net == cov::NET_MT ? 869.525f : 869.618f; };
   ui::begin(deps);
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es Meshtastic (fd-meshtastic)");
-  ui::splash("Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)");
-  ui::splash("SD OK \xC2\xB7 14 contactos MeshCore \xC2\xB7 0 amostras");
-  ui::splash("MT 869,525 MHz \xC2\xB7 LongFast");
-  ui::splash("MC 869,618 MHz \xC2\xB7 SF8 \xC2\xB7 62.5 kHz");
+  ui::splash(SL("Defini\xC3\xA7\xC3\xB5" "es M-Powered carregadas", "M-Powered settings loaded"));
+  ui::splash(SL("Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)", "MeshCore settings (fd-meshcore)"));
+  ui::splash(SL("SD OK \xC2\xB7 14 contactos MeshCore \xC2\xB7 0 amostras", "SD OK \xC2\xB7 14 MeshCore contacts \xC2\xB7 0 samples"));
+  ui::splash("MP 869.525 MHz \xC2\xB7 LongFast");
+  ui::splash("MC 869.618 MHz \xC2\xB7 SF8 \xC2\xB7 62.5 kHz");
   {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
     const uint32_t t0 = g_simMs;
     if (getenv("BOOT_FRAMES")) {

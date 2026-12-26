@@ -6,6 +6,7 @@
 
 #include "app/appinfo.h"
 #include "board.h"
+#include "hw/rxpump.h"
 
 static bool g_ok = false;
 static uint32_t g_lastFlush = 0;
@@ -89,7 +90,12 @@ bool storage::writeFile(const char* path, const uint8_t* data, size_t len) {
   snprintf(tmp, sizeof(tmp), "%s.new", path);
   File f = SD.open(tmp, FILE_WRITE);
   if (!f) return false;
-  bool ok = f.write(data, len) == len;
+  bool ok = true;
+  for (size_t o = 0; ok && o < len; o += 4096) {  // aos bocados, com o rádio pelo meio
+    rxpump::run();
+    const size_t n = len - o < 4096 ? len - o : 4096;
+    ok = f.write(data + o, n) == n;
+  }
   f.close();
   if (!ok) return false;
   SD.remove(path);
@@ -138,6 +144,7 @@ bool storage::writeBegin(const char* path) {
 }
 
 bool storage::writeChunk(const void* data, size_t len) {
+  rxpump::run();  // gravar muito demora: o rádio não pode ficar à espera
   return g_out && g_out.write((const uint8_t*)data, len) == len;
 }
 

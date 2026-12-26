@@ -8,6 +8,9 @@
 // Separadores (trackball ← →, ou 1–8): Contactos · Mensagens · Mapa ·
 // Navegação · Repetidores · Métricas · Sniffer · Configuração.
 #include "app/etsi.h"
+#include <algorithm>
+#include <ctype.h>
+#include <strings.h>
 #include "mc/ui_mc.h"
 
 #include <helpers/AdvertDataHelpers.h>
@@ -24,11 +27,11 @@ using mc::Message;
 static McDeps D;
 #define NODE (*D.node)
 
-enum Tab : uint8_t { T_CONTACTS, T_MSGS, T_MAP, T_NAV, T_REPEATERS, T_METRICS, T_SNIFFER, T_CONFIG, T_COUNT };
+enum Tab : uint8_t { T_CONTACTS, T_MSGS, T_CHANNELS, T_MAP, T_NAV, T_REPEATERS, T_METRICS, T_SNIFFER, T_CONFIG, T_COUNT };
 static const char* tabName(int t) {
-  static const char* pt[] = {"Contactos", "Mensagens", "Mapa", "Navega\xC3\xA7\xC3\xA3o",
+  static const char* pt[] = {"Contactos", "Mensagens", "Canais", "Mapa", "Navega\xC3\xA7\xC3\xA3o",
                              "Repetidores", "M\xC3\xA9tricas", "Sniffer", "Configura\xC3\xA7\xC3\xA3o"};
-  static const char* en[] = {"Contacts", "Messages", "Map", "Navigation", "Repeaters", "Metrics", "Sniffer", "Settings"};
+  static const char* en[] = {"Contacts", "Messages", "Channels", "Map", "Navigation", "Repeaters", "Metrics", "Sniffer", "Settings"};
   return (langEn ? en : pt)[t];
 }
 
@@ -69,6 +72,14 @@ static ConvKey chatKey;
 static char compose[MAX_TEXT_LEN + 8] = "";
 static int msgSel = -1;
 
+// Canais ouvidos
+static int chSel = 0, chTop = 0;
+static bool chSearching = false;
+static char chSearch[28] = "";
+static char chPending[32] = "";  // nome procurado que não foi ouvido (Enter outra vez = adicionar)
+static int chOrder[mc::MAX_HEARD_CHANNELS];
+static int chN = 0;
+
 // Mapa
 static float mapKmPerPx = 0;
 static int mapZoom = 0;
@@ -81,7 +92,7 @@ static bool pwEditing = false;
 
 // Métricas, sniffer, configuração
 static int metricsPage = 0;
-static constexpr int METRICS_PAGES = 3;
+static constexpr int METRICS_PAGES = 4;
 static int snifSel = 0;
 static bool snifDetail = false;
 static int cfgSel = 1, cfgTop = 0;
@@ -226,7 +237,7 @@ static void drawTopBar() {
   if (!D.radioOk()) tb.alert = "LoRa!";
   tb.ble = D.bleState ? D.bleState() : 0;
   tb.back = (tab == T_CONTACTS && conDetail) || (tab == T_MSGS && inChat) || (tab == T_REPEATERS && rptDetail) ||
-            (tab == T_SNIFFER && snifDetail) || (tab == T_CONFIG && editing);
+            (tab == T_SNIFFER && snifDetail) || (tab == T_CONFIG && editing) || (tab == T_CHANNELS && chSearching);
   drawTopBar(tb);
 }
 
@@ -249,7 +260,17 @@ static const char* sortName() {
 
 static void refreshContacts() {
   const GpsState& g = gps::state();
-  static ContactInfo cs[MAX_CONTACTS];
+  // Ordena índices com a idade e a distância já calculadas: com 200 contactos,
+  // copiar ContactInfo e procurar o "ouvido há" a cada comparação demorava
+  // dezenas de ms, e o rádio fica à espera enquanto isso.
+  struct Row {
+    uint32_t key, age;
+    double km;
+    bool fav;
+    char name[32];
+  };
+  static Row rows[MAX_CONTACTS];
+  static uint16_t ord[MAX_CONTACTS];
   int n = 0;
   ContactInfo c;
   for (int i = 0; i < NODE.contactCount() && n < MAX_CONTACTS; i++) {
@@ -265,22 +286,23 @@ static void refreshContacts() {
       if (!hit) hit = strncasecmp(hex, conSearch, strlen(conSearch)) == 0;
       if (!hit) continue;
     }
-    cs[n++] = c;
+    Row& r = rows[n];
+    r.key = mc::Node::keyOf(c.id.pub_key);
+    r.age = ageOf(c);
+    r.fav = c.isFav();
+    r.km = conSort == 2 && g.fix && hasPos(c) ? haversineKm(g.lat, g.lon, latOf(c), lonOf(c)) : 1e9;
+    snprintf(r.name, sizeof(r.name), "%s", c.name);
+    ord[n] = uint16_t(n);
+    n++;
   }
-  auto less = [&](const ContactInfo& a, const ContactInfo& b) {
-    if (a.isFav() != b.isFav()) return a.isFav();
+  auto less = [&](const Row& a, const Row& b) {
+    if (a.fav != b.fav) return a.fav;
     if (conSort == 1) return strcasecmp(a.name, b.name) < 0;
-    if (conSort == 2 && g.fix) {
-      double da = hasPos(a) ? haversineKm(g.lat, g.lon, latOf(a), lonOf(a)) : 1e9;
-      double db = hasPos(b) ? haversineKm(g.lat, g.lon, latOf(b), lonOf(b)) : 1e9;
-      if (da != db) return da < db;
-    }
-    return ageOf(a) < ageOf(b);
+    if (conSort == 2 && g.fix && a.km != b.km) return a.km < b.km;
+    return a.age < b.age;
   };
-  // inserção: são poucos
-  for (int i = 1; i < n; i++)
-    for (int j = i; j > 0 && less(cs[j], cs[j - 1]); j--) std::swap(cs[j], cs[j - 1]);
-  for (int i = 0; i < n; i++) conOrder[i] = mc::Node::keyOf(cs[i].id.pub_key);
+  std::stable_sort(ord, ord + n, [&](uint16_t x, uint16_t y) { return less(rows[x], rows[y]); });
+  for (int i = 0; i < n; i++) conOrder[i] = rows[ord[i]].key;
   conN = n;
   if (conSel >= conN) conSel = conN ? conN - 1 : 0;
 }
@@ -866,6 +888,218 @@ static void handleMsgs(const InputEvent& ev) {
   NODE.markRead(chatKey);
 }
 
+// ── Canais ouvidos ──────────────────────────────────────────────────────────
+// Cada pacote de canal só traz 1 byte de hash. O nó guarda os hashes ouvidos e
+// tenta dar-lhes nome (os canais configurados, o Public e uma lista de
+// #hashtags comuns, mais os do cartão). Um canal privado ouve-se mas não se
+// lê sem a chave. Procurar um #nome calcula a chave e testa-a nos pacotes.
+static void refreshChannels() {
+  chN = NODE.heardChannelCount();
+  for (int i = 0; i < chN; i++) chOrder[i] = i;
+  // configurados, depois descobertos, depois privados; dentro, o mais recente
+  auto rank = [](const mc::HeardChannel& h) { return h.slot >= 0 ? 0 : h.known ? 1 : 2; };
+  for (int i = 1; i < chN; i++)
+    for (int j = i; j > 0; j--) {
+      const mc::HeardChannel &a = NODE.heardChannel(chOrder[j - 1]), &b = NODE.heardChannel(chOrder[j]);
+      if (rank(a) < rank(b) || (rank(a) == rank(b) && a.lastMs >= b.lastMs)) break;
+      int t = chOrder[j]; chOrder[j] = chOrder[j - 1]; chOrder[j - 1] = t;
+    }
+  if (chSel >= chN) chSel = chN ? chN - 1 : 0;
+}
+
+// "lisboa" → "#lisboa"; "public" → "Public".
+static void channelNameOf(const char* in, char* out, size_t cap) {
+  while (*in == ' ') in++;
+  if (!strcasecmp(in, "public")) { snprintf(out, cap, "Public"); return; }
+  snprintf(out, cap, "%s%s", in[0] == '#' ? "" : "#", in);
+  for (char* p = out + strlen(out); p > out && p[-1] == ' ';) *--p = 0;
+}
+
+static int configuredSlot(const char* name) {
+  const mc::Config& c = mc::config();
+  for (int i = 0; i < mc::CHANNELS; i++)
+    if (c.channel[i].enabled && !strcasecmp(c.channel[i].name, name)) return i;
+  return -1;
+}
+
+// Junta o canal às definições (primeiro lugar livre), grava e aplica.
+static int addChannel(const char* name) {
+  int slot = configuredSlot(name);
+  if (slot >= 0) return slot;
+  mc::Config& c = mc::config();
+  for (int i = 0; i < mc::CHANNELS; i++) {
+    if (c.channel[i].enabled) continue;
+    mc::ChannelCfg& ch = c.channel[i];
+    if (!mc::Node::keyForName(name, ch.secret)) return -1;
+    snprintf(ch.name, sizeof(ch.name), "%s", name);
+    ch.enabled = true;
+    D.applyConfig();
+    return i;
+  }
+  return -2;
+}
+
+static void openChannel(int slot) {
+  ConvKey k;
+  k.kind = mc::CONV_CHANNEL;
+  k.key = uint32_t(slot);
+  tab = T_MSGS;
+  openChat(k);
+}
+
+static void addAndOpen(const char* name) {
+  char buf[64];
+  const int slot = addChannel(name);
+  if (slot == -2) {
+    toast(L("Sem lugares livres: apague um canal", "No free slots: delete a channel"));
+  } else if (slot >= 0) {
+    snprintf(buf, sizeof(buf), L("%s no canal %d", "%s on channel %d"), name, slot + 1);
+    toast(buf);
+    openChannel(slot);
+  }
+}
+
+static void selectHeard(const char* name) {
+  refreshChannels();
+  for (int i = 0; i < chN; i++)
+    if (!strcasecmp(NODE.heardChannel(chOrder[i]).name, name)) chSel = i;
+}
+
+// Enter na pesquisa: testa o nome (tal como foi escrito e em minúsculas).
+static void searchChannel() {
+  char name[32], low[32], buf[80];
+  channelNameOf(chSearch, name, sizeof(name));
+  if (strlen(name) < 2) return;
+  snprintf(low, sizeof(low), "%s", name);
+  if (low[0] == '#')
+    for (char* p = low; *p; p++) *p = char(tolower(*p));
+  const char* hit = nullptr;
+  if (NODE.tryChannelName(name)) hit = name;
+  else if (strcmp(low, name) && NODE.tryChannelName(low)) hit = low;
+  chSearching = false;
+  if (hit) {
+    selectHeard(hit);
+    chPending[0] = 0;
+    snprintf(buf, sizeof(buf), configuredSlot(hit) >= 0 ? L("%s: j\xC3\xA1 o tem", "%s: already added") :
+             L("Ouvido! %s \xC2\xB7 OK junta", "Heard! %s \xC2\xB7 OK adds"), hit);
+    toast(buf);
+  } else if (!strcmp(chPending, low)) {  // segunda vez: junta mesmo sem o ter ouvido
+    chPending[0] = 0;
+    chSearch[0] = 0;
+    addAndOpen(low);
+  } else {
+    snprintf(chPending, sizeof(chPending), "%s", low);
+    chSearching = true;
+    snprintf(buf, sizeof(buf), L("%s ainda n\xC3\xA3o ouvido \xC2\xB7 Enter junta", "%s not heard yet \xC2\xB7 Enter adds"), low);
+    toast(buf);
+  }
+}
+
+static void drawChannels() {
+  refreshChannels();
+  char buf[96], f[96], a[32];
+  int named = 0;
+  for (int i = 0; i < chN; i++) named += NODE.heardChannel(i).known;
+  if (chSearching || chSearch[0]) {
+    const int bw = W - 12;
+    cv.fillRoundRect(6, TOP + 1, bw, 17, 6, chSearching ? C_BLUE_D : C_PANEL);
+    if (chSearching) cv.drawRoundRect(6, TOP + 1, bw, 17, 6, C_BLUE);
+    snprintf(buf, sizeof(buf), "%s: %s%s", L("Procurar canal", "Find channel"), chSearch[0] == '#' || !chSearch[0] ? "" : "#",
+             chSearch);
+    fit(buf, bw - 20, f, sizeof(f), F_SMALL);
+    txt(12, TOP + 10, f, C_TEXT, F_SMALL, textdatum_t::middle_left);
+    if (chSearching) cv.fillRect(12 + txtW(f, F_SMALL) + 1, TOP + 4, 2, 11, C_ACCENT);
+  } else {
+    snprintf(buf, sizeof(buf), "%d %s", chN, chN == 1 ? L("canal ouvido", "channel heard") : L("canais ouvidos", "channels heard"));
+    txt(8, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    snprintf(a, sizeof(a), "\xC2\xB7 %d %s", named, L("com nome", "named"));
+    txt(8 + txtW(buf, F_BOLD) + 6, TOP + 10, a, C_DIM, F_SMALL, textdatum_t::middle_left);
+    const char* s = L("B procurar", "B find");
+    pill(W - 8 - txtW(s, F_SMALL) - 12, TOP + 3, s, C_MC, C_BLUE_D);
+  }
+  const int y0 = TOP + 20, RH = 31;
+  const int visible = (BOTTOM - y0) / RH;
+  keepVisible(chSel, chTop, visible);
+  if (!chN) {
+    txt(W / 2, 92, L("Ainda n\xC3\xA3o se ouviu nenhum canal.", "No channel heard yet."), C_DIM, F_BODY, textdatum_t::top_center);
+    txt(W / 2, 112, L("Cada mensagem de grupo no ar aparece aqui,", "Every group message on the air shows up here,"), C_FAINT,
+        F_SMALL, textdatum_t::top_center);
+    txt(W / 2, 126, L("mesmo de canais que n\xC3\xA3o tem.", "even from channels you don't have."), C_FAINT, F_SMALL,
+        textdatum_t::top_center);
+  }
+  for (int i = 0; i < visible && chTop + i < chN; i++) {
+    const mc::HeardChannel& h = NODE.heardChannel(chOrder[chTop + i]);
+    const int y = y0 + i * RH;
+    const bool sel = chTop + i == chSel;
+    hitAdd(0, y, W, RH, HK_ROW, chTop + i, &chSel, HF_DIRECT);
+    if (sel) {
+      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
+    }
+    snprintf(a, sizeof(a), "%02X", h.hash);
+    badge(9, y + 7, a, h.known ? C_BLUE_D : C_PANEL, 30, 17, h.known ? C_BLUE : C_DIM, F_SMALLB);
+    const char* st;
+    uint16_t stc, stbg;
+    if (h.slot >= 0) { st = L("NO T-DECK", "ADDED"); stc = C_ACCENT; stbg = C_ACCENT_D; }
+    else if (h.known) { st = L("NOVO", "NEW"); stc = C_GOLD; stbg = C_GOLD_D; }
+    else { st = L("PRIVADO", "PRIVATE"); stc = C_DIM; stbg = C_PANEL; }
+    const int sw = badge(46, y + 3, st, stbg, 0, 13, stc, F_SMALLB) + 6;
+    fit(h.known ? h.name : L("canal sem nome", "unnamed channel"), W - 150 - sw, f, sizeof(f), F_BOLD);
+    txt(46 + sw, y + 3, f, h.known ? C_TEXT : C_DIM, F_BOLD);
+    if (h.known && h.text[0]) snprintf(buf, sizeof(buf), "%s", h.text);
+    else if (h.known) snprintf(buf, sizeof(buf), "%s", L("sem texto", "no text"));
+    else snprintf(buf, sizeof(buf), "%s", L("cifrado \xC2\xB7 precisa da chave ou do #nome", "encrypted \xC2\xB7 needs the key or #name"));
+    fit(buf, W - 120, f, sizeof(f), F_SMALL);
+    txt(46, y + 18, f, h.known ? C_DIM : C_FAINT, F_SMALL);
+    snprintf(buf, sizeof(buf), "%u %s", unsigned(h.packets), h.packets == 1 ? L("pacote", "packet") : L("pacotes", "packets"));
+    txt(W - 10, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+    const uint32_t age = millis() - h.lastMs;
+    fmtAge(age, buf, sizeof(buf));
+    txt(W - 10, y + 23, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
+    snprintf(a, sizeof(a), "%.1f dB", h.snr);
+    txt(W - 10 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(h.snr), F_SMALL, textdatum_t::middle_right);
+    const bool nextSel = chTop + i + 1 == chSel;
+    if (!sel && !nextSel && i + 1 < visible && chTop + i + 1 < chN) cv.drawFastHLine(46, y + RH, W - 56, C_LINE);
+  }
+  scrollbar(chTop, visible, chN, y0, BOTTOM);
+  if (chSearching) drawHint(L("escreva|#nome;Enter|testar;Del|apagar", "type|#name;Enter|test;Del|delete"));
+  else if (chN && NODE.heardChannel(chOrder[chSel]).slot >= 0) drawHint(L("OK|abrir;B|procurar #nome;\xE2\x86\x90\xE2\x86\x92|separador", "OK|open;B|find #name;\xE2\x86\x90\xE2\x86\x92|tab"));
+  else if (chN && NODE.heardChannel(chOrder[chSel]).known) drawHint(L("OK|juntar e abrir;B|procurar #nome;\xE2\x86\x90\xE2\x86\x92|separador", "OK|add & open;B|find #name;\xE2\x86\x90\xE2\x86\x92|tab"));
+  else drawHint(L("B|procurar #nome;\xE2\x86\x90\xE2\x86\x92|separador", "B|find #name;\xE2\x86\x90\xE2\x86\x92|tab"));
+}
+
+static void handleChannels(const InputEvent& ev) {
+  refreshChannels();
+  if (chSearching) {
+    if (ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) searchChannel();
+    else if (ev.kind == IN_KEY && ev.key == 0x1B) chSearching = false;
+    else if (ev.kind == IN_KEY && ev.key == 0x08) {
+      if (chSearch[0]) backspaceUtf8(chSearch);
+      else chSearching = false;
+      chPending[0] = 0;
+    } else if (ev.kind == IN_KEY && ev.key > ' ') {
+      appendKey(chSearch, sizeof(chSearch), ev.key, sizeof(chSearch) - 1);
+      chPending[0] = 0;
+    }
+    return;
+  }
+  if (ev.kind == IN_KEY && (ev.key == 'b' || ev.key == 'B' || ev.key == '/' || ev.key == '#')) {
+    chSearching = true;
+    chSearch[0] = 0;
+    chPending[0] = 0;
+    return;
+  }
+  if (ev.kind == IN_KEY && ev.key == 0x08 && chSearch[0]) { chSearch[0] = 0; return; }
+  if (ev.kind == IN_UP && chSel > 0) chSel--;
+  else if (ev.kind == IN_DOWN && chSel + 1 < chN) chSel++;
+  else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && chN) {
+    const mc::HeardChannel& h = NODE.heardChannel(chOrder[chSel]);
+    if (h.slot >= 0) openChannel(h.slot);
+    else if (h.known) { char n[32]; snprintf(n, sizeof(n), "%s", h.name); addAndOpen(n); }
+    else toast(L("Privado: pe\xC3\xA7a a chave e junte-o em Configura\xC3\xA7\xC3\xA3o", "Private: ask for the key, add it in Settings"));
+  }
+}
+
 // ── Mapa ────────────────────────────────────────────────────────────────────
 static MapPt mapPts[MAX_CONTACTS];
 static MapSeg mapSegs[16];
@@ -1310,8 +1544,9 @@ static void drawMetrics() {
   const mc::Metrics& m = NODE.metrics();
   const uint32_t now = millis();
   char buf[96], v[48], sub[48];
-  static const char* titlesPt[] = {"Vis\xC3\xA3o geral", "Qualidade RF e entrega", "Tr\xC3\xA1" "fego e repetidores"};
-  static const char* titlesEn[] = {"Overview", "RF quality & delivery", "Traffic & repeaters"};
+  static const char* titlesPt[] = {"Vis\xC3\xA3o geral", "Qualidade RF e entrega", "Tr\xC3\xA1" "fego e repetidores",
+                                   "Rece\xC3\xA7\xC3\xA3o do r\xC3\xA1" "dio"};
+  static const char* titlesEn[] = {"Overview", "RF quality & delivery", "Traffic & repeaters", "Radio reception"};
   txt(8, TOP + 10, (langEn ? titlesEn : titlesPt)[metricsPage], C_TEXT, F_BOLD, textdatum_t::middle_left);
   int px = W - 8 - (METRICS_PAGES - 1) * 6 - 12;
   for (int i = 0; i < METRICS_PAGES; i++) {
@@ -1399,6 +1634,39 @@ static void drawMetrics() {
       snprintf(buf, sizeof(buf), "%s %lu \xC2\xB7 %s %lu", L("falhas", "failed"), (unsigned long)m.dmFailed,
                L("rotas", "paths"), (unsigned long)m.pathUpdates);
       txt(x2 + 8, y + 54, buf, C_FAINT, F_SMALL);
+      break;
+    }
+    case 3: {
+      // Receção: se o programa demorar a ler o rádio, um 2.º pacote apaga o 1.º.
+      RadioStats r;
+      if (!D.radioStats) {
+        txt(W / 2, y + 40, L("Sem dados do r\xC3\xA1" "dio", "No radio data"), C_DIM, F_BODY, textdatum_t::top_center);
+        break;
+      }
+      D.radioStats(r);
+      const int RH = 21;
+      cv.fillRoundRect(8, y, CW, RH * 6 + 6, 7, C_PANEL);
+      int yy = y + 3;
+      snprintf(v, sizeof(v), "%lu", (unsigned long)r.rx);
+      kvRow(8, yy, CW, L("Pacotes lidos do r\xC3\xA1" "dio", "Packets read from the radio"), v); yy += RH;
+      const float crcPct = r.rx + r.crc ? 100.0f * r.crc / (r.rx + r.crc) : 0;
+      snprintf(v, sizeof(v), "%lu \xC2\xB7 %.1f%%", (unsigned long)r.crc, crcPct);
+      kvRow(8, yy, CW, L("Com erro (CRC): sinal fraco ou colis\xC3\xA3o", "CRC errors: weak signal or collision"), v,
+            badPctColor(crcPct, 10, 25)); yy += RH;
+      snprintf(v, sizeof(v), "%lu", (unsigned long)r.queued);
+      kvRow(8, yy, CW, L("Salvos pela fila (SD, mapa)", "Saved by the queue (SD, map)"), v, r.queued ? C_ACCENT : C_TEXT); yy += RH;
+      snprintf(v, sizeof(v), "%lu", (unsigned long)r.late);
+      kvRow(8, yy, CW, L("Lidos com mais de 100 ms de atraso", "Read more than 100 ms late"), v,
+            r.late ? C_ORANGE : C_ACCENT); yy += RH;
+      snprintf(v, sizeof(v), "%lu ms", (unsigned long)r.maxDelayMs);
+      kvRow(8, yy, CW, L("Maior atraso a ler", "Longest read delay"), v,
+            r.maxDelayMs > 300 ? C_RED : r.maxDelayMs > 100 ? C_ORANGE : C_ACCENT); yy += RH;
+      snprintf(v, sizeof(v), "%lu ms", (unsigned long)r.loopMaxMs);
+      kvRow(8, yy, CW, L("Ciclo mais lento (1 min)", "Slowest loop (1 min)"), v,
+            r.loopMaxMs > 300 ? C_RED : r.loopMaxMs > 100 ? C_ORANGE : C_ACCENT, false);
+      yy += RH + 10;
+      txt(W / 2, yy, L("Atrasos longos com muito tr\xC3\xA1" "fego podem perder pacotes.", "Long delays in heavy traffic can lose packets."),
+          C_FAINT, F_SMALL, textdatum_t::top_center);
       break;
     }
     case 2: {
@@ -1968,7 +2236,7 @@ static void drawConfig() {
 
 // ── ciclo ───────────────────────────────────────────────────────────────────
 static bool textEntryActive() {
-  return editing || pwEditing || (tab == T_MSGS && inChat) || (tab == T_CONTACTS && conSearching);
+  return editing || pwEditing || (tab == T_MSGS && inChat) || (tab == T_CONTACTS && conSearching) || (tab == T_CHANNELS && chSearching);
 }
 
 static bool arrowsChangeValues() {
@@ -2022,7 +2290,7 @@ void handle(const InputEvent& ev) {
     conDetail = snifDetail = false;
     return;
   }
-  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key <= '8') {
+  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key < '1' + T_COUNT) {
     tab = Tab(ev.key - '1');
     adjusting = false;
     conDetail = snifDetail = false;
@@ -2031,6 +2299,7 @@ void handle(const InputEvent& ev) {
   switch (tab) {
     case T_CONTACTS: handleContacts(ev); break;
     case T_MSGS: handleMsgs(ev); break;
+    case T_CHANNELS: handleChannels(ev); break;
     case T_MAP: handleMap(ev); break;
     case T_NAV: handleNav(ev); break;
     case T_REPEATERS: handleRepeaters(ev); break;
@@ -2054,6 +2323,7 @@ static void goBack() {
   if (editing) editing = false;
   else if (pwEditing) { pwEditing = false; memset(password, 0, sizeof(password)); }
   else if (tab == T_CONTACTS && conSearching) conSearching = false;
+  else if (tab == T_CHANNELS && chSearching) chSearching = false;
   else if (tab == T_CONTACTS) conDetail = false;
   else if (tab == T_MSGS) { inChat = false; msgSel = -1; }
   else if (tab == T_REPEATERS) rptDetail = false;
@@ -2177,6 +2447,7 @@ void loop() {
   switch (tab) {
     case T_CONTACTS: drawContacts(); break;
     case T_MSGS: inChat ? drawChat() : drawConvList(); break;
+    case T_CHANNELS: drawChannels(); break;
     case T_MAP: drawMap(); break;
     case T_NAV: drawNav(); break;
     case T_REPEATERS: drawRepeaters(); break;

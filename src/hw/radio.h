@@ -34,10 +34,20 @@ class LoRaRadio {
   float rssiAt(float mhz);
   uint32_t rxCount() const { return rx_; }
   uint32_t crcErrors() const { return crc_; }
+  // Tira o pacote que esteja à espera no rádio para a fila (rxpump::run).
+  void service();
+  // Diagnóstico: maior atraso entre o rádio avisar e o lermos, quantas vezes
+  // isso passou de 100 ms (com tráfego, um 2.º pacote podia ter-se perdido) e
+  // quantos pacotes a fila salvou.
+  uint32_t maxReadDelayMs() const { return maxDelay_; }
+  uint32_t lateReads() const { return late_; }
+  uint32_t queuedReads() const { return queued_; }
 
  private:
   bool ok_ = false;
   int16_t err_ = 0;
   uint32_t rx_ = 0, crc_ = 0;
+  uint32_t maxDelay_ = 0, late_ = 0, queued_ = 0;
+  bool readChip();
   uint32_t busySinceMs_ = 0;
 };

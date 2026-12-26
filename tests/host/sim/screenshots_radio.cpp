@@ -27,6 +27,9 @@
 
 #include "../../../src/ham/ui_ham.cpp"
 
+// Linhas do arranque nas capturas em inglês (FIELDDECK_LANG_EN=1).
+#define SL(pt, en) (getenv("FIELDDECK_LANG_EN") ? (en) : (pt))
+
 uint32_t g_simMs = 1000;
 uint32_t g_simEpoch0 = 1797933600;  // 22/12/2026 10:00 UTC
 static uint32_t g_rng = 0x6A09E667;
@@ -240,6 +243,7 @@ int main() {
   mkdir("out-radio", 0755);
   g_snd.on = true;
   hamcfg::Config& c = hamcfg::get();
+  if (getenv("FIELDDECK_LANG_EN")) c.lang = 1;  // capturas em inglês
   snprintf(c.call, sizeof(c.call), "CT7BRA");
   snprintf(c.ssid, sizeof(c.ssid), "Casa");
   snprintf(c.qrzKey, sizeof(c.qrzKey), "0000-0000-0000-0000");  // falsa
@@ -326,9 +330,9 @@ int main() {
   deps.setTouch = [](bool) {};
   ui::begin(deps);
   ui::splash("CT7BRA");
-  ui::splash("Teclado OK");
-  ui::splash("SD OK \xC2\xB7 6 QSO \xC2\xB7 11 sat\xC3\xA9lites \xC2\xB7 8 repetidores");
-  ui::splash("Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)");
+  ui::splash(SL("Teclado OK", "Keyboard OK"));
+  ui::splash(SL("SD OK \xC2\xB7 6 QSO \xC2\xB7 11 sat\xC3\xA9lites \xC2\xB7 8 repetidores", "SD OK \xC2\xB7 6 QSO \xC2\xB7 11 satellites \xC2\xB7 8 repeaters"));
+  ui::splash(SL("Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)", "Wi-Fi set (connects only when needed)"));
   {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
     const uint32_t t0 = g_simMs;
     if (getenv("BOOT_FRAMES")) {

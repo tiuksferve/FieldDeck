@@ -32,6 +32,7 @@
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/radio.h"
+#include "hw/rxpump.h"
 #include "hw/sound.h"
 #include "hw/storage.h"
 #include "hw/touch.h"
@@ -45,6 +46,9 @@
 #include "mc/mc_config.h"
 #include "mc/mc_node.h"
 #include "mesh/router.h"
+
+// Textos do arranque e avisos no idioma das definições.
+#define TR(pt, en) (mapcfg::get().lang ? (en) : (pt))
 
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
@@ -242,9 +246,9 @@ static bool kmlLine(const char* line, void* p) {
 }
 
 static bool exportKml(char* msg, size_t cap) {
-  if (!storage::ok()) { snprintf(msg, cap, "Sem cart\xC3\xA3o SD"); return false; }
+  if (!storage::ok()) { snprintf(msg, cap, TR("Sem cart\xC3\xA3o SD", "No SD card")); return false; }
   storage::flush();
-  if (!storage::writeBegin(KML_FILE)) { snprintf(msg, cap, "Erro a escrever no SD"); return false; }
+  if (!storage::writeBegin(KML_FILE)) { snprintf(msg, cap, TR("Erro a escrever no SD", "SD write error")); return false; }
   char buf[1400];
   storage::writeChunk(buf, cov::kmlHeader(buf, sizeof(buf), "FieldDeck Cobertura"));
   KmlCtx k;
@@ -259,8 +263,8 @@ static bool exportKml(char* msg, size_t cap) {
   }
   storage::writeChunk(buf, cov::kmlFooter(buf, sizeof(buf)));
   const bool ok = storage::writeEnd() && k.ok;
-  if (ok) snprintf(msg, cap, "KML: %u pontos (cobertura.kml)", unsigned(k.n));
-  else snprintf(msg, cap, "Erro a escrever o KML");
+  if (ok) snprintf(msg, cap, TR("KML: %u pontos (cobertura.kml)", "KML: %u points (cobertura.kml)"), unsigned(k.n));
+  else snprintf(msg, cap, TR("Erro a escrever o KML", "KML write error"));
   return ok;
 }
 
@@ -447,8 +451,8 @@ void setup() {
                    rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
                    &g_spec, scanSet, netFreq};
   ui::begin(deps);
-  ui::splash(hadMt ? "Defini\xC3\xA7\xC3\xB5" "es M-Powered carregadas" : "M-Powered: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
-  ui::splash(hadMc ? "Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)" : "MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)");
+  ui::splash(hadMt ? TR("Defini\xC3\xA7\xC3\xB5" "es M-Powered carregadas", "M-Powered settings loaded") : TR("M-Powered: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)", "M-Powered: no settings (defaults)"));
+  ui::splash(hadMc ? TR("Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)", "MeshCore settings (fd-meshcore)") : TR("MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)", "MeshCore: no settings (defaults)"));
 
   // Identidades: o número Meshtastic é o do MAC; a chave MeshCore é a da app MeshCore.
   uint8_t mac[6];
@@ -465,13 +469,13 @@ void setup() {
   memset(id, 0, sizeof(id));
 
   power::begin();
-  ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  ui::splash(input::begin() ? TR("Teclado OK", "Keyboard OK") : TR("Teclado n\xC3\xA3o responde (0x55)", "Keyboard not responding (0x55)"));
   touch::loadSettings();
   sound::loadSettings();
   {
     const bool tp = touch::begin(), snd = sound::begin();
     char l[80];
-    snprintf(l, sizeof(l), "Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", tp ? "OK" : "n\xC3\xA3o encontrado", snd ? "OK" : "erro");
+    snprintf(l, sizeof(l), TR("Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", "Touchscreen %s \xC2\xB7 sound %s"), tp ? "OK" : TR("n\xC3\xA3o encontrado", "not found"), snd ? "OK" : TR("erro", "error"));
     ui::splash(l);
   }
   const bool sd = storage::begin();
@@ -484,9 +488,9 @@ void setup() {
     const int nc = n ? g_node->importContacts(buf, n) : 0;
     free(buf);
     storage::forEachLine(SAMPLES_FILE, loadLine, nullptr);
-    snprintf(line, sizeof(line), "SD OK \xC2\xB7 %d contactos MeshCore \xC2\xB7 %u amostras", nc, unsigned(g_store->count()));
+    snprintf(line, sizeof(line), TR("SD OK \xC2\xB7 %d contactos MeshCore \xC2\xB7 %u amostras", "SD OK \xC2\xB7 %d MeshCore contacts \xC2\xB7 %u samples"), nc, unsigned(g_store->count()));
   } else {
-    snprintf(line, sizeof(line), "Sem cart\xC3\xA3o SD (amostras s\xC3\xB3 na mem\xC3\xB3ria)");
+    snprintf(line, sizeof(line), TR("Sem cart\xC3\xA3o SD (amostras s\xC3\xB3 na mem\xC3\xB3ria)", "No SD card (samples in memory only)"));
   }
   ui::splash(line);
   gps::begin(true);  // sem GPS não há mapa
@@ -494,6 +498,7 @@ void setup() {
   g_mesh->begin(nodeNum, &g_mtRadio, localInfo);
   const bool mcFirst = g_eng->settings.mode == cov::MODE_MC;
   g_radioNet = mcFirst ? cov::NET_MC : cov::NET_MT;
+  rxpump::hook = [] { g_radio.service(); };  // SD e mapa: o rádio não fica à espera
   if (g_radio.begin(mcFirst ? mcParams() : mtParams())) {
     char a[48], b[48];
     radioInfo(cov::NET_MT, a, sizeof(a));
@@ -502,7 +507,7 @@ void setup() {
     ui::splash(line);
     snprintf(line, sizeof(line), "MC %s", b);
   } else {
-    snprintf(line, sizeof(line), "LoRa ERRO %d", g_radio.lastError());
+    snprintf(line, sizeof(line), TR("LoRa ERRO %d", "LoRa ERROR %d"), g_radio.lastError());
   }
   ui::splash(line);
   g_eng->begin(millis());

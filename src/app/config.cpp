@@ -12,12 +12,15 @@ static Config g_config;
 
 Config& config::get() { return g_config; }
 
+// Erros da importação no idioma das definições.
+#define TR(pt, en) (config::get().lang ? (en) : (pt))
+
 void config::reset() { g_config = Config(); }
 
 int config::importChannelUrl(const char* url, char* err, size_t errCap) {
   mesh::ChannelSet set;
   if (!mesh::decodeChannelUrl(url, set)) {
-    snprintf(err, errCap, "URL inv\xC3\xA1lido");
+    snprintf(err, errCap, TR("URL inv\xC3\xA1lido", "Invalid URL"));
     return -1;
   }
   Config& c = g_config;
@@ -61,7 +64,7 @@ static int slotFor(const char* name) {
 static int putChannel(const char* name, const uint8_t* psk, uint8_t pskLen, int precision, char* err, size_t errCap) {
   const int i = slotFor(name);
   if (i < 0) {
-    snprintf(err, errCap, "Sem lugar: jÃ¡ hÃ¡ 8 canais");
+    snprintf(err, errCap, TR("Sem lugar: j\xC3\xA1 h\xC3\xA1 8 canais", "No room: 8 channels already"));
     return -1;
   }
   ChannelCfg& ch = g_config.channel[i];
@@ -105,7 +108,7 @@ int config::addChannel(const char* name, const char* pskText, char* err, size_t 
   while (n && nm[n - 1] == ' ') n--;
   nm[n] = 0;
   if (!nm[0]) {
-    snprintf(err, errCap, "Canal sem nome");
+    snprintf(err, errCap, TR("Canal sem nome", "Channel without a name"));
     return -1;
   }
   while (*pskText == ' ') pskText++;
@@ -122,7 +125,7 @@ int config::addChannel(const char* name, const char* pskText, char* err, size_t 
   else if (strcasecmp(pk, "none") == 0) len = 0;
   else len = mesh::base64Decode(pk, key, sizeof(key));
   if (len < 0 || (len > 1 && len != 16 && len != 32)) {
-    snprintf(err, errCap, "PSK invÃ¡lida em %s (1, 16 ou 32 bytes)", nm);
+    snprintf(err, errCap, TR("PSK inv\xC3\xA1lida em %s (1, 16 ou 32 bytes)", "Invalid PSK in %s (1, 16 or 32 bytes)"), nm);
     return -1;
   }
   // terceiro campo opcional: MQTT (enviar/receber)
@@ -133,7 +136,7 @@ int config::addChannel(const char* name, const char* pskText, char* err, size_t 
     m++;
     while (*m == ' ') m++;
     if (!parseMqtt(m, up, down)) {
-      snprintf(err, errCap, "MQTT inv\xC3\xA1lido em %s (updown, up, down, off)", nm);
+      snprintf(err, errCap, TR("MQTT inv\xC3\xA1lido em %s (updown, up, down, off)", "Invalid MQTT in %s (updown, up, down, off)"), nm);
       return -1;
     }
   }
@@ -174,7 +177,7 @@ int config::importChannelText(const char* text, char* err, size_t errCap) {
         continue;
       }
       mesh::ChannelSet set;
-      if (!mesh::decodeChannelUrl(l, set)) { snprintf(err, errCap, "URL invÃ¡lido"); return -1; }
+      if (!mesh::decodeChannelUrl(l, set)) { snprintf(err, errCap, TR("URL inv\xC3\xA1lido", "Invalid URL")); return -1; }
       for (int i = 0; i < set.count; i++) {
         const mesh::UrlChannel& u = set.ch[i];
         const int slot = putChannel(u.name, u.psk, u.pskLen, u.hasPrecision ? u.positionPrecision : 0, e, sizeof(e));
@@ -201,7 +204,7 @@ int config::importChannelText(const char* text, char* err, size_t errCap) {
     }
     total++;
   }
-  if (!total && !err[0]) snprintf(err, errCap, "Nenhum canal no ficheiro");
+  if (!total && !err[0]) snprintf(err, errCap, TR("Nenhum canal no ficheiro", "No channels in the file"));
   return total ? total : -1;
 }
 
@@ -209,6 +212,7 @@ int config::importChannelText(const char* text, char* err, size_t errCap) {
 #include <Preferences.h>
 
 #include "app/appinfo.h"
+
 
 // Um blob só: a estrutura inteira. Se a versão ou o tamanho mudarem
 // (firmware novo), volta aos valores por defeito em vez de ler lixo.

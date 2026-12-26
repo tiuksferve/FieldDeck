@@ -30,6 +30,9 @@
 #include "hw/sound.h"
 #include "ui/ui.h"
 
+// Linhas do arranque nas capturas em inglês (FIELDDECK_LANG_EN=1).
+#define SL(pt, en) (getenv("FIELDDECK_LANG_EN") ? (en) : (pt))
+
 using namespace mesh;
 
 // ── relógio e plataforma ────────────────────────────────────────────────────
@@ -513,6 +516,7 @@ int main() {
   c.automations.channelMask = 0;
   c.tzMin = 0;
   c.favorites[0] = peers[0].num;
+  if (getenv("FIELDDECK_LANG_EN")) c.lang = 1;  // capturas em inglês
   c.favorites[1] = peers[2].num;
 
   g_gps.present = g_gps.fix = true;
@@ -549,13 +553,13 @@ int main() {
   ui::begin(deps);
 
   // Arranque.
-  ui::splash("Configura\xC3\xA7\xC3\xA3o carregada (NVS)");
-  ui::splash("PSRAM 8 MB \xC2\xB7 n\xC3\xB3 !7bda3c2e");
-  ui::splash("Teclado OK \xC2\xB7 trackball OK");
-  ui::splash("Cart\xC3\xA3o SD OK (/fielddeck/meshtastic)");
-  ui::splash("GPS: u-blox a 38400 baud");
+  ui::splash(SL("Defini\xC3\xA7\xC3\xB5" "es carregadas", "Settings loaded"));
+  ui::splash(SL("PSRAM 8 MB \xC2\xB7 n\xC3\xB3 !7bda3c2e", "PSRAM 8 MB \xC2\xB7 node !7bda3c2e"));
+  ui::splash(SL("Teclado OK \xC2\xB7 trackball OK", "Keyboard OK \xC2\xB7 trackball OK"));
+  ui::splash(SL("Cart\xC3\xA3o SD OK (/fielddeck/meshtastic)", "SD card OK (/fielddeck/meshtastic)"));
+  ui::splash(SL("GPS: u-blox a 38400 baud", "GPS: u-blox at 38400 baud"));
   ui::splash("LoRa SX1262: 869.525 MHz EU_868 LongFast");
-  ui::splash("Pronto.");
+  ui::splash(SL("Pronto.", "Ready."));
   {  // animação de arranque: o quadro final; BOOT_FRAMES=1 grava também os quadros todos (para um GIF)
     const uint32_t t0 = g_simMs;
     if (getenv("BOOT_FRAMES")) {

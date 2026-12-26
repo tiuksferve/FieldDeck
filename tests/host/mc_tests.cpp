@@ -174,6 +174,60 @@ int main() {
   CHECK(got && got->conv.key == 1 && strcmp(got->authorName, "Rui Heltec") == 0);
   CHECK(got && got->author == key(B->node->self_id));
 
+  // ── canais ouvidos: A descobre canais que não tem configurados ──
+  {
+    auto only = [&](int idx, const char* name, const uint8_t* secret) {
+      ChannelDetails cd;
+      memset(&cd, 0, sizeof(cd));
+      snprintf(cd.name, sizeof(cd.name), "%s", name);
+      memcpy(cd.channel.secret, secret, 16);
+      B->node->setChannel(idx, cd);
+    };
+    auto heard = [&](const char* name) -> const mc::HeardChannel* {
+      for (int i = 0; i < A->heardChannelCount(); i++)
+        if (!strcmp(A->heardChannel(i).name, name)) return &A->heardChannel(i);
+      return nullptr;
+    };
+    // o canal 1 já está configurado no A: fica com o lugar e o texto
+    const mc::HeardChannel* h1 = nullptr;
+    for (int i = 0; i < A->heardChannelCount(); i++)
+      if (A->heardChannel(i).slot == 1) h1 = &A->heardChannel(i);
+    CHECK(h1 && h1->known && strstr(h1->text, "teste no hashtag"));
+    // #porto (da lista comum): identificado sozinho, com o texto
+    uint8_t k[16];
+    mc::hashtagKey("#porto", k);
+    only(5, "#porto", k);
+    CHECK(B->node->sendChannel(5, "ola do porto"));
+    run(5000);
+    const mc::HeardChannel* hp = heard("#porto");
+    CHECK(hp && hp->slot == -1 && hp->packets >= 1 && strstr(hp->text, "ola do porto"));
+    // canal privado: ouvido mas sem nome
+    for (int i = 0; i < 16; i++) k[i] = uint8_t(0x30 + i * 7);
+    only(6, "Clube", k);
+    CHECK(B->node->sendChannel(6, "segredo do clube"));
+    run(5000);
+    int unknown = 0;
+    for (int i = 0; i < A->heardChannelCount(); i++) unknown += !A->heardChannel(i).known;
+    CHECK(unknown == 1);
+    CHECK(A->tryChannelName("#clube") == 0);
+    // #xyzclube não está na lista: só aparece quando se procura pelo nome
+    mc::hashtagKey("#xyzclube", k);
+    only(7, "#xyzclube", k);
+    CHECK(B->node->sendChannel(7, "achaste-nos"));
+    run(5000);
+    CHECK(heard("#xyzclube") == nullptr);
+    CHECK(A->tryChannelName("#xyzclube") == 1);
+    const mc::HeardChannel* hx = heard("#xyzclube");
+    CHECK(hx && strstr(hx->text, "achaste-nos"));
+    // nomes extra do cartão
+    mc::hashtagKey("#serra", k);
+    only(4, "#serra", k);
+    { const char* t = "# os meus canais\nserra\n"; A->setCandidateNames(t, strlen(t)); }
+    CHECK(B->node->sendChannel(4, "da serra"));
+    run(5000);
+    CHECK(heard("#serra") != nullptr);
+  }
+
   // ── login no repetidor: palavra-passe errada, certa, e estado ──
   CHECK(A->login(key(R->self_id), "errada"));
   run(6000);
@@ -294,6 +348,19 @@ int main() {
     // Ficheiro trocado (mensagens no lugar das estatísticas): ignorado.
     persist::MemSource wrong(mbuf, ms.len);
     CHECK(F.loadExtras(wrong, g_simMs, E) == -1);
+    // Histórico cheio por um canal movimentado: as diretas ficam.
+    for (int i = 0; i < mc::MAX_MSGS + 100; i++) {
+      char t[24];
+      snprintf(t, sizeof(t), "canal %d", i);
+      F.sendChannel(0, t);
+    }
+    bool dmKept = false;
+    for (size_t i = 0; i < F.messageCount(); i++) dmKept |= !strcmp(F.messageAt(i).text, "fica pendente");
+    CHECK(F.messageCount() == size_t(mc::MAX_MSGS) && dmKept);
+    CHECK(!strcmp(F.messageAt(F.messageCount() - 1).text, "canal 899"));
+    int dms = 0;
+    for (size_t i = 0; i < F.messageCount(); i++) dms += F.messageAt(i).conv.kind != mc::CONV_CHANNEL;
+    CHECK(dms >= 3);
   }
 
   printf("MeshCore: %d passaram, %d falharam\n", g_pass, g_fail);

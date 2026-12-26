@@ -39,6 +39,9 @@
 #include "hw/storage.h"
 #include "hw/touch.h"
 
+// Textos do arranque e avisos no idioma das definições.
+#define TR(pt, en) (hamcfg::get().lang ? (en) : (pt))
+
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 static constexpr const char* TLE_FILE = MD_SD_DIR "/amateur.tle";
@@ -122,11 +125,11 @@ static int loadLog() {
 
 static bool logAdd(const hamlog::Qso& q, char* msg, size_t cap) {
   if (!g_log->add(q)) {
-    snprintf(msg, cap, "Registo cheio (%d QSO)", LOG_CAP);
+    snprintf(msg, cap, TR("Registo cheio (%d QSO)", "Log full (%d QSO)"), LOG_CAP);
     return false;
   }
   if (!storage::ok()) {
-    snprintf(msg, cap, "Sem cart\xC3\xA3o: QSO s\xC3\xB3 em mem\xC3\xB3ria");
+    snprintf(msg, cap, TR("Sem cart\xC3\xA3o: QSO s\xC3\xB3 em mem\xC3\xB3ria", "No SD card: QSO in memory only"));
     return true;
   }
   char hdr[160], rec[1024];
@@ -134,14 +137,14 @@ static bool logAdd(const hamlog::Qso& q, char* msg, size_t cap) {
   hamlog::adifRecord(q, station(), rec, sizeof(rec));
   const bool ok = storage::appendLine(LOG_FILE, hdr, rec);
   storage::flush();  // um QSO não se perde num corte de energia
-  if (!ok) snprintf(msg, cap, "Erro a escrever no cart\xC3\xA3o");
+  if (!ok) snprintf(msg, cap, TR("Erro a escrever no cart\xC3\xA3o", "SD card write error"));
   return true;
 }
 
 static bool logRewrite(char* msg, size_t cap) {
-  if (!storage::ok()) { snprintf(msg, cap, "Sem cart\xC3\xA3o SD"); return false; }
+  if (!storage::ok()) { snprintf(msg, cap, TR("Sem cart\xC3\xA3o SD", "No SD card")); return false; }
   storage::flush();
-  if (!storage::writeBegin(LOG_FILE)) { snprintf(msg, cap, "Erro a escrever no cart\xC3\xA3o"); return false; }
+  if (!storage::writeBegin(LOG_FILE)) { snprintf(msg, cap, TR("Erro a escrever no cart\xC3\xA3o", "SD card write error")); return false; }
   static char rec[1024];
   size_t n = hamlog::adifHeader(rec, sizeof(rec), g_ver);
   bool ok = storage::writeChunk(rec, n) && storage::writeChunk("\n", 1);
@@ -151,15 +154,15 @@ static bool logRewrite(char* msg, size_t cap) {
     ok = storage::writeChunk(rec, n) && storage::writeChunk("\n", 1);
   }
   ok = storage::writeEnd(ok) && ok;
-  snprintf(msg, cap, "%s", ok ? "Registo guardado" : "Erro a escrever o registo");
+  snprintf(msg, cap, "%s", ok ? TR("Registo guardado", "Log saved") : TR("Erro a escrever o registo", "Log write error"));
   return ok;
 }
 
 static bool exportCabrillo(char* msg, size_t cap) {
   const hamcfg::Config& c = hamcfg::get();
-  if (!c.contestStart) { snprintf(msg, cap, "Inicie um concurso primeiro"); return false; }
-  if (!c.contest[0]) { snprintf(msg, cap, "Falta o nome do concurso"); return false; }
-  if (!storage::ok()) { snprintf(msg, cap, "Sem cart\xC3\xA3o SD"); return false; }
+  if (!c.contestStart) { snprintf(msg, cap, TR("Inicie um concurso primeiro", "Start a contest first")); return false; }
+  if (!c.contest[0]) { snprintf(msg, cap, TR("Falta o nome do concurso", "Contest name missing")); return false; }
+  if (!storage::ok()) { snprintf(msg, cap, TR("Sem cart\xC3\xA3o SD", "No SD card")); return false; }
   const uint32_t from = c.contestStart, to = c.contestEnd ? c.contestEnd : 0xFFFFFFFF;
   static const char* powers[] = {"HIGH", "LOW", "QRP"};
   char grid[8] = "";
@@ -173,7 +176,7 @@ static bool exportCabrillo(char* msg, size_t cap) {
   ct.grid = grid;
   ct.version = g_ver;
   storage::flush();
-  if (!storage::writeBegin(CAB_FILE)) { snprintf(msg, cap, "Erro a escrever no cart\xC3\xA3o"); return false; }
+  if (!storage::writeBegin(CAB_FILE)) { snprintf(msg, cap, TR("Erro a escrever no cart\xC3\xA3o", "SD card write error")); return false; }
   static char buf[1024];
   bool ok = storage::writeChunk(buf, hamlog::cabrilloHeader(ct, hamlog::cabrilloCategoryMode(*g_log, from), buf, sizeof(buf)));
   int n = 0;
@@ -186,7 +189,7 @@ static bool exportCabrillo(char* msg, size_t cap) {
   ok = ok && storage::writeChunk(buf, hamlog::cabrilloFooter(buf, sizeof(buf)));
   ok = storage::writeEnd(ok) && ok;
   if (ok) snprintf(msg, cap, "Cabrillo: %d QSO (concurso.log)", n);
-  else snprintf(msg, cap, "Erro a escrever o Cabrillo");
+  else snprintf(msg, cap, TR("Erro a escrever o Cabrillo", "Cabrillo write error"));
   return ok;
 }
 
@@ -199,9 +202,9 @@ static void netDone() {
 
 static bool netUp(char* msg, size_t cap) {
   const hamcfg::Config& c = hamcfg::get();
-  if (!c.ssid[0]) { snprintf(msg, cap, "Configure a rede Wi-Fi primeiro"); return false; }
+  if (!c.ssid[0]) { snprintf(msg, cap, TR("Configure a rede Wi-Fi primeiro", "Set up Wi-Fi first")); return false; }
   net::configure(c.ssid, c.pass);
-  if (!net::connect(12000)) { snprintf(msg, cap, "Sem liga\xC3\xA7\xC3\xA3o Wi-Fi"); return false; }
+  if (!net::connect(12000)) { snprintf(msg, cap, TR("Sem liga\xC3\xA7\xC3\xA3o Wi-Fi", "No Wi-Fi connection")); return false; }
   if (!clk::trusted()) net::syncTime(4000);
   return true;
 }
@@ -211,7 +214,7 @@ static bool wifiConnect(char* msg, size_t cap) {
   const bool t = net::syncTime(6000);
   char ip[20];
   net::localIp(ip, sizeof(ip));
-  snprintf(msg, cap, "Wi-Fi %s \xC2\xB7 %s", ip, t ? "hora certa" : "sem NTP");
+  snprintf(msg, cap, "Wi-Fi %s \xC2\xB7 %s", ip, t ? TR("hora certa", "clock set") : TR("sem NTP", "no NTP"));
   netDone();
   return true;
 }
@@ -297,7 +300,7 @@ static bool update(ui::Update what, char* msg, size_t cap) {
   switch (what) {
     case ui::UPD_TIME: {
       ok = net::syncTime(8000);
-      snprintf(msg, cap, "%s", ok ? "Hora acertada (NTP)" : "NTP sem resposta");
+      snprintf(msg, cap, "%s", ok ? TR("Hora acertada (NTP)", "Clock set (NTP)") : TR("NTP sem resposta", "NTP: no reply"));
       break;
     }
     case ui::UPD_TLE: {
@@ -315,13 +318,13 @@ static bool update(ui::Update what, char* msg, size_t cap) {
           sats = g_sats->loadTleText(buf, size_t(n));
           ok = true;
           if (storage::ok() && !storage::writeFile(TLE_FILE, (const uint8_t*)buf, size_t(n)))
-            snprintf(err, sizeof(err), " (n\xC3\xA3o gravado no cart\xC3\xA3o)");
+            snprintf(err, sizeof(err), TR(" (n\xC3\xA3o gravado no cart\xC3\xA3o)", " (not saved to SD)"));
         } else {
-          snprintf(err, sizeof(err), "TLE inv\xC3\xA1lido");
+          snprintf(err, sizeof(err), TR("TLE inv\xC3\xA1lido", "Invalid TLE"));
         }
       }
       free(buf);
-      if (ok) snprintf(msg, cap, "TLE: %d sat\xC3\xA9lites%s", sats, err);
+      if (ok) snprintf(msg, cap, TR("TLE: %d sat\xC3\xA9lites%s", "TLE: %d satellites%s"), sats, err);
       else snprintf(msg, cap, "TLE: %s", err);
       break;
     }
@@ -347,13 +350,13 @@ static bool update(ui::Update what, char* msg, size_t cap) {
             storage::writeEnd(w);
           }
         } else {
-          snprintf(err, sizeof(err), "resposta inesperada");
+          snprintf(err, sizeof(err), TR("resposta inesperada", "unexpected reply"));
         }
         free(tmp);
       }
       free(buf);
-      if (ok) snprintf(msg, cap, "Repetidores: %d", g_nRpts);
-      else snprintf(msg, cap, "Repetidores: %s", err);
+      if (ok) snprintf(msg, cap, TR("Repetidores: %d", "Repeaters: %d"), g_nRpts);
+      else snprintf(msg, cap, TR("Repetidores: %s", "Repeaters: %s"), err);
       break;
     }
     case ui::UPD_SOLAR: {
@@ -371,9 +374,9 @@ static bool update(ui::Update what, char* msg, size_t cap) {
           memcpy(buf + n, mark, size_t(m) + 1);
           storage::writeFile(SOLAR_FILE, (const uint8_t*)buf, size_t(n) + size_t(m));
         }
-        snprintf(msg, cap, "Propaga\xC3\xA7\xC3\xA3o: SFI %d \xC2\xB7 K %d", d.sfi, d.k);
+        snprintf(msg, cap, TR("Propaga\xC3\xA7\xC3\xA3o: SFI %d \xC2\xB7 K %d", "Propagation: SFI %d \xC2\xB7 K %d"), d.sfi, d.k);
       } else {
-        snprintf(msg, cap, "Propaga\xC3\xA7\xC3\xA3o: %s", err[0] ? err : "resposta inv\xC3\xA1lida");
+        snprintf(msg, cap, TR("Propaga\xC3\xA7\xC3\xA3o: %s", "Propagation: %s"), err[0] ? err : TR("resposta inv\xC3\xA1lida", "invalid reply"));
       }
       break;
     }
@@ -384,8 +387,8 @@ static bool update(ui::Update what, char* msg, size_t cap) {
 
 static bool qrzUpload(char* msg, size_t cap) {
   const hamcfg::Config& c = hamcfg::get();
-  if (!c.qrzKey[0]) { snprintf(msg, cap, "Falta a chave da API do QRZ"); return false; }
-  if (!g_log->pendingQrz()) { snprintf(msg, cap, "Nada por enviar ao QRZ"); return true; }
+  if (!c.qrzKey[0]) { snprintf(msg, cap, TR("Falta a chave da API do QRZ", "QRZ API key missing")); return false; }
+  if (!g_log->pendingQrz()) { snprintf(msg, cap, TR("Nada por enviar ao QRZ", "Nothing to send to QRZ")); return true; }
   if (!netUp(msg, cap)) return false;
   static char rec[1024], body[3200], resp[512];
   char why[96] = "", err[48] = "";
@@ -413,9 +416,9 @@ static bool qrzUpload(char* msg, size_t cap) {
   netDone();
   char tmp[64];
   if (sent) logRewrite(tmp, sizeof(tmp));  // guarda as marcas de enviado
-  if (auth) snprintf(msg, cap, "QRZ recusou a chave da API");
-  else if (failed) snprintf(msg, cap, "QRZ: %d enviados, %d falharam %s", sent, failed, err[0] ? err : why);
-  else snprintf(msg, cap, "QRZ: %d enviados", sent);
+  if (auth) snprintf(msg, cap, TR("QRZ recusou a chave da API", "QRZ rejected the API key"));
+  else if (failed) snprintf(msg, cap, TR("QRZ: %d enviados, %d falharam %s", "QRZ: %d sent, %d failed %s"), sent, failed, err[0] ? err : why);
+  else snprintf(msg, cap, TR("QRZ: %d enviados", "QRZ: %d sent"), sent);
   return sent > 0 && !failed;
 }
 
@@ -436,7 +439,7 @@ static void clusterSet(bool on) {
   if (!netUp(msg, sizeof(msg))) { ui::toast(msg); g_cluster = ui::CL_ERROR; return; }
   const hamcfg::Config& c = hamcfg::get();
   if (!net::tcpOpen(c.cluster, c.clusterPort, 8000)) {
-    ui::toast("Cluster n\xC3\xA3o responde");
+    ui::toast(TR("Cluster n\xC3\xA3o responde", "Cluster not responding"));
     g_cluster = ui::CL_ERROR;
     net::disconnect();
     return;
@@ -464,7 +467,7 @@ static void clusterLoop() {
   const int n = net::tcpRead(buf, sizeof(buf));
   if (n < 0) {
     g_cluster = ui::CL_ERROR;
-    ui::toast("Cluster desligou");
+    ui::toast(TR("Cluster desligou", "Cluster disconnected"));
     net::disconnect();
     return;
   }
@@ -648,16 +651,16 @@ void setup() {
   deps.touchEnabled = touchEnabled;
   deps.setTouch = touch::setEnabled;
   ui::begin(deps);
-  ui::splash(hadCfg ? (c.call[0] ? c.call : "Defini\xC3\xA7\xC3\xB5" "es carregadas") : "Primeira vez: defina o indicativo");
+  ui::splash(hadCfg ? (c.call[0] ? c.call : TR("Defini\xC3\xA7\xC3\xB5" "es carregadas", "Settings loaded")) : TR("Primeira vez: defina o indicativo", "First run: set your callsign"));
 
   power::begin();
-  ui::splash(input::begin() ? "Teclado OK" : "Teclado n\xC3\xA3o responde (0x55)");
+  ui::splash(input::begin() ? TR("Teclado OK", "Keyboard OK") : TR("Teclado n\xC3\xA3o responde (0x55)", "Keyboard not responding (0x55)"));
   touch::loadSettings();
   sound::loadSettings();
   {
     const bool tp = touch::begin(), snd = sound::begin();
     char l[80];
-    snprintf(l, sizeof(l), "Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", tp ? "OK" : "n\xC3\xA3o encontrado", snd ? "OK" : "erro");
+    snprintf(l, sizeof(l), TR("Ecr\xC3\xA3 t\xC3\xA1til %s \xC2\xB7 som %s", "Touchscreen %s \xC2\xB7 sound %s"), tp ? "OK" : TR("n\xC3\xA3o encontrado", "not found"), snd ? "OK" : TR("erro", "error"));
     ui::splash(l);
   }
   char line[96];
@@ -668,15 +671,15 @@ void setup() {
     const int nr = loadRpts();
     const int nq = loadLog();
     loadSolar();
-    snprintf(line, sizeof(line), "SD OK \xC2\xB7 %d QSO \xC2\xB7 %d sat\xC3\xA9lites \xC2\xB7 %d repetidores", nq, nt, nr);
+    snprintf(line, sizeof(line), TR("SD OK \xC2\xB7 %d QSO \xC2\xB7 %d sat\xC3\xA9lites \xC2\xB7 %d repetidores", "SD OK \xC2\xB7 %d QSO \xC2\xB7 %d satellites \xC2\xB7 %d repeaters"), nq, nt, nr);
   } else {
     loadTransponders();
-    snprintf(line, sizeof(line), "Sem cart\xC3\xA3o SD (registo s\xC3\xB3 em mem\xC3\xB3ria)");
+    snprintf(line, sizeof(line), TR("Sem cart\xC3\xA3o SD (registo s\xC3\xB3 em mem\xC3\xB3ria)", "No SD card (log in memory only)"));
   }
   ui::splash(line);
   gps::begin(true);
   net::configure(c.ssid, c.pass);
-  ui::splash(c.ssid[0] ? "Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)" : "Wi-Fi por configurar");
+  ui::splash(c.ssid[0] ? TR("Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)", "Wi-Fi set (connects only when needed)") : TR("Wi-Fi por configurar", "Wi-Fi not set up"));
   Serial.printf("FieldDeck R\xC3\xA1" "dio %s\n", FIELDDECK_VERSION);
   ui::splashDone();
 }

@@ -17,6 +17,7 @@
 #include "app/appinfo.h"
 #include "app/geo.h"
 #include "app/platform.h"
+#include "hw/rxpump.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
@@ -799,8 +800,10 @@ static TileSlot* tile(int z, uint32_t x, uint32_t y) {
     t.spr->setPsram(true);
     if (!t.spr->createSprite(256, 256)) { delete t.spr; t.spr = nullptr; return &t; }
   }
+  rxpump::run();  // ler e descodificar um mosaico demora: o rádio primeiro
   t.spr->fillScreen(C_BG);
   t.ok = png ? t.spr->drawPng(tileBuf, n, 0, 0) : t.spr->drawJpg(tileBuf, n, 0, 0);
+  rxpump::run();
   return &t;
 }
 

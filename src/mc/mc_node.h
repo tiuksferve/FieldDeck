@@ -17,7 +17,9 @@
 
 namespace mc {
 
-constexpr int MAX_MSGS = 300;
+// Histórico (PSRAM, ~250 B cada). Cheio, sai primeiro a mensagem de canal
+// mais antiga: as diretas e as rooms não são empurradas por um canal movimentado.
+constexpr int MAX_MSGS = 800;
 constexpr int LOG_SIZE = 128;
 constexpr int HOURS = 24;
 constexpr int MAX_DISCOVERED = 16;
@@ -154,6 +156,23 @@ struct Metrics {
   bool latency(uint32_t& avg, uint32_t& med, uint32_t& p90) const;
 };
 
+// Canal de grupo ouvido no ar. Cada pacote só traz 1 byte de hash do canal;
+// o nome descobre-se testando chaves (#hashtag = SHA-256 do nome) contra o MAC
+// do último pacote guardado, sem falsos positivos.
+constexpr int MAX_HEARD_CHANNELS = 16;
+struct HeardChannel {
+  uint8_t hash = 0;
+  uint16_t packets = 0;
+  uint32_t lastMs = 0;
+  float snr = 0;
+  int8_t slot = -1;          // canal configurado que o decifra (-1 = nenhum)
+  bool known = false;        // nome descoberto (configurado ou não)
+  char name[32] = "";
+  char text[72] = "";        // exemplo decifrado ("autor: texto")
+  uint8_t sampleLen = 0;     // MAC + dados cifrados do último pacote
+  uint8_t sample[MAX_PACKET_PAYLOAD] = {0};
+};
+
 // Quem quer saber do que chega (a ligação Companion à app do telemóvel).
 class NodeListener {
  public:
@@ -271,6 +290,18 @@ class Node : public BaseChatMesh {
   uint32_t directDups() const { return tables_.getNumDirectDups(); }
   static const char* typeName(uint8_t payloadType);
 
+  // Canais ouvidos (separador Canais)
+  int heardChannelCount() const { return nHeardCh_; }
+  const HeardChannel& heardChannel(int i) const { return heardCh_[i]; }   // sem ordem
+  uint32_t heardChannelsVersion() const { return heardChVersion_; }
+  // Testa um nome (#hashtag ou "Public") contra os canais ouvidos ainda sem
+  // nome. Devolve quantos passaram a ter este nome.
+  int tryChannelName(const char* name);
+  // Nomes extra a testar (um por linha, como no cartão); fica com uma cópia.
+  void setCandidateNames(const char* text, size_t len);
+  // Chave de um nome: #hashtag → SHA-256 do nome; "Public" → chave pública.
+  static bool keyForName(const char* name, uint8_t secret[16]);
+
  protected:
   // BaseChatMesh
   bool isAutoAddEnabled() const override;
@@ -345,6 +376,13 @@ class Node : public BaseChatMesh {
   int16_t lastRssi_ = 0;
   PacketLog& pushLog();
 
+  HeardChannel heardCh_[MAX_HEARD_CHANNELS];
+  int nHeardCh_ = 0;
+  uint32_t heardChVersion_ = 0;
+  char* extraNames_ = nullptr;
+  void noteGroupPacket(const mesh::Packet* pkt);
+  bool identifyChannel(HeardChannel& h);
+  static bool decodeSample(const HeardChannel& h, const uint8_t secret[16], char* text, size_t cap);
   Metrics metrics_;
   void countHour(bool tx);
   uint32_t lastAdvertMs_ = 0;

@@ -8,6 +8,15 @@
 
 namespace ui {
 
+// Contadores do rádio para a página "Receção" das métricas.
+struct RadioStats {
+  uint32_t rx = 0, crc = 0;   // pacotes lidos do rádio / com erro de CRC
+  uint32_t queued = 0;        // lidos para a fila durante o cartão SD ou o mapa
+  uint32_t late = 0;          // lidos mais de 100 ms depois de chegarem
+  uint32_t maxDelayMs = 0;    // o maior desses atrasos
+  uint32_t loopMaxMs = 0;     // o ciclo do programa mais lento (último minuto)
+};
+
 struct McDeps {
   mc::Node* node;
   void (*applyConfig)();        // guardar + reconfigurar o rádio e o nó
@@ -25,6 +34,7 @@ struct McDeps {
   // ecrã tátil
   bool (*touchEnabled)();
   void (*setTouch)(bool on);
+  void (*radioStats)(RadioStats& out);  // nullptr = sem dados
 };
 
 void begin(const McDeps& deps);

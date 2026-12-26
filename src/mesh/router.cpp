@@ -6,6 +6,9 @@
 
 #include "app/platform.h"
 
+// Resumos do sniffer no idioma das definições.
+#define TR(pt, en) (config::get().lang ? (en) : (pt))
+
 using namespace mesh;
 
 static constexpr uint32_t SEEN_WINDOW_MS = 10UL * 60 * 1000;
@@ -214,7 +217,7 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
       int ci = decrypt(h, buf, len, d);
       if (ci >= 0) { pl.port = d.portnum; pl.channel = int8_t(ci); }
     }
-    snprintf(pl.summary, sizeof(pl.summary), "eco nosso (relay %02x)", h.relayNode);
+    snprintf(pl.summary, sizeof(pl.summary), TR("eco nosso (relay %02x)", "our echo (relay %02x)"), h.relayNode);
     addLog(pl);
     return;
   }
@@ -223,13 +226,13 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
     metrics_.onDuplicate(now);
     cancelQueued(h.from, h.id);  // outro já retransmitiu: não vale a pena nós
     pl.duplicate = true;
-    snprintf(pl.summary, sizeof(pl.summary), "duplicado");
+    snprintf(pl.summary, sizeof(pl.summary), TR("duplicado", "duplicate"));
     addLog(pl);
     return;
   }
 
   if (h.viaMqtt && config::get().ignoreMqtt) {  // LoRa.ignore_mqtt
-    snprintf(pl.summary, sizeof(pl.summary), "MQTT ignorado");
+    snprintf(pl.summary, sizeof(pl.summary), TR("MQTT ignorado", "MQTT ignored"));
     addLog(pl);
     return;
   }
@@ -248,7 +251,7 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
     pl.port = 0xFFFF;
     if (h.channelHash == 0 && h.to == local_) {
       const bool known = n->hasPublicKey;
-      snprintf(pl.summary, sizeof(pl.summary), known ? "PKI: falhou a decifrar" : "PKI: chave do emissor desconhecida");
+      snprintf(pl.summary, sizeof(pl.summary), known ? TR("PKI: falhou a decifrar", "PKI: decrypt failed") : TR("PKI: chave do emissor desconhecida", "PKI: unknown sender key"));
       // Como o ReliableRouter: NAK no primário. Sem a chave dele pedimos-lhe
       // a NodeInfo (e vai a nossa, com a nossa chave).
       if (h.wantAck) sendNak(h, known ? ERR_NO_CHANNEL : ERR_PKI_UNKNOWN_PUBKEY);
@@ -257,7 +260,7 @@ void Mesh::onReceive(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
         sendNodeInfo(h.from, true);
       }
     } else {
-      snprintf(pl.summary, sizeof(pl.summary), "canal desconhecido #%u", h.channelHash);
+      snprintf(pl.summary, sizeof(pl.summary), TR("canal desconhecido #%u", "unknown channel #%u"), h.channelHash);
       if (h.to == local_ && h.wantAck) sendNak(h, ERR_NO_CHANNEL);
     }
     addLog(pl);
@@ -335,14 +338,14 @@ void Mesh::dispatch(const Header& h, const Data& d, int chIdx, float snr, int16_
       if (toUs) handleRouting(h, d);
       break;
     case PORT_TRACEROUTE:
-      snprintf(pl.summary, sizeof(pl.summary), d.requestId ? "resposta" : "pedido -> %08x", unsigned(h.to));
+      snprintf(pl.summary, sizeof(pl.summary), d.requestId ? TR("resposta", "reply") : TR("pedido -> %08x", "request -> %08x"), unsigned(h.to));
       handleTraceroute(h, d, chIdx, snr);
       break;
     case PORT_NEIGHBORINFO: {
       NeighborInfo ni;
       if (decodeNeighborInfo(d.payload, d.payloadLen, ni)) {
         for (uint8_t i = 0; i < ni.count; i++) metrics_.onLink(ni.nodeId ? ni.nodeId : h.from, ni.neighbor[i], ni.snr[i], now);
-        snprintf(pl.summary, sizeof(pl.summary), "%u vizinhos", ni.count);
+        snprintf(pl.summary, sizeof(pl.summary), TR("%u vizinhos", "%u neighbours"), ni.count);
       }
       break;
     }
@@ -909,7 +912,7 @@ void Mesh::loop() {
     if (ci >= 0) { pl.port = d.portnum; pl.channel = int8_t(ci); }
   }
   snprintf(pl.summary, sizeof(pl.summary), "%s",
-           next->rebroadcast ? "TX retransmiss\xC3\xA3o" : (h.channelHash == 0 && h.to != BROADCAST && pl.port == 0xFFFF) ? "TX PKI" : "TX");
+           next->rebroadcast ? TR("TX retransmiss\xC3\xA3o", "TX rebroadcast") : (h.channelHash == 0 && h.to != BROADCAST && pl.port == 0xFFFF) ? "TX PKI" : "TX");
   addLog(pl);
 }
 

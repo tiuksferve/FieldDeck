@@ -462,7 +462,7 @@ static void render(float t) {
   if (la > 0 && S.app == BOOT_MESHTASTIC)
     drawMPowered(W / 2 - MPWR_BIG_W / 2, LABEL_Y - 4 + int(6 * (1 - ease(la))), true, int(la * 256));
   else if (la > 0)
-    txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), S.label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
+    txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), langEn && !strcmp(S.label, "para MeshCore") ? "for MeshCore" : S.label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
         F_TITLE, textdatum_t::top_center);
   // créditos
   const int ca = int(clampf((t - 2.2f) / 0.5f) * 256);

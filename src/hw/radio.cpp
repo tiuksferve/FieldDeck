@@ -3,16 +3,31 @@
 #include <Arduino.h>
 #include <RadioLib.h>
 #include <SPI.h>
+#include <string.h>
 
 #include "board.h"
 
 static SX1262 g_lora = new Module(PIN_LORA_CS, PIN_LORA_DIO1, PIN_LORA_RST, PIN_LORA_BUSY, SPI);
 static volatile bool g_irq = false;
 static volatile bool g_txActive = false;
+static volatile uint32_t g_irqMs = 0;
 
 static void IRAM_ATTR onDio1() {
-  if (!g_txActive) g_irq = true;
+  if (g_txActive) return;
+  if (!g_irq) g_irqMs = millis();
+  g_irq = true;
 }
+
+// Fila de pacotes já tirados do rádio (rxpump: durante o SD e o mapa).
+struct RxSlot {
+  uint8_t len;
+  int16_t rssi;
+  float snr;
+  uint8_t buf[256];
+};
+static constexpr int RX_FIFO = 8;
+static RxSlot g_fifo[RX_FIFO];
+static uint8_t g_head = 0, g_count = 0;
 
 bool LoRaRadio::begin(const LoRaParams& p) {
   err_ = g_lora.begin(p.freqMHz, p.bwKHz, p.sf, p.cr, p.syncWord, p.powerDbm, p.preamble, LORA_TCXO_V, false);
@@ -38,23 +53,52 @@ bool LoRaRadio::reconfigure(const LoRaParams& p) {
               g_lora.setSyncWord(p.syncWord) == RADIOLIB_ERR_NONE && g_lora.setOutputPower(p.powerDbm) == RADIOLIB_ERR_NONE;
   g_lora.setRxBoostedGainMode(p.boostedGain);
   g_irq = false;
+  g_count = 0;  // o que estava na fila era da configuração anterior
   err_ = g_lora.startReceive();
   return good && err_ == RADIOLIB_ERR_NONE;
 }
 
-bool LoRaRadio::receive(uint8_t* buf, size_t& len, float& snr, int16_t& rssi, size_t minLen) {
-  if (!ok_ || !g_irq) return false;
+// Lê o pacote que o rádio tem (se o avisou) para o fim da fila.
+bool LoRaRadio::readChip() {
+  if (!ok_ || !g_irq || g_txActive) return false;
+  const uint32_t d = millis() - g_irqMs;
   g_irq = false;
   busySinceMs_ = 0;
-  len = g_lora.getPacketLength();
-  int16_t st = len > 0 && len <= 255 ? g_lora.readData(buf, len) : RADIOLIB_ERR_PACKET_TOO_LONG;
-  snr = g_lora.getSNR();
-  rssi = int16_t(g_lora.getRSSI());
+  if (d > maxDelay_) maxDelay_ = d;
+  if (d > 100) late_++;
+  RxSlot& s = g_fifo[(g_head + g_count) % RX_FIFO];
+  size_t len = g_lora.getPacketLength();
+  int16_t st = len > 0 && len <= 255 ? g_lora.readData(s.buf, len) : RADIOLIB_ERR_PACKET_TOO_LONG;
+  s.snr = g_lora.getSNR();
+  s.rssi = int16_t(g_lora.getRSSI());
   g_lora.startReceive();
   if (st == RADIOLIB_ERR_CRC_MISMATCH) { crc_++; return false; }
-  if (st != RADIOLIB_ERR_NONE || len < minLen) return false;
-  rx_++;
+  if (st != RADIOLIB_ERR_NONE) return false;
+  s.len = uint8_t(len);
+  if (g_count < RX_FIFO) g_count++;
+  else g_head = (g_head + 1) % RX_FIFO;  // cheia: perde-se o mais antigo
   return true;
+}
+
+void LoRaRadio::service() {
+  if (readChip()) queued_++;
+}
+
+bool LoRaRadio::receive(uint8_t* buf, size_t& len, float& snr, int16_t& rssi, size_t minLen) {
+  readChip();
+  while (g_count) {
+    const RxSlot& s = g_fifo[g_head];
+    g_head = (g_head + 1) % RX_FIFO;
+    g_count--;
+    if (s.len < minLen) continue;
+    len = s.len;
+    memcpy(buf, s.buf, s.len);
+    snr = s.snr;
+    rssi = s.rssi;
+    rx_++;
+    return true;
+  }
+  return false;
 }
 
 void LoRaRadio::poll(RxFn fn, size_t minLen) {
@@ -69,6 +113,7 @@ uint32_t LoRaRadio::airtimeMs(size_t len) { return ok_ ? uint32_t(g_lora.getTime
 
 bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
   if (!ok_) return false;
+  readChip();  // um pacote acabado de chegar não se perde com a emissão
   g_txActive = true;
   int16_t st = g_lora.transmit(buf, len);
   g_txActive = false;
