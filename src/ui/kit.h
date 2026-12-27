@@ -1719,7 +1719,7 @@ static void drawTabGrid(int tabs, int cur, const char* (*name)(int)) {
     const int x = 6 + (i % cols) * (gw + gap), y = TOP + 6 + (i / cols) * (gh + gap);
     cv.fillRoundRect(x, y, gw, gh, 9, i == cur ? C_ACCENT_D : C_PANEL);
     cv.drawRoundRect(x, y, gw, gh, 9, i == cur ? C_ACCENT : C_LINE);
-    snprintf(n, sizeof(n), "%d", i + 1);
+    snprintf(n, sizeof(n), "%d", (i + 1) % 10);  // o 10.º é a tecla 0
     txt(x + 8, y + 6, n, C_FAINT, F_SMALLB);
     char f[40];
     fit(name(i), gw - 10, f, sizeof(f), F_BOLD);

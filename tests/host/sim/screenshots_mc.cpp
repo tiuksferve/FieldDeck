@@ -22,6 +22,7 @@
 
 // A interface entra aqui inteira para o simulador poder escolher o que mostrar.
 #include "../../../src/mc/ui_mc.cpp"
+#include "fake_spectrum.h"
 
 // Linhas do arranque nas capturas em inglês (FIELDDECK_LANG_EN=1).
 #define SL(pt, en) (getenv("FIELDDECK_LANG_EN") ? (en) : (pt))
@@ -95,9 +96,14 @@ static sim::Repeater* almd;
 static sim::Repeater* sint;
 static sim::Repeater* room;
 
+static spec::Spectrum g_spec;
+static bool g_scanning = false;
+static float simRssi(float mhz) { return simBandRssi(mhz, g_simMs); }
+
 static void step(uint32_t ms) {
   for (uint32_t t = 0; t < ms; t += 10) {
     g_simMs += 10;
+    if (g_scanning) g_spec.tick(simRssi, 12, g_simMs);
     air.step();
     me->loop();
     for (auto* c : chats) c->loop();
@@ -297,6 +303,8 @@ int main() {
     s.loopMaxMs = 62;
   };
   deps.sdOk = [] { return true; };
+  deps.spectrum = &g_spec;
+  deps.scan = [](bool on) { g_scanning = on; return on; };
   deps.bleState = [] { return g_bleState; };
   deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
   deps.appName = [] { return "MeshCore (Android)"; };
@@ -541,6 +549,26 @@ int main() {
   press(IN_CLICK);
   shot("sniffer-detalhe");
   key(0x08);
+  // ── espectro ──
+  key('9');
+  shot("espectro-inicio");
+  check(!g_scanning, "entrar no Espectro n\xC3\xA3o p\xC3\xA1ra a rede");
+  key('\r');
+  check(g_scanning, "OK p\xC3\xB5" "e a varrer");
+  for (int i = 0; i < 12; i++) draw();
+  shot("espectro");
+  press(IN_DOWN);
+  key('c');
+  for (int i = 0; i < 12; i++) draw();
+  shot("espectro-pormenor");
+  key('f');
+  for (int i = 0; i < 12; i++) draw();
+  shot("espectro-fixo");
+  check(g_spec.fixed && fabsf(g_spec.fixedMHz - 869.618f) < 0.02f, "modo fixo no canal da rede");
+  key('f');
+  key('8');
+  draw();
+  check(!g_scanning, "sair do separador devolve o r\xC3\xA1" "dio \xC3\xA0 rede");
   // ── som e toque ──
   check(g_tones[sound::TONE_DM] > 0, "som das diretas tocou");
   key('2');
@@ -551,13 +579,13 @@ int main() {
   shot("mensagens-sem-som");
   tap(40, 10);
   shot("toque-separadores");
-  tap(55, 130);  // Mapa (4.º, segunda fila)
+  tap(55, 100);  // Mapa (4.º, segunda fila)
   check(ui::tab == ui::T_MAP, "grelha: toque no Mapa");
   drag(160, 130, 90, 110);
   check(ui::mapFree, "arrastar desloca o mapa");
   tap(300, 170);  // centrar
   check(!ui::mapFree, "centrar volta ao centro");
-  key('9');
+  key('0');
   shot("configuracao");
   press(IN_DOWN, 4);
   shot("configuracao-radio");

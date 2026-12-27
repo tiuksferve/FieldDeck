@@ -2,8 +2,13 @@
 #  <nome>.bin       → para o Launcher (cartão SD) ou OTA
 #  <nome>-full.bin  → imagem completa para gravar em 0x0 (esptool/web flasher)
 # <nome> vem de custom_dist_name (FieldDeck-TDeck, FieldDeck-MeshCore-TDeck).
+# Se existir dist/beta/, a versão para o Launcher do M-Powered e do MeshCore
+# também vai para lá (com o nome da beta), para a pasta nunca ficar atrasada.
 import os
 import shutil
+
+# custom_dist_name → nome do .bin na pasta beta (só estas duas apps)
+BETA_NAMES = {"FieldDeck-TDeck": "FieldDeck-MPowered-TDeck", "FieldDeck-MeshCore-TDeck": "FieldDeck-MeshCore-TDeck"}
 
 Import("env")  # noqa: F821
 
@@ -16,6 +21,10 @@ def make_dist(source, target, env):
     app = os.path.join(build, "firmware.bin")
     name = env.GetProjectOption("custom_dist_name", "FieldDeck-TDeck")
     shutil.copy(app, os.path.join(dist, name + ".bin"))
+    beta = os.path.join(dist, "beta")
+    if name in BETA_NAMES and os.path.isdir(beta):
+        shutil.copy(app, os.path.join(beta, BETA_NAMES[name] + ".bin"))
+        print("dist/beta/: %s.bin" % BETA_NAMES[name])
     images = [("0x0", os.path.join(build, "bootloader.bin")),
               ("0x8000", os.path.join(build, "partitions.bin"))]
     boot_app0 = os.path.join(env.PioPlatform().get_package_dir("framework-arduinoespressif32"),

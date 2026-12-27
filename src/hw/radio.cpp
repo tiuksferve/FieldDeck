@@ -46,6 +46,7 @@ bool LoRaRadio::begin(const LoRaParams& p) {
 }
 
 bool LoRaRadio::reconfigure(const LoRaParams& p) {
+  scanning_ = false;
   if (!ok_) return begin(p);
   g_lora.standby();
   bool good = g_lora.setFrequency(p.freqMHz) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(p.bwKHz) == RADIOLIB_ERR_NONE &&
@@ -60,7 +61,7 @@ bool LoRaRadio::reconfigure(const LoRaParams& p) {
 
 // Lê o pacote que o rádio tem (se o avisou) para o fim da fila.
 bool LoRaRadio::readChip() {
-  if (!ok_ || !g_irq || g_txActive) return false;
+  if (!ok_ || !g_irq || g_txActive || scanning_) return false;
   const uint32_t d = millis() - g_irqMs;
   g_irq = false;
   busySinceMs_ = 0;
@@ -112,7 +113,9 @@ void LoRaRadio::poll(RxFn fn, size_t minLen) {
 uint32_t LoRaRadio::airtimeMs(size_t len) { return ok_ ? uint32_t(g_lora.getTimeOnAir(len) / 1000) : 0; }
 
 bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
-  if (!ok_) return false;
+  // A varrer o espectro, o rádio está noutra frequência e noutro filtro:
+  // emitir aí seria fora do canal da rede.
+  if (!ok_ || scanning_) return false;
   readChip();  // um pacote acabado de chegar não se perde com a emissão
   g_txActive = true;
   int16_t st = g_lora.transmit(buf, len);
@@ -123,6 +126,7 @@ bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
 }
 
 bool LoRaRadio::channelBusy() {
+  if (scanning_) return true;  // quem quer emitir espera
   if (!ok_) return false;
   // Cabeçalho LoRa válido = alguém está a meio de um pacote. Se o estado
   // ficar preso (pacote que nunca acaba), reinicia a recepção.
@@ -141,12 +145,14 @@ bool LoRaRadio::channelBusy() {
 
 bool LoRaRadio::scanBegin(float bwKHz) {
   if (!ok_) return false;
+  readChip();  // um pacote que tenha acabado de chegar fica na fila
+  scanning_ = true;
   g_lora.standby();
   return g_lora.setBandwidth(bwKHz) == RADIOLIB_ERR_NONE;
 }
 
 float LoRaRadio::rssiAt(float mhz) {
-  if (!ok_) return -200;
+  if (!ok_ || !scanning_) return -200;
   g_lora.standby();
   // Sem recalibrar a imagem: dentro da mesma banda a calibração do arranque serve.
   if (g_lora.setFrequency(mhz, true) != RADIOLIB_ERR_NONE) return -200;

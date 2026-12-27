@@ -9,6 +9,7 @@
 #include "app/nodedb.h"
 #include "hw/input.h"
 #include "mesh/router.h"
+#include "app/spectrum.h"
 
 namespace ui {
 
@@ -36,6 +37,9 @@ struct Deps {
   bool (*newKeys)();                         // gera um par novo (muda a identidade)
   bool (*exportKeys)(char* msg, size_t cap); // MD_SD_DIR/keys.txt
   bool (*importKey)(char* msg, size_t cap);  // idem, linha "private:"
+  // espectro: os dados e ligar/desligar o varrimento (a rede pára e volta)
+  spec::Spectrum* spectrum = nullptr;
+  bool (*scan)(bool on) = nullptr;
 };
 
 void begin(const Deps& deps);

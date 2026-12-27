@@ -326,6 +326,11 @@ class Node : public BaseChatMesh {
                          uint8_t out_path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onTraceRecv(mesh::Packet* packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t* path_snrs,
                    const uint8_t* path_hashes, uint8_t path_len) override;
+  // Decifrou-se uma direta/pedido de um contacto: o sniffer deixa de dizer "sem a chave".
+  void onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data,
+                      size_t len) override;
+  bool onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len,
+                      uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override;
   void onChannelMessageRecv(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t timestamp,
                             const char* text) override;
   uint8_t onContactRequest(const ContactInfo& contact, uint32_t sender_timestamp, const uint8_t* data, uint8_t len,

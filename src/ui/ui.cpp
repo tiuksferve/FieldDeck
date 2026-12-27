@@ -1,24 +1,25 @@
 // ui.cpp — os ecrãs do FieldDeck no T-Deck.
 //
 // Separadores (trackball ← →, ou Alt+número): Nós · Mensagens · Mapa ·
-// Navegação · Traceroute · Métricas · Automações · Sniffer · Configuração.
+// Navegação · Traceroute · Métricas · Automações · Sniffer · Espectro · Configuração.
 // ↑ ↓ escolhe, clique abre/confirma, Backspace volta atrás.
 #include "ui/ui.h"
 
 #include "app/config.h"
 #include "hw/sound.h"
 #include "ui/kit.h"
+#include "ui/specview.h"
 
 namespace ui {
 
 static Deps D;
 
-enum Tab : uint8_t { T_NODES, T_MSGS, T_MAP, T_NAV, T_TRACE, T_METRICS, T_BOT, T_SNIFFER, T_CONFIG, T_COUNT };
+enum Tab : uint8_t { T_NODES, T_MSGS, T_MAP, T_NAV, T_TRACE, T_METRICS, T_BOT, T_SNIFFER, T_SPECTRUM, T_CONFIG, T_COUNT };
 static const char* tabName(int t) {
   static const char* pt[] = {"N\xC3\xB3s", "Mensagens", "Mapa", "Navega\xC3\xA7\xC3\xA3o", "Traceroute",
-                             "M\xC3\xA9tricas", "Automa\xC3\xA7\xC3\xB5" "es", "Sniffer", "Configura\xC3\xA7\xC3\xA3o"};
+                             "M\xC3\xA9tricas", "Automa\xC3\xA7\xC3\xB5" "es", "Sniffer", "Espectro", "Configura\xC3\xA7\xC3\xA3o"};
   static const char* en[] = {"Nodes", "Messages", "Map", "Navigation", "Traceroute",
-                             "Metrics", "Automations", "Sniffer", "Settings"};
+                             "Metrics", "Automations", "Sniffer", "Spectrum", "Settings"};
   return (config::get().lang ? en : pt)[t];
 }
 
@@ -139,6 +140,24 @@ static const char* roleName(uint8_t r) {
   return r < sizeof(n) / sizeof(n[0]) ? n[r] : "?";
 }
 
+// ── espectro (ui/specview.h) ────────────────────────────────────────────────
+static SpecDeps specDeps() {
+  SpecDeps d;
+  d.sp = D.spectrum;
+  d.scan = D.scan;
+  d.nMarks = 1;
+  d.marks[0].mhz = D.mesh->frequency();
+  d.marks[0].bwKHz = D.mesh->preset().bwKHz;
+  d.marks[0].color = C_ACCENT;
+  d.marks[0].label = "MP";
+  d.marks[0].key = 'c';
+  d.sf = D.mesh->preset().sf;
+  d.paused1 = L("Enquanto varre, o T-Deck n\xC3\xA3o recebe nem", "While sweeping, the T-Deck does not receive or");
+  d.paused2 = L("emite: as mensagens esperam na fila.", "transmit: messages wait in the queue.");
+  d.keysHint = L("C|canal", "C|channel");
+  return d;
+}
+
 // ── moldura ─────────────────────────────────────────────────────────────────
 static void drawTopBar() {
   TopBarInfo tb;
@@ -147,6 +166,7 @@ static void drawTopBar() {
   tb.tabs = T_COUNT;
   tb.unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
   if (!D.radioOk()) tb.alert = "LoRa!";
+  else if (specRunning()) { tb.alert = "ESP"; tb.alertColor = C_GOLD; }
   else if (D.mesh->dutyCycleBlocked()) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
   tb.ble = D.bleState ? D.bleState() : 0;
   tb.back = (tab == T_NODES && nodeDetail) || (tab == T_MSGS && inChat) || (tab == T_SNIFFER && snifDetail) ||
@@ -2111,6 +2131,7 @@ static bool textEntryActive() {
 // ← → mudam de separador, excepto onde servem para mudar valores.
 static bool arrowsChangeValues() {
   if (editing) return true;
+  if (tab == T_SPECTRUM) return specRunning();  // a varrer, ← → sintoniza
   // Nas definições só depois de OK (modo de ajuste) ou num gesto de ajuste no ecrã.
   if (tab == T_CONFIG || tab == T_BOT) return adjusting || touchAdjust;
   return false;
@@ -2155,9 +2176,10 @@ void handle(const InputEvent& ev) {
     nodeDetail = snifDetail = false;
     return;
   }
-  // Atalhos 1–9 para os separadores quando não se está a escrever.
-  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key <= '9') {
-    tab = Tab(ev.key - '1');
+  // Atalhos 1–9 e 0 (o 10.º) para os separadores quando não se está a escrever.
+  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '0' && ev.key <= '9' &&
+      (ev.key == '0' ? 9 : ev.key - '1') < T_COUNT && !(ev.key == '0' && tab == T_MAP)) {  // no mapa, 0 = zoom automático
+    tab = Tab(ev.key == '0' ? 9 : ev.key - '1');
     nodeDetail = snifDetail = false;
     adjusting = false;
     return;
@@ -2171,6 +2193,7 @@ void handle(const InputEvent& ev) {
     case T_METRICS: handleMetrics(ev); break;
     case T_BOT: handleBot(ev); break;
     case T_SNIFFER: handleSniffer(ev); break;
+    case T_SPECTRUM: handleSpectrumView(specDeps(), ev); break;
     case T_CONFIG: handleConfig(ev); break;
     default: break;
   }
@@ -2300,6 +2323,9 @@ void loop() {
     lastLogVersion = D.mesh->logVersion();
     if (tab != T_MSGS) dirty = true;
   }
+  // Fora do separador, travado ou apagado, o rádio volta à rede.
+  if (D.spectrum && (tab != T_SPECTRUM || locked || !screenOn)) specStop(specDeps());
+  if (D.spectrum && spectrumTick(specDeps(), now)) dirty = true;  // a cascata anda sozinha
   if (D.bot->version() != lastBotVersion) { lastBotVersion = D.bot->version(); dirty = true; }
   if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
   if (locked && screenOn && now - lockedWakeMs > 8000) {  // espreitar travado: 8 s e apaga
@@ -2331,6 +2357,7 @@ void loop() {
     case T_METRICS: drawMetrics(); break;
     case T_BOT: drawBot(); break;
     case T_SNIFFER: drawSniffer(); break;
+    case T_SPECTRUM: drawSpectrumView(specDeps()); break;
     case T_CONFIG: drawConfig(); break;
     default: break;
   }

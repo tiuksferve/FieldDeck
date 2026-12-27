@@ -1,4 +1,4 @@
-// spectrum.h — analisador de espectro com o SX1262 (separador Espectro da Cobertura).
+// spectrum.h — analisador de espectro com o SX1262 (separador Espectro de cada app).
 //
 // O rádio mede o RSSI instantâneo numa frequência de cada vez: percorre-se a
 // faixa, uma linha da cascata por varrimento. Portátil: a medição entra por
@@ -81,5 +81,31 @@ class Spectrum {
 // Toque do "contador Geiger": intervalo entre tiques para um sinal `above`
 // dB acima do fundo (0 = calado).
 uint32_t tickIntervalMs(float above);
+
+// ── indicadores do canal da nossa rede ──
+// Bins dentro do canal [mhz ± bw/2] (pelo menos o mais próximo); false fora da faixa.
+bool channelBins(const Spectrum& s, float mhz, float bwKHz, int& b0, int& b1);
+float channelFloor(const Spectrum& s, float mhz, float bwKHz);  // média dos fundos (dBm)
+float channelLevel(const Spectrum& s, float mhz, float bwKHz);  // máximo do último varrimento
+// O sinal mais forte fora do canal desde o último X (máximos; -1 se não há).
+int strongestOutside(const Spectrum& s, float mhz, float bwKHz);
+// SNR mínimo para o LoRa descodificar (SF7 −7,5 dB … SF12 −20 dB).
+float snrLimitDb(int sf);
+// Sinal mais fraco que ainda se descodifica: o ruído medido (com o filtro de
+// medBwKHz) passado para a largura da rede, mais o SNR mínimo do SF.
+float minSignalDbm(float floorDbm, float measBwKHz, float netBwKHz, int sf);
+// Sub-banda da UE onde a frequência cai (nullptr = nenhuma das duas).
+const SubBand* subBandOf(float mhz);
+
+// Ocupação: em quantas das últimas medições o canal estava acima do fundo.
+struct Occupancy {
+  static constexpr int N = 128;
+  uint8_t bits[N / 8] = {};
+  int head = 0, n = 0;
+  void reset() { *this = Occupancy(); }
+  void add(bool busy);
+  int pct() const;  // 0–100, -1 sem medições
+};
+constexpr float BUSY_DB = 6;  // acima do fundo = alguém a emitir
 
 }  // namespace spec

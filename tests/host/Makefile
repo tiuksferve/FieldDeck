@@ -47,8 +47,8 @@ sim/lgfx_c.a: $(LGFX_C)
 	mkdir -p sim/obj && cd sim/obj && $(CC) -O1 -w -c -DLGFX_LINUX_FB -I../../$(LGFX) $(addprefix ../../,$(LGFX_C))
 	ar rcs $@ sim/obj/*.o && rm -rf sim/obj
 
-sim/screenshots: sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a mc_c.a
-	$(CXX) $(SIMFLAGS) -o $@ sim/screenshots.cpp ../../src/ui/ui.cpp $(SRC) $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lmbedcrypto -lz -lpthread
+sim/screenshots: sim/screenshots.cpp ../../src/ui/ui.cpp ../../src/ui/specview.h ../../src/app/spectrum.cpp $(SRC) $(wildcard ../../src/*/*.h) sim/lgfx_c.a mc_c.a
+	$(CXX) $(SIMFLAGS) -o $@ sim/screenshots.cpp ../../src/ui/ui.cpp ../../src/app/spectrum.cpp $(SRC) $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lmbedcrypto -lz -lpthread
 
 screenshots: sim/screenshots
 	cd sim && rm -rf out && ./screenshots
@@ -75,9 +75,9 @@ mc_phone_sim: mc_phone_sim.cpp mc_sim.h $(MC_SRC) ../../src/mc/mc_companion.cpp 
 	  ../../src/mc/mc_companion.cpp sim/stub/rng_stub.cpp mc_c.a
 
 # Capturas da interface MeshCore (rede simulada com o código oficial do MeshCore).
-sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/kit.h ../../src/ui/bootanim.h $(MC_SRC) \
+sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/specview.h ../../src/ui/kit.h ../../src/ui/bootanim.h $(MC_SRC) \
                     $(wildcard ../../src/mc/*.h) sim/lgfx_c.a mc_c.a
-	$(CXX) $(SIMFLAGS) $(MCDEFS) $(MCINC) -o $@ sim/screenshots_mc.cpp $(MC_SRC) sim/stub/rng_stub.cpp \
+	$(CXX) $(SIMFLAGS) $(MCDEFS) $(MCINC) -o $@ sim/screenshots_mc.cpp $(MC_SRC) ../../src/app/spectrum.cpp sim/stub/rng_stub.cpp \
 	  $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread
 
 screenshots-mc: sim/screenshots_mc
@@ -87,7 +87,7 @@ gesture_tests: gesture_tests.cpp ../../src/ui/gesture.h
 	$(CXX) -std=gnu++17 -O1 -g -Wall -fsanitize=address,undefined -I../../src -o $@ gesture_tests.cpp
 
 # Cobertura: as duas pilhas (Meshtastic e MeshCore) no mesmo programa, como no T-Deck.
-MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/mapper/spectrum.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
+MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/app/spectrum.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
 MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
 mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) mc_c.a
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MAPDEFS) $(MCINC) -o $@ mapper_tests.cpp \

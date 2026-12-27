@@ -41,7 +41,7 @@
 #include "mapper/map_config.h"
 #include "mapper/net_mc.h"
 #include "mapper/net_mt.h"
-#include "mapper/spectrum.h"
+#include "app/spectrum.h"
 #include "mapper/ui_map.h"
 #include "mc/mc_config.h"
 #include "mc/mc_node.h"

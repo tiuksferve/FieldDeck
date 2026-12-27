@@ -67,6 +67,7 @@ partições do Launcher. Em *Configuração → Voltar ao Launcher* reinicia par
 | 📊 Métricas (13 secções) | **Métricas** (8 páginas): visão geral, nó local, canal e airtime (duty cycle vs 10 %), RF, tráfego, fiabilidade e latência, vizinhança e alcance, bateria |
 | 🤖 Automações | **Automações**: porte do `core/automations.py`, com os mesmos comandos, modelos, travões e registo |
 | — | **Sniffer**: todos os pacotes (também os que não decifra), detalhe do cabeçalho, CSV no SD |
+| — | **Espectro**: a banda dos 868 MHz com cascata, máximos e modo fixo, e os indicadores do canal da rede (ruído, sinal mínimo que descodifica, ocupação, sinal mais forte fora do canal, sub-banda) |
 
 As DMs, a configuração e a telemetria do nó, que o MeshDeckWeb pede ao
 `meshtasticd`, aqui são feitas pelo próprio firmware: o T-Deck **é** o nó.
@@ -182,7 +183,7 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 | carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Só uma **mensagem direta** nova acorda o ecrã (Meshtastic e MeshCore), com um aviso animado: o envelope forma-se e aparece o nome de quem escreveu. Fica 8 s, ainda travado; o clique no trackball destrava e abre a conversa. As mensagens de canal só tocam o som (se estiver ligado) |
 | trackball ← → | separador anterior/seguinte (pára no primeiro e no último, não dá a volta). O trackball pede alguns impulsos por passo e, enquanto se rola num eixo, ignora o que escapa no outro (`src/hw/trackball.h`) |
 | clique num valor (número ou lista) das definições | modo de ajuste (campo azul): ← → mudam o valor, clique confirma; ↑ ↓ / Backspace saem. Sem o clique o trackball nunca muda um valor |
-| `1`…`9` | saltar para um separador (fora da escrita) |
+| `1`…`9`, `0` | saltar para um separador (fora da escrita); `0` é o 10.º, menos no mapa (zoom automático) |
 | trackball ↑ ↓ | escolher / deslocar |
 | clique | abrir, confirmar, executar |
 | Enter | enviar / confirmar |
@@ -289,19 +290,20 @@ src/
   app/geo.h, app/tz.h distâncias/rumos; fuso e hora de verão da UE (comuns)
   app/persist.*       formato dos ficheiros de estado e a deslocação dos instantes
   ui/kit.h            peças comuns da interface (paleta, cartões, mapa, bússola, balões)
-  ui/                 LovyanGFX: display.h + ui.cpp (os 9 separadores Meshtastic)
+  ui/                 LovyanGFX: display.h + ui.cpp (os 10 separadores Meshtastic)
+  ui/specview.h       o ecrã do Espectro, comum às três apps com rádio LoRa
+  app/spectrum.*      espectro: varrimento, máximos, fundo, cascata, modo fixo, indicadores do canal
   mc/                 FieldDeck para MeshCore (só no ambiente tdeck-meshcore):
     mc_main.cpp       arranque, rádio para o Dispatcher, relógio, SD, consola
     mc_node.*         o nó MeshCore (BaseChatMesh): mensagens, ACKs, sessões, métricas
     mc_config.*       definições (NVS fd-meshcore), presets, canais #hashtag
     mc_companion.*    a app MeshCore: protocolo Companion (frames)
-    ui_mc.cpp         os 9 separadores MeshCore
+    ui_mc.cpp         os 10 separadores MeshCore
   mapper/             FieldDeck Cobertura (só no ambiente tdeck-mapper):
     cov.*             amostras, anel, CSV e KML, relógio das sondas (portátil)
     net.h             NetPort: o que o motor pede a cada rede
     net_mt.*, net_mc.*  Meshtastic (router + traceroute) e MeshCore (Node + trace)
     engine.*          escolhe a rede, junta o GPS, sonda, alterna, pausa
-    spectrum.*        espectro: varrimento, máximos, fundo, cascata, modo fixo
     map_main.cpp      arranque com as duas pilhas e um rádio só
     ui_map.cpp        os 4 separadores da Cobertura
 lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
@@ -456,7 +458,7 @@ centram-se nas frequências das redes.
 | Tecla | |
 |---|---|
 | OK | começa ou pára o varrimento |
-| ←→ | cursor (frequência); toque no gráfico também |
+| ←→ | a varrer, cursor (frequência); parado, muda de separador. Toque no gráfico também |
 | M / C | cursor na frequência Meshtastic / MeshCore |
 | F | modo **fixo**: mede só a frequência do cursor, com o histórico dos últimos 12 s |
 | S | som no modo fixo: tiques mais rápidos quanto mais acima do fundo (para procurar uma fonte ou apontar uma antena) |
@@ -465,6 +467,15 @@ centram-se nas frequências das redes.
 Enquanto varre, as duas redes ficam paradas e nenhuma transmite (o rádio está a
 medir). Ao sair do separador, o rádio volta à rede onde estava. Cada varrimento
 completo leva cerca de 0,2 s (71 frequências × ~2 ms).
+
+O mesmo ecrã (`src/ui/specview.h`) está no M-Powered e no MeshCore, com uma
+rede só, e junta por baixo da cascata os **indicadores do canal**: ruído de
+fundo no canal, o sinal mais fraco que ainda descodifica (ruído passado para a
+largura da rede + SNR mínimo do SF), a ocupação (varrimentos com o canal 6 dB
+acima do fundo), o sinal mais forte fora do canal e a sub-banda. Enquanto varre,
+o `LoRaRadio` recusa emitir e `channelBusy()` fica verdadeiro, por isso os
+envios esperam na fila; ao sair do separador, travar ou apagar o ecrã, a rede
+volta ao rádio.
 
 ## FieldDeck Rádio
 
@@ -549,6 +560,7 @@ O MeshCore organiza a rede de outra forma, e a interface acompanha:
   contacto escolhido pelos repetidores com posição.
 - **Métricas** (visão geral, qualidade RF e latência do ACK, tipos de pacote e
   repetidores do último salto) e **Sniffer** com os tipos MeshCore.
+- **Espectro**, como na Cobertura, com os indicadores do canal MeshCore.
 - **Configuração**: nome, chave pública, adverts, presets de rádio da
   comunidade (Portugal 868 = 869,618 MHz SF7 62,5 kHz 4/6, EU/UK Narrow e
   Wide, EUA, Austrália, Nova Zelândia) ou personalizado, 8 canais, adicionar

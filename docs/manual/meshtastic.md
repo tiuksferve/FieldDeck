@@ -39,7 +39,45 @@ aparecer em **Nós**.
 | **Métricas** | oito páginas: ocupação do canal, tempo de emissão (limite de 10 %), qualidade do sinal, tráfego, fiabilidade, alcance e bateria |
 | **Automações** | um "bot" que responde a comandos enviados por outros nós |
 | **Sniffer** | todos os pacotes ouvidos, mesmo os que não consegue decifrar |
+| **Espectro** | a banda dos 868 MHz, com o ruído e a ocupação do canal da rede (abaixo) |
 | **Configuração** | utilizador, LoRa (com MQTT), canais, posição, som, Bluetooth, segurança (PKI), sistema, ações |
+
+## Espectro
+
+O separador **Espectro** mostra a banda dos 868 MHz: quem está a emitir, onde
+está o ruído e como está o canal da rede. O rádio mede o nível de sinal numa
+frequência de cada vez e percorre a faixa.
+
+- **gráfico:** o último varrimento (barras), os máximos (amarelo) e o ruído de
+  fundo (cinzento). A linha MP marca a frequência da rede e o traço por baixo a
+  largura do canal. As sub-bandas da UE com limite de 1 % e 10 % ficam
+  sombreadas;
+- **cascata:** uma linha por varrimento, a mais recente em cima, com a cor pelo
+  sinal acima do ruído;
+- **indicadores do canal** (por baixo da cascata):
+
+| Indicador | O que diz |
+|---|---|
+| ruído | o ruído de fundo no canal da rede. Verde abaixo de −105 dBm; laranja ou vermelho quer dizer interferência perto (um carregador, um ecrã, outro rádio) |
+| descodifica até | o sinal mais fraco que ainda se lê com este ruído e o SF da rede (o SNR mínimo do LoRa). Com mais ruído, o alcance encolhe |
+| ocupação | em quantos varrimentos recentes o canal tinha alguém a emitir (6 dB acima do fundo) |
+| máx. fora do canal | o sinal mais forte no resto da faixa desde o último `X`: um vizinho barulhento ou outra rede |
+| sub-banda | o limite de emissão da sub-banda onde a rede está (10 % por hora em 869,4–869,65 MHz) |
+
+| Tecla | |
+|---|---|
+| OK | começa ou pára o varrimento |
+| ↑ ↓ | faixa: 863–870 MHz (passos de 100 kHz) ou 868–870 MHz (passos de 25 kHz) |
+| ← → ou toque no gráfico | a varrer, move o cursor de frequência; parado, muda de separador |
+| `C` | cursor no canal da rede |
+| `F` | modo fixo: mede só a frequência do cursor e mostra os últimos 12 s e a ocupação |
+| `S` | som no modo fixo: tiques mais rápidos quanto mais forte o sinal (para procurar uma fonte ou apontar uma antena) |
+| `X` | limpa os máximos e a ocupação |
+
+Enquanto o espectro varre, o T-Deck **não recebe nem emite**: as mensagens
+que escrever, e as da app do telemóvel, esperam na fila. Ao sair do separador,
+travar o T-Deck ou o ecrã apagar, o rádio volta à rede sozinho (na barra de cima
+aparece `ESP` enquanto varre).
 
 ## Juntar canais sem escrever chaves
 

@@ -59,7 +59,7 @@ a salta.
 | clique no trackball | abrir, confirmar |
 | Enter | enviar ou confirmar |
 | Backspace | apagar; com o campo vazio, volta atrás |
-| algarismos `1`…`9` | saltar para um separador (fora dos campos de texto) |
+| algarismos `1`…`9` e `0` | saltar para um separador (fora dos campos de texto); o `0` é o 10.º (a Configuração no M-Powered e no MeshCore), menos no mapa, onde é o zoom automático |
 | clique enquanto escreve | acentos: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
 
 **Ecrã tátil** (pode desligar-se em *Configuração › Sistema*):

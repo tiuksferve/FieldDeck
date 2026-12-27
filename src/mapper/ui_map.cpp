@@ -7,6 +7,7 @@
 #include "hw/sound.h"
 #include "mapper/map_config.h"
 #include "ui/kit.h"
+#include "ui/specview.h"
 
 namespace ui {
 
@@ -36,13 +37,6 @@ static float mapKmPerPx = 0;
 static int listSel = 0, listTop = 0;
 static int cfgSel = 1, cfgTop = 0;
 static bool confirmClear = false;
-// espectro
-static spec::Span spans[2];
-static int nSpans = 0, spanIdx = 0;
-static int specCursor = 0;
-static bool specRunning = false;
-static bool specSound = false;
-static uint32_t lastTick = 0;
 
 static uint16_t netColor(uint8_t n) { return n == cov::NET_MC ? C_BLUE : C_ACCENT; }
 static uint16_t netColorD(uint8_t n) { return n == cov::NET_MC ? C_BLUE_D : C_ACCENT_D; }
@@ -97,7 +91,7 @@ static void drawTopBar() {
   tb.tabs = T_COUNT;
   const uint8_t a = D.eng->active();
   if (!D.radioOk()) tb.alert = "LoRa!";
-  else if (specRunning) {
+  else if (specRunning()) {
     tb.alert = "ESP";
     tb.alertColor = C_GOLD;
   }
@@ -474,293 +468,25 @@ static void handleList(const InputEvent& ev) {
   }
 }
 
-// ── Espectro ────────────────────────────────────────────────────────────────
-static constexpr float DB_TOP = -50, DB_BOT = -130;  // escala do gráfico
-static constexpr int GX = 30, GW = W - GX - 4;
-static constexpr int GY = TOP + 22, GH = 62;
-static constexpr int WY = GY + GH + 4, WH = BOTTOM - 13 - WY;
-
-static int binX(int b) { return GX + b * GW / D.spectrum->span().bins; }
-static int binW(int b) { return binX(b + 1) - binX(b); }
-static int dbY(float db, int y0, int h) {
-  float t = (DB_TOP - db) / (DB_TOP - DB_BOT);
-  t = t < 0 ? 0 : t > 1 ? 1 : t;
-  return y0 + int(t * (h - 1));
+// ── Espectro (ui/specview.h) ────────────────────────────────────────────────
+static SpecDeps specDeps() {
+  SpecDeps d;
+  d.sp = D.spectrum;
+  d.scan = D.scan;
+  d.nMarks = 2;
+  for (uint8_t net = 0; net < 2; net++) {
+    d.marks[net].mhz = D.netFreq(net);
+    d.marks[net].color = netColor(net);
+    d.marks[net].label = cov::netShort(net);
+    d.marks[net].key = net == cov::NET_MT ? 'm' : 'c';
+  }
+  d.paused1 = L("Enquanto varre, as redes M-Powered", "While sweeping, M-Powered and");
+  d.paused2 = L("e MeshCore ficam paradas.", "MeshCore are paused.");
+  d.keysHint = L("M C|redes", "M C|nets");
+  return d;
 }
-static int mhzX(float mhz) {
-  const spec::Span& sp = D.spectrum->span();
-  return GX + int((mhz - sp.startMHz + sp.stepMHz / 2) / (sp.stepMHz * sp.bins) * GW);
-}
-// cascata: fundo azul-escuro → azul → ciano → amarelo → vermelho
-static uint16_t heat(float above) {
-  static const uint8_t st[][3] = {{8, 12, 30}, {20, 50, 140}, {30, 170, 220}, {245, 210, 60}, {255, 70, 50}};
-  float t = above / 36.0f;
-  t = t < 0 ? 0 : t > 0.999f ? 0.999f : t;
-  const float k = t * 4;
-  const int i = int(k);
-  const float f = k - i;
-  auto mix = [&](int c) { return uint8_t(st[i][c] + (st[i + 1][c] - st[i][c]) * f); };
-  return rgb(mix(0), mix(1), mix(2));
-}
-
-static void fmtMHz(float mhz, char* out, size_t cap) {
-  snprintf(out, cap, "%.3f", mhz);
-  for (char* p = out; *p; p++)
-    if (*p == '.') *p = ',';
-}
-
-// As faixas dependem das frequências das redes: na primeira vez que se usam.
-static void specInit() {
-  if (nSpans) return;
-  nSpans = spec::spansFor(D.netFreq(cov::NET_MT), D.netFreq(cov::NET_MC), spans, 2);
-  D.spectrum->configure(spans[0]);
-  const int b = D.spectrum->binOf(D.netFreq(cov::NET_MT));
-  specCursor = b >= 0 ? b : spans[0].bins / 2;
-}
-
-static bool specStart() {
-  specRunning = D.scan(true);
-  if (!specRunning) toast(L("O r\xC3\xA1" "dio n\xC3\xA3o responde", "Radio not responding"));
-  return specRunning;
-}
-static void specStop() {
-  if (!specRunning) return;
-  D.scan(false);
-  specRunning = false;
-}
-
-static void setSpan(int idx) {
-  spec::Spectrum& sp = *D.spectrum;
-  const float f = sp.freqOf(specCursor);
-  spanIdx = idx;
-  const bool fixed = sp.fixed;
-  const float fixedMHz = sp.fixedMHz;
-  sp.configure(spans[idx]);
-  sp.fixed = fixed;
-  sp.fixedMHz = fixedMHz;
-  const int b = sp.binOf(f);
-  specCursor = b >= 0 ? b : sp.span().bins / 2;
-  if (specRunning) specStart();  // filtro novo
-}
-
-static void markers(int y0, int h, bool labels) {
-  for (uint8_t net = 0; net < cov::NET_COUNT; net++) {
-    const float f = D.netFreq(net);
-    if (D.spectrum->binOf(f) < 0) continue;
-    const int x = mhzX(f);
-    for (int y = y0; y < y0 + h; y += 4) cv.drawFastVLine(x, y, 2, netColor(net));
-    // MT à esquerda da linha, MC à direita: estão a 93 kHz uma da outra
-    if (labels) {
-      int bx = net == cov::NET_MT ? x - 23 : x + 2;
-      if (bx > GX + GW - 21) bx = GX + GW - 21;
-      if (bx < GX) bx = GX;
-      badge(bx, y0 + (net == cov::NET_MT ? 14 : 28), cov::netShort(net), netColor(net), 21, 12, C_BG, F_SMALLB);
-    }
-  }
-}
-
-static void drawSweep() {
-  spec::Spectrum& sp = *D.spectrum;
-  const int bins = sp.span().bins;
-  const float nf = sp.sweeps ? sp.noiseFloor() : -125;
-  // sub-bandas da UE
-  if (spec::isEu(sp.span().startMHz) || spec::isEu(sp.span().endMHz())) {
-    const spec::SubBand* sb;
-    const int n = spec::euSubBands(&sb);
-    for (int i = 0; i < n; i++) {
-      int x0 = mhzX(sb[i].lo), x1 = mhzX(sb[i].hi);
-      if (x1 < GX || x0 > GX + GW) continue;
-      x0 = x0 < GX ? GX : x0;
-      x1 = x1 > GX + GW ? GX + GW : x1;
-      cv.fillRect(x0, GY, x1 - x0, GH, C_PANEL);
-      txt((x0 + x1) / 2, GY + 6, sb[i].label, C_FAINT, F_SMALL, textdatum_t::middle_center);
-    }
-  }
-  // grelha dBm
-  for (int db = -60; db >= -120; db -= 20) {
-    const int y = dbY(float(db), GY, GH);
-    for (int x = GX; x < GX + GW; x += 3) cv.drawPixel(x, y, C_LINE);
-    char b[8];
-    snprintf(b, sizeof(b), "%d", db);
-    txt(GX - 3, y, b, C_FAINT, F_SMALL, textdatum_t::middle_right);
-  }
-  cv.drawRect(GX - 1, GY - 1, GW + 2, GH + 2, C_LINE);
-  if (sp.sweeps) {
-    for (int b = 0; b < bins; b++) {  // barras do último varrimento
-      const int x = binX(b), w = binW(b) > 1 ? binW(b) - 1 : 1;
-      const int y = dbY(sp.cur[b], GY, GH);
-      cv.fillRect(x, y, w, GY + GH - y, sp.cur[b] - nf > 6 ? C_ACCENT : C_ACCENT_D);
-    }
-    for (int b = 0; b + 1 < bins; b++) {  // máximos e fundo
-      const int x0 = binX(b) + binW(b) / 2, x1 = binX(b + 1) + binW(b + 1) / 2;
-      cv.drawLine(x0, dbY(sp.peak[b], GY, GH), x1, dbY(sp.peak[b + 1], GY, GH), C_GOLD);
-      cv.drawLine(x0, dbY(sp.floor_[b], GY, GH), x1, dbY(sp.floor_[b + 1], GY, GH), C_DIM);
-    }
-  }
-  markers(GY, GH, true);
-  // cascata
-  cv.fillRect(GX, WY, GW, WH, rgb(8, 12, 30));
-  const int rows = sp.rowsFilled < WH ? sp.rowsFilled : WH;
-  for (int r = 0; r < rows; r++) {
-    const int8_t* row = sp.row(r);
-    for (int b = 0; b < bins; b++) cv.drawFastHLine(binX(b), WY + r, binW(b), heat(row[b] - nf));
-  }
-  markers(WY, WH, false);
-  // cursor
-  const int cx = binX(specCursor) + binW(specCursor) / 2;
-  cv.drawFastVLine(cx, GY, GH, C_TEXT);
-  cv.drawFastVLine(cx, WY, WH, C_TEXT);
-  cv.fillTriangle(cx - 4, WY - 4, cx + 4, WY - 4, cx, WY, C_TEXT);
-  // eixo das frequências
-  char a[16], b[16], c[16];
-  fmtMHz(sp.span().startMHz, a, sizeof(a));
-  fmtMHz((sp.span().startMHz + sp.span().endMHz()) / 2, b, sizeof(b));
-  fmtMHz(sp.span().endMHz(), c, sizeof(c));
-  txt(GX, BOTTOM - 6, a, C_FAINT, F_SMALL, textdatum_t::middle_left);
-  txt(GX + GW / 2, BOTTOM - 6, b, C_FAINT, F_SMALL, textdatum_t::middle_center);
-  txt(GX + GW, BOTTOM - 6, c, C_FAINT, F_SMALL, textdatum_t::middle_right);
-  // toque: escolher a frequência (24 zonas; o mesmo sítio outra vez = →)
-  const int Z = 24;
-  for (int z = 0; z < Z; z++) {
-    const int b0 = z * bins / Z, b1 = (z + 1) * bins / Z;
-    hitAdd(binX(b0), GY, binX(b1) - binX(b0), WY + WH - GY, HK_ROW, (b0 + b1) / 2, &specCursor, HF_CYCLE);
-  }
-}
-
-static void drawFixed() {
-  spec::Spectrum& sp = *D.spectrum;
-  char buf[48];
-  const int y0 = TOP + 22, h = BOTTOM - 14 - y0;
-  if (sp.histN) {
-    snprintf(buf, sizeof(buf), "%.1f", sp.fixedLast);
-    const float above = sp.fixedLast - sp.fixedFloor;
-    txt(GX + 4, y0 + 18, buf, above > 6 ? C_ACCENT : C_TEXT, F_TITLE, textdatum_t::middle_left);
-    const int w = txtW(buf, F_TITLE);
-    txt(GX + 8 + w, y0 + 22, "dBm", C_DIM, F_SMALL, textdatum_t::middle_left);
-    snprintf(buf, sizeof(buf), "%s %+.1f dB", L("acima do fundo", "above floor"), above);
-    txt(GX + GW, y0 + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
-    snprintf(buf, sizeof(buf), "%s %.1f \xC2\xB7 %s %.1f", L("m\xC3\xA1x", "max"), sp.fixedMax, L("fundo", "floor"), sp.fixedFloor);
-    txt(GX + GW, y0 + 24, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
-  }
-  const int gy = y0 + 38, gh = h - 38;
-  for (int db = -60; db >= -120; db -= 20) {
-    const int y = dbY(float(db), gy, gh);
-    for (int x = GX; x < GX + GW; x += 3) cv.drawPixel(x, y, C_LINE);
-    snprintf(buf, sizeof(buf), "%d", db);
-    txt(GX - 3, y, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
-  }
-  cv.drawRect(GX - 1, gy - 1, GW + 2, gh + 2, C_LINE);
-  const int n = sp.histN < GW ? sp.histN : GW;
-  if (n) cv.drawFastHLine(GX, dbY(sp.fixedFloor, gy, gh), GW, C_DIM);
-  for (int i = 0; i + 1 < n; i++) {  // o mais recente à direita
-    const int x = GX + GW - 1 - i;
-    const float v = sp.histAt(i);
-    const int y = dbY(v, gy, gh);
-    cv.drawFastVLine(x, y, gy + gh - y, v - sp.fixedFloor > 6 ? C_ACCENT_D : C_PANEL2);
-    cv.drawLine(x, y, x - 1, dbY(sp.histAt(i + 1), gy, gh), v - sp.fixedFloor > 6 ? C_ACCENT : C_DIM);
-  }
-  txt(GX, BOTTOM - 6, L("\xE2\x86\x90 12 s", "\xE2\x86\x90 12 s"), C_FAINT, F_SMALL, textdatum_t::middle_left);
-  snprintf(buf, sizeof(buf), "%s: %s", L("som", "sound"), specSound ? L("ligado", "on") : L("desligado", "off"));
-  txt(GX + GW, BOTTOM - 6, buf, specSound ? C_GOLD : C_FAINT, F_SMALL, textdatum_t::middle_right);
-  hitAdd(GX, gy, GW, gh, HK_KEY, 's');
-}
-
-static void drawSpectrum() {
-  specInit();
-  spec::Spectrum& sp = *D.spectrum;
-  char buf[64], f[16];
-  // linha de cima: frequência do cursor, valores, estado
-  const float mhz = sp.fixed ? sp.fixedMHz : sp.freqOf(specCursor);
-  fmtMHz(mhz, f, sizeof(f));
-  snprintf(buf, sizeof(buf), "%s MHz", f);
-  txt(6, TOP + 10, buf, C_TEXT, F_BOLD, textdatum_t::middle_left);
-  int x = 8 + txtW(buf, F_BOLD);
-  if (!sp.fixed && sp.sweeps) {
-    snprintf(buf, sizeof(buf), "%.0f \xC2\xB7 %s %.0f \xC2\xB7 %s %.0f dBm", sp.cur[specCursor], L("m\xC3\xA1x", "max"),
-             sp.peak[specCursor], L("fundo", "floor"), sp.noiseFloor());
-    txt(x + 4, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
-  }
-  const char* st = specRunning ? (sp.fixed ? L("FIXO", "FIXED") : L("A VARRER", "SWEEP")) : L("PARADO", "STOPPED");
-  badge(W - 6 - 62, TOP + 3, st, specRunning ? C_GOLD : C_FAINT, 62, 15, C_BG, F_SMALLB);
-  hitAdd(W - 70, TOP, 70, 20, HK_KEY, '\r');
-
-  if (sp.fixed) drawFixed();
-  else drawSweep();
-
-  if (!specRunning && !sp.sweeps && !sp.histN) {
-    const int cw = 250, ch = 62, cx = (W - cw) / 2, cy = GY + 30;
-    cv.fillRoundRect(cx, cy, cw, ch, 8, C_PANEL);
-    cv.drawRoundRect(cx, cy, cw, ch, 8, C_LINE);
-    txt(W / 2, cy + 16, L("OK para varrer a banda", "OK to sweep the band"), C_TEXT, F_BOLD, textdatum_t::middle_center);
-    txt(W / 2, cy + 36, L("Enquanto varre, as redes M-Powered", "While sweeping, M-Powered and"), C_DIM, F_SMALL,
-        textdatum_t::middle_center);
-    txt(W / 2, cy + 49, L("e MeshCore ficam paradas.", "MeshCore are paused."), C_DIM, F_SMALL, textdatum_t::middle_center);
-  }
-  if (sp.fixed)
-    drawHint(L("\xE2\x86\x90\xE2\x86\x92|sintonizar;F|varrer;S|som;X|limpar",
-               "\xE2\x86\x90\xE2\x86\x92|tune;F|sweep;S|sound;X|clear"));
-  else
-    drawHint(L("OK|varrer;\xE2\x86\x91\xE2\x86\x93|faixa;F|fixo;M C|redes;X|limpar",
-               "OK|sweep;\xE2\x86\x91\xE2\x86\x93|span;F|fixed;M C|nets;X|clear"));
-}
-
-static void handleSpectrum(const InputEvent& ev) {
-  specInit();
-  spec::Spectrum& sp = *D.spectrum;
-  const int bins = sp.span().bins;
-  auto moveCursor = [&](int d) {
-    specCursor = (specCursor + d + bins) % bins;
-    if (sp.fixed) {
-      sp.fixedMHz = sp.freqOf(specCursor);
-      sp.fixedReset();
-    }
-  };
-  if (ev.kind == IN_CLICK || (ev.kind == IN_KEY && (ev.key == '\r' || ev.key == ' '))) {
-    if (specRunning) specStop();
-    else specStart();
-    return;
-  }
-  if (ev.kind == IN_LEFT) { moveCursor(-1); return; }
-  if (ev.kind == IN_RIGHT) { moveCursor(1); return; }
-  if (ev.kind == IN_UP || ev.kind == IN_DOWN) {
-    if (nSpans > 1) setSpan((spanIdx + 1) % nSpans);
-    return;
-  }
-  if (ev.kind != IN_KEY) return;
-  switch (ev.key) {
-    case 'f': case 'F':
-      sp.fixed = !sp.fixed;
-      sp.fixedMHz = sp.freqOf(specCursor);
-      sp.fixedReset();
-      if (!specRunning) specStart();
-      break;
-    case 'x': case 'X':
-      sp.resetPeaks();
-      sp.fixedReset();
-      break;
-    case 's': case 'S':
-      specSound = !specSound;
-      break;
-    case 'm': case 'M':
-    case 'c': case 'C': {
-      const int b = sp.binOf(D.netFreq(ev.key == 'm' || ev.key == 'M' ? cov::NET_MT : cov::NET_MC));
-      if (b >= 0) moveCursor(b - specCursor);
-      break;
-    }
-    default: break;
-  }
-}
-
-// Modo fixo com som: tiques mais rápidos quanto mais forte o sinal.
-static void spectrumSound(uint32_t now) {
-  const spec::Spectrum& sp = *D.spectrum;
-  if (!specRunning || !sp.fixed || !specSound || !sp.histN) return;
-  const uint32_t iv = spec::tickIntervalMs(sp.fixedLast - sp.fixedFloor);
-  if (iv && now - lastTick >= iv) {
-    lastTick = now;
-    sound::play(sound::TONE_OK);
-  }
-}
+static void drawSpectrum() { drawSpectrumView(specDeps()); }
+static void handleSpectrum(const InputEvent& ev) { handleSpectrumView(specDeps(), ev); }
 
 // ── Configuração ────────────────────────────────────────────────────────────
 enum CfgField {
@@ -1020,9 +746,8 @@ void loop() {
     lockNow();  // o repouso também trava
   }
   if (touchTick(touchHooks, now)) dirty = true;
-  if (tab != T_SPECTRUM) specStop();  // fora do separador, o rádio volta às redes
-  spectrumSound(now);
-  if (specRunning) dirty = true;  // a cascata anda sozinha
+  if (tab != T_SPECTRUM) specStop(specDeps());  // fora do separador, o rádio volta às redes
+  if (spectrumTick(specDeps(), now)) dirty = true;  // a cascata anda sozinha
   if (D.store->version() != lastStoreVersion) { lastStoreVersion = D.store->version(); dirty = true; }
   if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
   if (locked && screenOn && now - lockedWakeMs > 8000) {  // espreitar travado: 8 s e apaga

@@ -37,6 +37,7 @@
 #include "mesh/pki.h"
 #include "mesh/router.h"
 #include "ui/ui.h"
+#include "app/spectrum.h"
 
 // Textos do arranque e avisos no idioma das definições.
 #define TR(pt, en) (config::get().lang ? (en) : (pt))
@@ -134,6 +135,16 @@ static void applyConfig() {
   gps::setEnabled(config::get().gpsEnabled);
   if (!g_radio.reconfigure(loraParams()))
     ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
+}
+
+// ── espectro: enquanto varre, a rede não ouve nem emite (fica na fila) ──────
+static spec::Spectrum g_spec;
+static float measureRssi(float mhz) { return g_radio.rssiAt(mhz); }
+static bool scanSet(bool on) {
+  if (on && g_radio.scanBegin(g_spec.span().bwKHz)) return true;
+  if (g_radio.scanning() && !g_radio.reconfigure(loraParams()))
+    ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
+  return false;
 }
 
 // ── persistência: nós e mensagens no cartão (sobrevivem a reinícios) ──────
@@ -498,6 +509,8 @@ void setup() {
   ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd,
                 radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled,
                 newKeys, exportKeys, importKey};
+  deps.spectrum = &g_spec;
+  deps.scan = scanSet;
   ui::begin(deps);
   ui::splash(TR("Defini\xC3\xA7\xC3\xB5" "es carregadas", "Settings loaded"));
   ui::splashWait(400);
@@ -554,7 +567,8 @@ void setup() {
 
 void loop() {
   serialConsole();
-  g_radio.poll(onRadioPacket, mesh::HEADER_LEN);
+  if (g_radio.scanning()) g_spec.tick(measureRssi, 12, millis());  // ~12 frequências por volta
+  else g_radio.poll(onRadioPacket, mesh::HEADER_LEN);
   gps::poll();
   InputEvent ev;
   for (int i = 0; i < 4 && input::next(ev); i++) ui::handle(ev);

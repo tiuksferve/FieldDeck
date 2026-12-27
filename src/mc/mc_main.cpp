@@ -29,6 +29,7 @@
 #include "hw/sound.h"
 #include "hw/radio.h"
 #include "hw/rxpump.h"
+#include "app/spectrum.h"
 #include "hw/storage.h"
 #include "hw/touch.h"
 #include "mc/mc_companion.h"
@@ -277,6 +278,16 @@ static bool rebootToLauncher() {
   return true;
 }
 
+// ── espectro: enquanto varre, a rede não ouve nem emite (fica na fila) ──────
+static spec::Spectrum g_spec;
+static float measureRssi(float mhz) { return g_radio.rssiAt(mhz); }
+static bool scanSet(bool on) {
+  if (on && g_radio.scanBegin(g_spec.span().bwKHz)) return true;
+  if (g_radio.scanning() && !g_radio.reconfigure(loraParams()))
+    ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
+  return false;
+}
+
 static bool radioOk() { return g_radio.ok(); }
 static bool sdOk() { return storage::ok(); }
 
@@ -469,6 +480,8 @@ void setup() {
     s.maxDelayMs = g_radio.maxReadDelayMs();
     s.loopMaxMs = g_loopMaxPrev > g_loopMax ? g_loopMaxPrev : g_loopMax;
   };
+  deps.spectrum = &g_spec;
+  deps.scan = scanSet;
   ui::begin(deps);
   ui::splash(TR("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")", "Settings loaded (" MD_NVS_NS ")"));
 
@@ -545,7 +558,10 @@ void loop() {
     input::noteActivity();
     ui::touch(tr.n, tr.x, tr.y);
   }
-  g_node->loop();
+  // A varrer o espectro, o Dispatcher fica parado: os envios esperam na fila
+  // (emitir com o rádio noutra frequência falharia e perdia-se o pacote).
+  if (g_radio.scanning()) g_spec.tick(measureRssi, 12, millis());
+  else g_node->loop();
   bleLoop();
 
   // posição para os adverts

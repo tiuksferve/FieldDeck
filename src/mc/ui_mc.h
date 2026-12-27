@@ -5,6 +5,7 @@
 
 #include "hw/input.h"
 #include "mc/mc_node.h"
+#include "app/spectrum.h"
 
 namespace ui {
 
@@ -35,6 +36,9 @@ struct McDeps {
   bool (*touchEnabled)();
   void (*setTouch)(bool on);
   void (*radioStats)(RadioStats& out);  // nullptr = sem dados
+  // espectro: os dados e ligar/desligar o varrimento (a rede pára e volta)
+  spec::Spectrum* spectrum = nullptr;
+  bool (*scan)(bool on) = nullptr;
 };
 
 void begin(const McDeps& deps);

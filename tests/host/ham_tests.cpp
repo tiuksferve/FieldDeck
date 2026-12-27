@@ -24,6 +24,7 @@
 #include "ham/sat.h"
 #include "ham/satdb.h"
 #include "ham/solar.h"
+#include "hw/chunked.h"
 
 static int g_ok = 0, g_fail = 0;
 static void check(bool ok, const char* what) {
@@ -387,6 +388,28 @@ static void testRepeaters() {
   rpt::Repeater r[4];
   const int n = rpt::parseRepJson(json, strlen(json), r, 4);
   check(n == 2, "JSON: 2 repetidores (o vazio fica de fora)");
+  {  // resposta em blocos (Transfer-Encoding: chunked), como a do repetidores.rep.pt
+    const std::string body(json);
+    std::string ch;
+    char hdr[16];
+    for (size_t i = 0; i < body.size(); i += 97) {
+      const size_t k = body.size() - i < 97 ? body.size() - i : 97;
+      snprintf(hdr, sizeof(hdr), "%zx\r\n", k);
+      ch += hdr;
+      ch += body.substr(i, k);
+      ch += "\r\n";
+    }
+    ch += "0\r\n\r\n";
+    std::vector<char> b(ch.begin(), ch.end());
+    b.push_back(0);
+    rpt::Repeater rc[4];
+    check(rpt::parseRepJson(b.data(), ch.size(), rc, 4) == 0, "chunked: sem desfazer, o JSON parte-se");
+    const size_t m = http::dechunk(b.data(), ch.size());
+    check(m == body.size() && !memcmp(b.data(), body.data(), m) && b[m] == 0, "chunked: os blocos juntam-se");
+    check(rpt::parseRepJson(b.data(), m, rc, 4) == 2, "chunked: depois de desfazer, 2 repetidores");
+    char cut[] = "5;ext=1\r\nabcde\r\n4\r\nfg";  // extensão e último bloco cortado
+    check(http::dechunk(cut, strlen(cut)) == 7 && !strcmp(cut, "abcdefg"), "chunked: extensões e bloco cortado");
+  }
   check(!strcmp(r[0].call, "CQ0VLX") && near(r[0].outMHz, 145.6, 1e-4) && near(r[0].offset(), -0.6, 1e-4) &&
             near(r[0].pl, 74.4f, 1e-3) && r[0].modes == rpt::M_FM && r[0].onAir && !r[0].emergency &&
             !strcmp(r[0].site, "Serra de Sintra  Peninha") && !strcmp(r[0].updated, "2025-11-28"),

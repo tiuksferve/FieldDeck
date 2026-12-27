@@ -299,6 +299,17 @@ int main() {
   for (size_t i = 0; i < A->logCount(); i++)
     if (A->logAt(i).type == PAYLOAD_TYPE_ADVERT && strcmp(A->logAt(i).summary, "Rui Heltec (chat)") == 0) sawAdvert = true;
   CHECK(sawAdvert);
+  // Diretas no sniffer: as nossas decifradas dizem de quem; as outras ficam "entre outros".
+  bool sawOurs = false;
+  for (size_t i = 0; i < A->logCount(); i++)
+    if (A->logAt(i).type == PAYLOAD_TYPE_TXT_MSG && !A->logAt(i).tx &&
+        (strstr(A->logAt(i).summary, "DM de") || strstr(A->logAt(i).summary, "para n\xC3\xB3s, de ")))
+      sawOurs = true;
+  CHECK(sawOurs);
+  bool sawOthers = false;
+  for (size_t i = 0; i < C->node->logCount(); i++)
+    if (C->node->logAt(i).type == PAYLOAD_TYPE_TXT_MSG && strstr(C->node->logAt(i).summary, "entre outros")) sawOthers = true;
+  CHECK(sawOthers);
 
   // ── persistência: mensagens e estatísticas dos contactos sobrevivem ──
   {

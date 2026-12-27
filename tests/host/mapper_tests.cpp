@@ -25,7 +25,7 @@
 #include "mapper/engine.h"
 #include "mapper/net_mc.h"
 #include "mapper/net_mt.h"
-#include "mapper/spectrum.h"
+#include "app/spectrum.h"
 #include "mesh/router.h"
 
 uint32_t g_simMs = 1000;
@@ -263,6 +263,27 @@ int main() {
     CHECK(s.fixedMax == -85 && s.fixedFloor < -118);
     CHECK(spec::tickIntervalMs(1) == 0 && spec::tickIntervalMs(3) == 1000 && spec::tickIntervalMs(40) == 100);
     CHECK(spec::tickIntervalMs(15) < spec::tickIntervalMs(10));
+    // indicadores do canal: 869,525 MHz a 250 kHz = bins 64…66 (869,4 … 869,6)
+    s.fixed = false;
+    s.configure(eu);
+    for (int i = 0; i < 60; i++) s.step(fakeRssi, 12);
+    int b0, b1;
+    CHECK(spec::channelBins(s, 869.525f, 250, b0, b1) && b0 == 64 && b1 == 66);
+    CHECK(spec::channelBins(s, 869.618f, 62.5f, b0, b1) && b0 == 66 && b1 == 66);
+    CHECK(!spec::channelBins(s, 900.0f, 250, b0, b1));
+    CHECK(fabsf(spec::channelFloor(s, 869.525f, 250) + 122) < 2);
+    CHECK(spec::strongestOutside(s, 869.525f, 250) == 22);
+    CHECK(spec::strongestOutside(s, 865.2f, 125) != 22);
+    CHECK(spec::snrLimitDb(7) == -7.5f && spec::snrLimitDb(11) == -17.5f && spec::snrLimitDb(12) == -20.0f);
+    CHECK(fabsf(spec::minSignalDbm(-120, 125, 250, 11) - (-120 + 3.01f - 17.5f)) < 0.05f);
+    CHECK(spec::subBandOf(869.525f) && !strcmp(spec::subBandOf(869.525f)->label, "10%"));
+    CHECK(spec::subBandOf(868.1f) && !spec::subBandOf(867.0f));
+    spec::Occupancy oc;
+    CHECK(oc.pct() == -1);
+    for (int i = 0; i < 100; i++) oc.add(i % 4 == 0);
+    CHECK(oc.pct() == 25);
+    for (int i = 0; i < 200; i++) oc.add(false);
+    CHECK(oc.pct() == 0 && oc.n == spec::Occupancy::N);
   }
 
   // ── as duas redes ──

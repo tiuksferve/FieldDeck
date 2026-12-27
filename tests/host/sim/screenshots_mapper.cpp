@@ -27,7 +27,7 @@
 #include "hw/storage.h"
 #include "mapper/net_mc.h"
 #include "mapper/net_mt.h"
-#include "mapper/spectrum.h"
+#include "app/spectrum.h"
 #include "mesh/router.h"
 #include "ui/display.h"
 
@@ -422,16 +422,16 @@ int main() {
   key('\r');
   check(engine.paused() && g_scanning, "OK p\xC3\xB5" "e a varrer e p\xC3\xA1ra as redes");
   for (int i = 0; i < 30; i++) draw();
-  ui::specCursor = g_spec.binOf(869.525f);
+  ui::svCursor = g_spec.binOf(869.525f);
   shot("espectro");
   check(g_spec.sweeps > 100, "varrimentos feitos");
   check(g_spec.strongest() >= 0 && g_spec.peak[g_spec.binOf(869.525f)] > -90, "o pacote LongFast ficou nos m\xC3\xA1ximos");
   check(fabsf(g_spec.noiseFloor() + 122.5f) < 2, "ru\xC3\xAD" "do de fundo perto de -122 dBm");
   press(IN_DOWN);
-  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f && fabsf(g_spec.freqOf(ui::specCursor) - 869.5f) < 0.001f,
+  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f && fabsf(g_spec.freqOf(ui::svCursor) - 869.5f) < 0.001f,
         "faixa de pormenor, cursor no mesmo s\xC3\xADtio");
   key('m');
-  check(g_spec.binOf(869.525f) == ui::specCursor, "M p\xC3\xB5" "e o cursor na frequ\xC3\xAAncia Meshtastic");
+  check(g_spec.binOf(869.525f) == ui::svCursor, "M p\xC3\xB5" "e o cursor na frequ\xC3\xAAncia Meshtastic");
   for (int i = 0; i < 30; i++) draw();
   shot("espectro-pormenor");
   key('f');

@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "hw/chunked.h"
 #include "hw/clock.h"
 
 namespace net {
@@ -79,6 +80,11 @@ long get(const char* url, char* buf, size_t cap, char* err, size_t errCap, const
   http.setUserAgent(UA);
   http.setTimeout(15000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  // HTTP/1.0: o servidor não pode responder em blocos ("chunked"), que o
+  // stream do HTTPClient entrega por desfazer (repetidores.rep.pt fá-lo).
+  http.useHTTP10(true);
+  static const char* keys[] = {"Transfer-Encoding"};
+  http.collectHeaders(keys, 1);
   if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(err, errCap, "URL inv\xC3\xA1lido"); return -1; }
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
@@ -93,7 +99,9 @@ long get(const char* url, char* buf, size_t cap, char* err, size_t errCap, const
   long total = http.getSize();  // -1 = sem tamanho (chunked)
   size_t n = 0;
   uint32_t last = millis();
-  while (http.connected() && (total < 0 || long(n) < total) && n + 1 < cap) {
+  // Lê até ao fim (o servidor fecha) ou ao tamanho dito; o que já chegou ao
+  // buffer da ligação conta mesmo depois de ela fechar.
+  while ((http.connected() || s->available()) && (total < 0 || long(n) < total) && n + 1 < cap) {
     const size_t avail = s->available();
     if (avail) {
       const size_t want = avail < cap - 1 - n ? avail : cap - 1 - n;
@@ -105,7 +113,9 @@ long get(const char* url, char* buf, size_t cap, char* err, size_t errCap, const
     }
   }
   buf[n] = 0;
+  const bool chunked = http.header("Transfer-Encoding").indexOf("chunked") >= 0;
   http.end();
+  if (chunked) n = http::dechunk(buf, n);
   if (n + 1 >= cap && (total < 0 || long(n) < total)) { setErr(err, errCap, "resposta grande demais"); return -1; }
   if (total > 0 && long(n) < total) { setErr(err, errCap, "liga\xC3\xA7\xC3\xA3o interrompida"); return -1; }
   return long(n);

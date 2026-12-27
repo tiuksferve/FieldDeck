@@ -5,7 +5,7 @@
 
 #include "hw/input.h"
 #include "mapper/engine.h"
-#include "mapper/spectrum.h"
+#include "app/spectrum.h"
 
 namespace ui {
 

@@ -29,6 +29,8 @@
 #include "ui/display.h"
 #include "hw/sound.h"
 #include "ui/ui.h"
+#include "app/spectrum.h"
+#include "fake_spectrum.h"
 
 // Linhas do arranque nas capturas em inglês (FIELDDECK_LANG_EN=1).
 #define SL(pt, en) (getenv("FIELDDECK_LANG_EN") ? (en) : (pt))
@@ -335,9 +337,14 @@ struct SimRadio : RadioIface {
 };
 static SimRadio g_radio;
 
+static spec::Spectrum g_spec;
+static bool g_scanning = false;
+static float simRssi(float mhz) { return simBandRssi(mhz, g_simMs); }
+
 static void step(uint32_t ms) {
   for (uint32_t t = 0; t < ms; t += 50) {
     g_simMs += 50;
+    for (int k = 0; g_scanning && k < 5; k++) g_spec.tick(simRssi, 12, g_simMs - 40 + uint32_t(k) * 10);
     while (!g_pending.empty() && g_pending.front().atMs <= g_simMs) {
       Pending p = g_pending.front();
       g_pending.pop_front();
@@ -550,6 +557,8 @@ int main() {
   deps.bleState = [] { return g_bleState; };
   deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
   deps.touchEnabled = [] { return true; };
+  deps.spectrum = &g_spec;
+  deps.scan = [](bool on) { g_scanning = on; return on; };
   ui::begin(deps);
 
   // Arranque.
@@ -691,6 +700,28 @@ int main() {
   shot("automacoes");
   key('8');
   shot("sniffer");
+  // ── espectro: OK varre, a rede pára; sair do separador devolve o rádio ──
+  key('9');
+  shot("espectro-inicio");
+  check(!g_scanning, "entrar no Espectro n\xC3\xA3o p\xC3\xA1ra a rede");
+  key('\r');
+  check(g_scanning, "OK p\xC3\xB5" "e a varrer");
+  for (int i = 0; i < 12; i++) draw();
+  shot("espectro");
+  check(g_spec.sweeps > 50 && fabsf(g_spec.noiseFloor() + 122.5f) < 2, "varrimentos e ru\xC3\xAD" "do de fundo");
+  press(IN_DOWN);  // faixa de pormenor
+  key('c');
+  for (int i = 0; i < 12; i++) draw();
+  shot("espectro-pormenor");
+  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f, "faixa de pormenor");
+  key('f');
+  for (int i = 0; i < 12; i++) draw();
+  shot("espectro-fixo");
+  check(g_spec.fixed && fabsf(g_spec.fixedMHz - 869.525f) < 0.03f, "modo fixo no canal da rede");
+  key('f');
+  key('8');
+  draw();
+  check(!g_scanning, "sair do separador devolve o r\xC3\xA1" "dio \xC3\xA0 rede");
   // ── som: as mensagens da simulação tocaram (canal e diretas) ──
   check(g_tones[sound::TONE_DM] > 0, "som das diretas tocou");
   // Tirar o som ao LongFast com M na lista de conversas.
@@ -726,7 +757,10 @@ int main() {
   drag(160, 130, 100, 100);  // arrastar o mapa
   shot("toque-mapa-arrastado");
   tap(300, 170);  // "centrar"
-  key('9');
+  key('0');  // no mapa, 0 é o zoom automático: não muda de separador
+  check(ui::screenIsOn(), "0 no mapa");
+  key('1');
+  key('0');
   shot("configuracao");
   press(IN_DOWN, 14);
   shot("configuracao-canais");
@@ -742,7 +776,7 @@ int main() {
   const uint8_t vol0 = g_snd.volume;
   press(IN_RIGHT);  // sem OK: muda de separador, o volume fica
   check(g_snd.volume == vol0, "sem OK o trackball n\xC3\xA3o muda o volume");
-  key('9');
+  key('0');
   press(IN_CLICK);
   press(IN_LEFT);
   shot("configuracao-ajuste");
@@ -750,7 +784,7 @@ int main() {
   press(IN_CLICK);
   press(IN_RIGHT);
   check(g_snd.volume == vol0 - 1, "OK outra vez fecha o ajuste");
-  key('9');
+  key('0');
 
   // ── PKI: chave do T-Deck e de um contacto ──
   {

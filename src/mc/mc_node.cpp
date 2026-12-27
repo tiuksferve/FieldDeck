@@ -491,6 +491,32 @@ void Node::onSignedMessageRecv(const ContactInfo& contact, mesh::Packet* pkt, ui
   m.unread = !m.mine;
 }
 
+static void markDecoded(PacketLog* e, const char* who) {
+  if (e) snprintf(e->summary, sizeof(e->summary), TR("para n\xC3\xB3s, de %s", "for us, from %s"), who);
+}
+
+void Node::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data,
+                          size_t len) {
+  if (curRx_) {
+    const char* n = nameForHash(curRx_->src);
+    char hx[4];
+    snprintf(hx, sizeof(hx), "%02X", curRx_->src);
+    markDecoded(curRx_, n ? n : hx);
+  }
+  BaseChatMesh::onPeerDataRecv(packet, type, sender_idx, secret, data, len);  // os handlers podem pôr o conteúdo
+}
+
+bool Node::onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len,
+                          uint8_t extra_type, uint8_t* extra, uint8_t extra_len) {
+  if (curRx_) {
+    const char* n = nameForHash(curRx_->src);
+    char hx[4];
+    snprintf(hx, sizeof(hx), "%02X", curRx_->src);
+    markDecoded(curRx_, n ? n : hx);
+  }
+  return BaseChatMesh::onPeerPathRecv(packet, sender_idx, secret, path, path_len, extra_type, extra, extra_len);
+}
+
 void Node::onChannelMessageRecv(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t timestamp, const char* text) {
   const int idx = findChannelIdx(channel);
   if (idx < 0) return;
@@ -1006,6 +1032,23 @@ void Node::logRx(mesh::Packet* pkt, int len, float score) {
   fillAddresses(e, pkt);
   snprintf(e.summary, sizeof(e.summary), "%s", pkt->isRouteDirect() ? TR("rota direta", "direct route") : "");
   if (e.type == PAYLOAD_TYPE_GRP_TXT) noteGroupPacket(pkt);
+  // Diretas e pedidos: dizer para quem são. Se forem para nós e se decifrarem,
+  // onMessageRecv & cª trocam isto pelo conteúdo; se ficar "para nós", veio de
+  // alguém cuja chave pública não temos (falta o advert dele).
+  if ((e.type == PAYLOAD_TYPE_TXT_MSG || e.type == PAYLOAD_TYPE_REQ || e.type == PAYLOAD_TYPE_RESPONSE ||
+       e.type == PAYLOAD_TYPE_PATH) && pkt->payload_len >= 2) {
+    char a[12], b[12];
+    const char* from = nameForHash(e.src);
+    const char* to = nameForHash(e.dst);
+    snprintf(a, sizeof(a), "%02X", e.src);
+    snprintf(b, sizeof(b), "%02X", e.dst);
+    if (e.dst == self_id.pub_key[0])
+      snprintf(e.summary, sizeof(e.summary), TR("para n\xC3\xB3s, de %s (sem a chave dele)", "for us, from %s (no key for it)"),
+               from ? from : a);
+    else
+      snprintf(e.summary, sizeof(e.summary), TR("entre outros: %s \xE2\x86\x92 %s", "between others: %s \xE2\x86\x92 %s"),
+               from ? from : a, to ? to : b);
+  }
   if (e.type == PAYLOAD_TYPE_ADVERT && pkt->payload_len > PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) {
     const int off = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
     AdvertDataParser p(&pkt->payload[off], uint8_t(pkt->payload_len - off));

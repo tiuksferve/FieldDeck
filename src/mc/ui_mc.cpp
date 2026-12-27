@@ -5,8 +5,8 @@
 // mensagens diretas com caminho aprendido; canais por chave (público,
 // #hashtag ou privado); e sessões com palavra-passe nos repetidores e rooms.
 //
-// Separadores (trackball ← →, ou 1–8): Contactos · Mensagens · Mapa ·
-// Navegação · Repetidores · Métricas · Sniffer · Configuração.
+// Separadores (trackball ← →, ou 1–9 e 0): Contactos · Mensagens · Canais ·
+// Mapa · Navegação · Repetidores · Métricas · Sniffer · Espectro · Configuração.
 #include "app/etsi.h"
 #include <algorithm>
 #include <ctype.h>
@@ -18,6 +18,7 @@
 #include "mc/mc_config.h"
 #include "hw/sound.h"
 #include "ui/kit.h"
+#include "ui/specview.h"
 
 namespace ui {
 
@@ -27,11 +28,11 @@ using mc::Message;
 static McDeps D;
 #define NODE (*D.node)
 
-enum Tab : uint8_t { T_CONTACTS, T_MSGS, T_CHANNELS, T_MAP, T_NAV, T_REPEATERS, T_METRICS, T_SNIFFER, T_CONFIG, T_COUNT };
+enum Tab : uint8_t { T_CONTACTS, T_MSGS, T_CHANNELS, T_MAP, T_NAV, T_REPEATERS, T_METRICS, T_SNIFFER, T_SPECTRUM, T_CONFIG, T_COUNT };
 static const char* tabName(int t) {
   static const char* pt[] = {"Contactos", "Mensagens", "Canais", "Mapa", "Navega\xC3\xA7\xC3\xA3o",
-                             "Repetidores", "M\xC3\xA9tricas", "Sniffer", "Configura\xC3\xA7\xC3\xA3o"};
-  static const char* en[] = {"Contacts", "Messages", "Channels", "Map", "Navigation", "Repeaters", "Metrics", "Sniffer", "Settings"};
+                             "Repetidores", "M\xC3\xA9tricas", "Sniffer", "Espectro", "Configura\xC3\xA7\xC3\xA3o"};
+  static const char* en[] = {"Contacts", "Messages", "Channels", "Map", "Navigation", "Repeaters", "Metrics", "Sniffer", "Spectrum", "Settings"};
   return (langEn ? en : pt)[t];
 }
 
@@ -227,6 +228,25 @@ static void keyText(const ContactInfo& c, char* out, size_t cap) {
 
 static bool isServer(uint8_t t) { return t == ADV_TYPE_REPEATER || t == ADV_TYPE_ROOM; }
 
+// ── espectro (ui/specview.h) ────────────────────────────────────────────────
+static SpecDeps specDeps() {
+  const mc::Config& c = mc::config();
+  SpecDeps d;
+  d.sp = D.spectrum;
+  d.scan = D.scan;
+  d.nMarks = 1;
+  d.marks[0].mhz = c.freqMHz;
+  d.marks[0].bwKHz = c.bwKHz;
+  d.marks[0].color = C_MC;
+  d.marks[0].label = "MC";
+  d.marks[0].key = 'c';
+  d.sf = c.sf;
+  d.paused1 = L("Enquanto varre, o T-Deck n\xC3\xA3o recebe nem", "While sweeping, the T-Deck does not receive or");
+  d.paused2 = L("emite: as mensagens esperam na fila.", "transmit: messages wait in the queue.");
+  d.keysHint = L("C|canal", "C|channel");
+  return d;
+}
+
 // ── moldura ─────────────────────────────────────────────────────────────────
 static void drawTopBar() {
   TopBarInfo tb;
@@ -235,6 +255,7 @@ static void drawTopBar() {
   tb.tabs = T_COUNT;
   tb.unread = unsigned(NODE.unreadTotal());
   if (!D.radioOk()) tb.alert = "LoRa!";
+  else if (specRunning()) { tb.alert = "ESP"; tb.alertColor = C_GOLD; }
   tb.ble = D.bleState ? D.bleState() : 0;
   tb.back = (tab == T_CONTACTS && conDetail) || (tab == T_MSGS && inChat) || (tab == T_REPEATERS && rptDetail) ||
             (tab == T_SNIFFER && snifDetail) || (tab == T_CONFIG && editing) || (tab == T_CHANNELS && chSearching);
@@ -2241,6 +2262,7 @@ static bool textEntryActive() {
 
 static bool arrowsChangeValues() {
   if (editing) return true;
+  if (tab == T_SPECTRUM) return specRunning();  // a varrer, ← → sintoniza
   if (tab == T_CONFIG) {
     FieldView fv;
     cfgGet(cfgSel, fv);
@@ -2290,8 +2312,10 @@ void handle(const InputEvent& ev) {
     conDetail = snifDetail = false;
     return;
   }
-  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '1' && ev.key < '1' + T_COUNT) {
-    tab = Tab(ev.key - '1');
+  // Atalhos 1–9 e 0 (o 10.º); no mapa, 0 = zoom automático.
+  if (ev.kind == IN_KEY && !textEntryActive() && ev.key >= '0' && ev.key <= '9' &&
+      (ev.key == '0' ? 9 : ev.key - '1') < T_COUNT && !(ev.key == '0' && tab == T_MAP)) {
+    tab = Tab(ev.key == '0' ? 9 : ev.key - '1');
     adjusting = false;
     conDetail = snifDetail = false;
     return;
@@ -2305,6 +2329,7 @@ void handle(const InputEvent& ev) {
     case T_REPEATERS: handleRepeaters(ev); break;
     case T_METRICS: handleMetrics(ev); break;
     case T_SNIFFER: handleSniffer(ev); break;
+    case T_SPECTRUM: handleSpectrumView(specDeps(), ev); break;
     case T_CONFIG: handleConfig(ev); break;
     default: break;
   }
@@ -2424,6 +2449,9 @@ void loop() {
     if (tab != T_MSGS) dirty = true;
   }
   if (NODE.contactsVersion() != lastContactsVersion) { lastContactsVersion = NODE.contactsVersion(); dirty = true; }
+  // Fora do separador, travado ou apagado, o rádio volta à rede.
+  if (D.spectrum && (tab != T_SPECTRUM || locked || !screenOn)) specStop(specDeps());
+  if (D.spectrum && spectrumTick(specDeps(), now)) dirty = true;  // a cascata anda sozinha
   if (toastText[0] && now > toastUntil) { toastText[0] = 0; dirty = true; }
   if (locked && screenOn && now - lockedWakeMs > 8000) {  // espreitar travado: 8 s e apaga
     screenOn = false;
@@ -2453,6 +2481,7 @@ void loop() {
     case T_REPEATERS: drawRepeaters(); break;
     case T_METRICS: drawMetrics(); break;
     case T_SNIFFER: drawSniffer(); break;
+    case T_SPECTRUM: drawSpectrumView(specDeps()); break;
     case T_CONFIG: drawConfig(); break;
     default: break;
   }

@@ -29,9 +29,11 @@ class LoRaRadio {
   bool channelBusy();                             // cabeçalho LoRa a meio
   uint32_t airtimeMs(size_t len);
   // Espectro: fixa o filtro e mede o RSSI instantâneo (dBm) em qualquer
-  // frequência. Depois, reconfigure() devolve o rádio a uma rede.
+  // frequência. Depois, reconfigure() devolve o rádio a uma rede. Enquanto
+  // varre, não emite nem recebe (transmit() falha, channelBusy() fica true).
   bool scanBegin(float bwKHz);
   float rssiAt(float mhz);
+  bool scanning() const { return scanning_; }
   uint32_t rxCount() const { return rx_; }
   uint32_t crcErrors() const { return crc_; }
   // Tira o pacote que esteja à espera no rádio para a fila (rxpump::run).
@@ -45,6 +47,7 @@ class LoRaRadio {
 
  private:
   bool ok_ = false;
+  bool scanning_ = false;
   int16_t err_ = 0;
   uint32_t rx_ = 0, crc_ = 0;
   uint32_t maxDelay_ = 0, late_ = 0, queued_ = 0;

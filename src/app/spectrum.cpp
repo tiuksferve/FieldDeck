@@ -1,4 +1,4 @@
-#include "mapper/spectrum.h"
+#include "app/spectrum.h"
 
 #include <math.h>
 #include <string.h>
@@ -133,6 +133,81 @@ uint32_t tickIntervalMs(float above) {
   if (above >= 30) return 100;
   // 3 dB → 1 s, 30 dB → 0,1 s (exponencial: cada 3 dB a mais, ~25% mais rápido)
   return uint32_t(1000.0f * powf(0.1f, (above - 3) / 27.0f));
+}
+
+bool channelBins(const Spectrum& s, float mhz, float bwKHz, int& b0, int& b1) {
+  const int c = s.binOf(mhz);
+  if (c < 0) return false;
+  const float half = bwKHz / 2000.0f;
+  b0 = b1 = c;
+  while (b0 > 0 && s.freqOf(b0 - 1) >= mhz - half - 1e-4f) b0--;
+  while (b1 + 1 < s.span().bins && s.freqOf(b1 + 1) <= mhz + half + 1e-4f) b1++;
+  return true;
+}
+
+float channelFloor(const Spectrum& s, float mhz, float bwKHz) {
+  int b0, b1;
+  if (!channelBins(s, mhz, bwKHz, b0, b1)) return -200;
+  float sum = 0;
+  for (int b = b0; b <= b1; b++) sum += s.floor_[b];
+  return sum / float(b1 - b0 + 1);
+}
+
+float channelLevel(const Spectrum& s, float mhz, float bwKHz) {
+  int b0, b1;
+  if (!channelBins(s, mhz, bwKHz, b0, b1)) return -200;
+  float m = -200;
+  for (int b = b0; b <= b1; b++)
+    if (s.cur[b] > m) m = s.cur[b];
+  return m;
+}
+
+int strongestOutside(const Spectrum& s, float mhz, float bwKHz) {
+  int b0 = -1, b1 = -2;
+  channelBins(s, mhz, bwKHz, b0, b1);
+  int best = -1;
+  for (int b = 0; b < s.span().bins; b++) {
+    if (b >= b0 && b <= b1) continue;
+    if (best < 0 || s.peak[b] > s.peak[best]) best = b;
+  }
+  return best;
+}
+
+float snrLimitDb(int sf) {
+  if (sf < 7) sf = 7;
+  if (sf > 12) sf = 12;
+  return -7.5f - 2.5f * float(sf - 7);
+}
+
+float minSignalDbm(float floorDbm, float measBwKHz, float netBwKHz, int sf) {
+  const float bw = netBwKHz > 0 && measBwKHz > 0 ? 10.0f * log10f(netBwKHz / measBwKHz) : 0;
+  return floorDbm + bw + snrLimitDb(sf);
+}
+
+const SubBand* subBandOf(float mhz) {
+  const SubBand* sb;
+  const int n = euSubBands(&sb);
+  for (int i = 0; i < n; i++)
+    if (mhz >= sb[i].lo && mhz <= sb[i].hi) return &sb[i];
+  return nullptr;
+}
+
+void Occupancy::add(bool busy) {
+  const uint8_t m = uint8_t(1u << (head & 7));
+  if (busy) bits[head >> 3] |= m;
+  else bits[head >> 3] &= uint8_t(~m);
+  head = (head + 1) % N;
+  if (n < N) n++;
+}
+
+int Occupancy::pct() const {
+  if (!n) return -1;
+  int busy = 0;
+  for (int i = 0; i < n; i++) {
+    const int k = (head - 1 - i + N) % N;
+    if (bits[k >> 3] & (1u << (k & 7))) busy++;
+  }
+  return (busy * 100 + n / 2) / n;
 }
 
 }  // namespace spec
