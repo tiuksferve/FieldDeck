@@ -90,6 +90,7 @@ class Engine {
   // false = não é com o bot (desligado, não é comando, canal não ouvido).
   bool handle(const Request& req, const View& view, Decision& out);
   // Texto que o comando daria agora, para a pré-visualização nas definições.
+  // key < 0: resposta personalizada (tpl é só a resposta).
   void preview(int key, const char* tpl, const View& view, char* out, size_t cap);
   size_t logCount() const { return logCount_; }
   const LogEntry& log(size_t i) const;  // 0 = mais recente

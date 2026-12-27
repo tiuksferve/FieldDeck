@@ -698,6 +698,17 @@ int main() {
   }
   key('7');
   shot("automacoes");
+  {  // resposta personalizada com $variáveis (o T-Deck não tem "{" nem "=")
+    AutoCustomCfg& c = config::get().automations.custom[0];
+    snprintf(c.word, sizeof(c.word), "ola");
+    snprintf(c.reply, sizeof(c.reply), "Ol\xC3\xA1 $short, ouvi-te a $signal ($hops)");
+    c.enabled = true;
+    press(IN_DOWN, 22);  // até à 1.ª resposta personalizada (os títulos saltam-se)
+    shot("automacoes-personalizada");
+    press(IN_DOWN);
+    shot("automacoes-variaveis");
+    press(IN_UP, 23);
+  }
   key('8');
   shot("sniffer");
   // ── espectro: OK varre, a rede pára; sair do separador devolve o rádio ──

@@ -1490,13 +1490,24 @@ static void botGet(int i, FieldView& fv) {
 static int botCount() { return BOT_FIXED + int(D.bot->logCount()); }
 
 static void drawBot() {
-  const int previewH = isCmdRow(botSel) ? 44 : 0;
+  const bool custom = isCustomRow(botSel);
+  const int previewH = isCmdRow(botSel) || custom ? 44 : 0;
   drawFieldList(botCount(), botSel, botTop, botGet, BOTTOM - previewH);
   if (previewH) {
     // pré-visualização com dados reais, como no MeshDeckWeb
-    int k = botSel - B_CMD;
     AutomationsCfg& a = config::get().automations;
-    const char* tpl = editing ? editBuf : (a.cmd[k].tpl[0] ? a.cmd[k].tpl : autom::defaultTemplate(k, config::get().lang));
+    int k = botSel - B_CMD;
+    const char* tpl;
+    char cw[sizeof(AutoCustomCfg::word) + 4], cr[AUTO_TPL_LEN + 4];
+    if (custom) {
+      k = -1;  // resposta personalizada
+      const AutoCustomCfg& c = a.custom[botSel - B_CUSTOM];
+      if (editing) autom::splitCustomRule(editBuf, cw, sizeof(cw), cr, sizeof(cr));
+      else snprintf(cr, sizeof(cr), "%s", c.reply);
+      tpl = cr;
+    } else {
+      tpl = editing ? editBuf : (a.cmd[k].tpl[0] ? a.cmd[k].tpl : autom::defaultTemplate(k, config::get().lang));
+    }
     autom::View v;
     v.nodes = D.nodes;
     v.cfg = &config::get();
@@ -1516,12 +1527,18 @@ static void drawBot() {
     char out[220], f[220];
     D.bot->preview(k, tpl, v, out, sizeof(out));
     char buf[240];
-    snprintf(buf, sizeof(buf), "%s", out);
+    // Sem resposta escrita: a lista das variáveis ($ é uma tecla do T-Deck).
+    if (!tpl[0])
+      snprintf(buf, sizeof(buf), "%s",
+               L("Vari\xC3\xA1veis: $short $name $hops $signal $snr $rssi $via $dist $bearing $pos $alt $date $time $battery",
+                 "Variables: $short $name $hops $signal $snr $rssi $via $dist $bearing $pos $alt $date $time $battery"));
+    else snprintf(buf, sizeof(buf), "%s", out);
     const int py = BOTTOM - previewH;
     cv.fillRoundRect(6, py + 1, W - 12, previewH - 4, 7, C_PANEL);
     cv.fillRoundRect(6, py + 6, 3, previewH - 14, 1, C_CYAN);
     char head[32];
-    snprintf(head, sizeof(head), "%s \xC2\xB7 %u bytes", L("Pr\xC3\xA9via", "Preview"), unsigned(strlen(out)));
+    if (!tpl[0]) snprintf(head, sizeof(head), "%s", L("Sem resposta ainda", "No reply yet"));
+    else snprintf(head, sizeof(head), "%s \xC2\xB7 %u bytes", L("Pr\xC3\xA9via", "Preview"), unsigned(strlen(out)));
     txt(14, py + 4, head, C_DIM, F_SMALL);
     char lines[2][120];
     int nl = wrap(buf, W - 30, lines, 2, F_SMALL);

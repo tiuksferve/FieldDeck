@@ -187,6 +187,13 @@ aos favoritos, e o clique edita a resposta (com pré-visualização). Para criar
 uma resposta sua, escreva `palavra: resposta` (o `:` está em Alt + H; `palavra=resposta` também serve). Há limites de frequência para não
 encher o canal.
 
+Nas respostas, as variáveis escrevem-se com `$` (uma tecla do T-Deck, ao lado
+do `M`): por exemplo `ola: Olá $short, ouvi-te a $signal ($hops)`. Com a
+resposta vazia, a pré-visualização mostra a lista: `$short`, `$name`, `$hops`,
+`$signal`, `$snr`, `$rssi`, `$via`, `$dist`, `$bearing`, `$pos`, `$alt`,
+`$date`, `$time`, `$battery`, entre outras. A forma `{short}` da app do
+telemóvel e do MeshDeckWeb continua a funcionar.
+
 **Som:** cada canal e as mensagens diretas podem ter aviso sonoro (duas notas
 num canal, três a subir numa direta). Em *Mensagens*, `M` ou um toque longo
 liga e desliga o som dessa conversa.

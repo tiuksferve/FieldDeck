@@ -24,31 +24,31 @@ struct BuiltinDef {
 // Modelos iguais aos do MeshDeckWeb (i18n.py, auto_tpl_*).
 static const BuiltinDef BUILTINS[AUTO_BUILTINS] = {
     {"ping", "ping", {"ping"}, false, false,
-     "\xF0\x9F\x8F\x93 pong {short} \xC2\xB7 {hops} \xC2\xB7 {signal} \xC2\xB7 {via}",
-     "\xF0\x9F\x8F\x93 pong {short} \xC2\xB7 {hops} \xC2\xB7 {signal} \xC2\xB7 {via}", nullptr, nullptr},
+     "\xF0\x9F\x8F\x93 pong $short \xC2\xB7 $hops \xC2\xB7 $signal \xC2\xB7 $via",
+     "\xF0\x9F\x8F\x93 pong $short \xC2\xB7 $hops \xC2\xB7 $signal \xC2\xB7 $via", nullptr, nullptr},
     {"ajuda", "help", {"ajuda", "help", "comandos", "commands", "?"}, false, false,
-     "\xF0\x9F\xA4\x96 Comandos: {commands}", "\xF0\x9F\xA4\x96 Commands: {commands}", nullptr, nullptr},
+     "\xF0\x9F\xA4\x96 Comandos: $commands", "\xF0\x9F\xA4\x96 Commands: $commands", nullptr, nullptr},
     {"info", "info", {"info", "status", "estado"}, false, false,
-     "\xE2\x84\xB9\xEF\xB8\x8F {my_name} \xC2\xB7 {uptime} \xC2\xB7 {battery} \xC2\xB7 {chutil} \xC2\xB7 {airtx}",
-     "\xE2\x84\xB9\xEF\xB8\x8F {my_name} \xC2\xB7 {uptime} \xC2\xB7 {battery} \xC2\xB7 {chutil} \xC2\xB7 {airtx}",
+     "\xE2\x84\xB9\xEF\xB8\x8F $my_name \xC2\xB7 $uptime \xC2\xB7 $battery \xC2\xB7 $chutil \xC2\xB7 $airtx",
+     "\xE2\x84\xB9\xEF\xB8\x8F $my_name \xC2\xB7 $uptime \xC2\xB7 $battery \xC2\xB7 $chutil \xC2\xB7 $airtx",
      nullptr, nullptr},
-    {"sinal", "signal", {"sinal", "signal", "snr"}, false, false, "\xF0\x9F\x93\xB6 {short}: {heard}",
-     "\xF0\x9F\x93\xB6 {short}: {heard}", nullptr, nullptr},
+    {"sinal", "signal", {"sinal", "signal", "snr"}, false, false, "\xF0\x9F\x93\xB6 $short: $heard",
+     "\xF0\x9F\x93\xB6 $short: $heard", nullptr, nullptr},
     {"nos", "nodes", {"nos", "nodes"}, false, false,
-     "\xF0\x9F\x93\xA1 N\xC3\xB3s ouvidos: {nodes_1h} na \xC3\xBAltima hora \xC2\xB7 {nodes_24h} em 24 h \xC2\xB7 "
-     "{direct} directos",
-     "\xF0\x9F\x93\xA1 Nodes heard: {nodes_1h} in the last hour \xC2\xB7 {nodes_24h} in 24 h \xC2\xB7 {direct} direct",
+     "\xF0\x9F\x93\xA1 N\xC3\xB3s ouvidos: $nodes_1h na \xC3\xBAltima hora \xC2\xB7 $nodes_24h em 24 h \xC2\xB7 "
+     "$direct directos",
+     "\xF0\x9F\x93\xA1 Nodes heard: $nodes_1h in the last hour \xC2\xB7 $nodes_24h in 24 h \xC2\xB7 $direct direct",
      nullptr, nullptr},
     {"dist", "dist", {"dist", "distancia", "distance"}, true, false,
-     "\xF0\x9F\x93\x8D Est\xC3\xA1s a {dist} \xC2\xB7 rumo {bearing}",
-     "\xF0\x9F\x93\x8D You are {dist} away \xC2\xB7 bearing {bearing}",
+     "\xF0\x9F\x93\x8D Est\xC3\xA1s a $dist \xC2\xB7 rumo $bearing",
+     "\xF0\x9F\x93\x8D You are $dist away \xC2\xB7 bearing $bearing",
      "\xF0\x9F\x93\x8D N\xC3\xA3o sei a dist\xC3\xA2ncia: falta a tua posi\xC3\xA7\xC3\xA3o ou a minha.",
      "\xF0\x9F\x93\x8D I can't tell the distance: your position or mine is missing."},
     {"pos", "pos", {"pos", "posicao", "position", "onde", "where"}, false, true,
-     "\xF0\x9F\x93\x8D {my_short}: {pos} \xC2\xB7 {alt}", "\xF0\x9F\x93\x8D {my_short}: {pos} \xC2\xB7 {alt}",
+     "\xF0\x9F\x93\x8D $my_short: $pos \xC2\xB7 $alt", "\xF0\x9F\x93\x8D $my_short: $pos \xC2\xB7 $alt",
      "\xF0\x9F\x93\x8D Este n\xC3\xB3 n\xC3\xA3o tem posi\xC3\xA7\xC3\xA3o.", "\xF0\x9F\x93\x8D This node has no position."},
-    {"hora", "time", {"hora", "time"}, false, false, "\xF0\x9F\x95\x92 {date} {time}",
-     "\xF0\x9F\x95\x92 {date} {time}", nullptr, nullptr},
+    {"hora", "time", {"hora", "time"}, false, false, "\xF0\x9F\x95\x92 $date $time",
+     "\xF0\x9F\x95\x92 $date $time", nullptr, nullptr},
 };
 
 const char* builtinLabel(int key, uint8_t lang) { return lang ? BUILTINS[key].labelEn : BUILTINS[key].labelPt; }
@@ -126,6 +126,25 @@ void render(const char* tpl, Lookup lookup, void* ctx, char* out, size_t cap) {
   char tmp[512];
   size_t o = 0;
   for (const char* p = tpl; *p && o < sizeof(tmp) - 1;) {
+    // $nome (o teclado do T-Deck não tem chavetas): o nome vai até ao primeiro
+    // carácter que não seja letra, algarismo ou "_"; desconhecido fica como está.
+    if (*p == '$') {
+      const char* e = p + 1;
+      while ((*e >= 'a' && *e <= 'z') || (*e >= 'A' && *e <= 'Z') || (*e >= '0' && *e <= '9') || *e == '_') e++;
+      if (e > p + 1 && e - p - 1 < 24) {
+        char name[24];
+        memcpy(name, p + 1, e - p - 1);
+        name[e - p - 1] = 0;
+        bool known = false;
+        const char* v = lookup(name, ctx, &known);
+        if (known) {
+          if (v)
+            for (; *v && o < sizeof(tmp) - 1; v++) tmp[o++] = *v;
+          p = e;
+          continue;
+        }
+      }
+    }
     if (*p == '{') {
       const char* end = strchr(p, '}');
       if (end && end - p - 1 < 24) {
@@ -473,16 +492,17 @@ void Engine::preview(int key, const char* tpl, const View& view, char* out, size
   }
   Request r;
   r.from = peer ? peer->num : 0;
-  r.text = builtinLabel(key, view.cfg->lang);
+  r.text = builtinLabel(key < 0 ? int(PING) : key, view.cfg->lang);
   r.hops = peer ? peer->hops : -1;
   r.snr = peer ? peer->snr : 0;
   r.rssi = peer ? peer->rssi : 0;
   r.viaMqtt = peer && peer->viaMqtt;
   Config tmp = *view.cfg;
-  if (key < AUTO_BUILTINS) snprintf(tmp.automations.cmd[key].tpl, AUTO_TPL_LEN, "%s", tpl);
+  if (key >= 0 && key < AUTO_BUILTINS) snprintf(tmp.automations.cmd[key].tpl, AUTO_TPL_LEN, "%s", tpl);
+  if (key < 0) snprintf(tmp.automations.custom[0].reply, sizeof(tmp.automations.custom[0].reply), "%s", tpl);
   View v2 = view;
   v2.cfg = &tmp;
-  replyText(key, -1, r, v2, out, cap);
+  replyText(key < 0 ? int(PING) : key, key < 0 ? 0 : -1, r, v2, out, cap);
 }
 
 bool splitCustomRule(const char* in, char* word, size_t wordCap, char* reply, size_t replyCap) {

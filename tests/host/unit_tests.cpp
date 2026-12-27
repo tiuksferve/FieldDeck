@@ -84,6 +84,11 @@ static void testAutomationsPure() {
   CHECK(!strcmp(out, "{desconhecida} AA"), "[%s]", out);
   autom::render("l1 {a}\n{none}\nl3", fakeLookup, nullptr, out, sizeof(out));
   CHECK(!strcmp(out, "l1 AA\n\nl3"), "[%s]", out);
+  // $nome: o teclado do T-Deck não tem chavetas
+  autom::render("x \xC2\xB7 $none \xC2\xB7 $a: ok", fakeLookup, nullptr, out, sizeof(out));
+  CHECK(!strcmp(out, "x \xC2\xB7 AA: ok"), "$nome [%s]", out);
+  autom::render("custa $5 e $desconhecida, $a$a", fakeLookup, nullptr, out, sizeof(out));
+  CHECK(!strcmp(out, "custa $5 e $desconhecida, AAAA"), "$ sem variável fica [%s]", out);
 
   char longText[400];
   memset(longText, 'a', 250);
