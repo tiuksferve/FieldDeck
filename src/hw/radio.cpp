@@ -148,7 +148,11 @@ bool LoRaRadio::scanBegin(float bwKHz) {
   readChip();  // um pacote que tenha acabado de chegar fica na fila
   scanning_ = true;
   g_lora.standby();
-  return g_lora.setBandwidth(bwKHz) == RADIOLIB_ERR_NONE;
+  // SF12 durante a medição: com SF baixo (o MeshCore usa SF8) o rádio "deteta"
+  // preâmbulos no ruído muitas vezes e, a cada um, fixa o ganho (AGC): o nível
+  // medido passava a depender do momento e a cascata ficava às riscas.
+  // reconfigure() repõe o SF da rede.
+  return g_lora.setSpreadingFactor(12) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(bwKHz) == RADIOLIB_ERR_NONE;
 }
 
 float LoRaRadio::rssiAt(float mhz) {

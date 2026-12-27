@@ -75,7 +75,7 @@ O ecrã mostra:
 | Tecla | |
 |---|---|
 | OK | começa ou pára o varrimento |
-| ↑ ↓ | faixa: 863–870 MHz (passos de 100 kHz) ou 868–870 MHz (passos de 25 kHz) |
+| ↑ / ↓ | ↑ pormenor: 868–870 MHz (passos de 25 kHz); ↓ banda toda: 863–870 MHz (passos de 100 kHz) |
 | ← → ou toque no gráfico | a varrer, move o cursor de frequência; parado, muda de separador |
 | `M` / `C` | cursor na frequência Meshtastic / MeshCore |
 | `F` | modo fixo: mede só a frequência do cursor e mostra os últimos 12 s |

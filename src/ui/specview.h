@@ -387,8 +387,11 @@ static void handleSpectrumView(const SpecDeps& d, const InputEvent& ev) {
   }
   if (ev.kind == IN_LEFT) { moveCursor(-1); return; }
   if (ev.kind == IN_RIGHT) { moveCursor(1); return; }
+  // ↑ aproxima (o pormenor das redes), ↓ afasta (a banda toda). Sem alternar:
+  // um giro da trackball dá vários passos e um número par deixava tudo igual.
   if (ev.kind == IN_UP || ev.kind == IN_DOWN) {
-    if (svNSpans > 1) svSetSpan(d, (svSpanIdx + 1) % svNSpans);
+    const int want = ev.kind == IN_UP ? svNSpans - 1 : 0;
+    if (want != svSpanIdx) svSetSpan(d, want);
     return;
   }
   if (ev.kind != IN_KEY) return;

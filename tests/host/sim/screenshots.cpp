@@ -709,7 +709,9 @@ int main() {
   for (int i = 0; i < 12; i++) draw();
   shot("espectro");
   check(g_spec.sweeps > 50 && fabsf(g_spec.noiseFloor() + 122.5f) < 2, "varrimentos e ru\xC3\xAD" "do de fundo");
-  press(IN_DOWN);  // faixa de pormenor
+  press(IN_DOWN);  // já está na banda toda: fica
+  check(fabsf(g_spec.span().startMHz - 863.0f) < 0.01f, "\xE2\x86\x93 fica na banda toda");
+  press(IN_UP, 2);  // pormenor (vários passos dão o mesmo)
   key('c');
   for (int i = 0; i < 12; i++) draw();
   shot("espectro-pormenor");
