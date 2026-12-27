@@ -77,7 +77,11 @@ struct ContactExtra {
   int8_t hops = -1;           // saltos do último anúncio
   uint32_t advertMs = 0;
   uint8_t advertPath[8] = {0};
-  uint8_t advertPathLen = 0;
+  uint8_t advertPathLen = 0;  // como o path_len do MeshCore: bits 6–7 = tamanho do hash − 1, 0–5 = saltos guardados
+  uint8_t advertHashSize() const { return uint8_t((advertPathLen >> 6) + 1); }
+  uint8_t advertHopsKept() const { return advertPathLen & 63; }
+  // Primeiro byte do hash do último salto guardado (o repetidor que nos entregou o anúncio).
+  uint8_t advertLastHop() const { return advertPath[(advertHopsKept() - 1) * advertHashSize()]; }
 };
 
 enum SessionState : uint8_t { SS_NONE, SS_LOGGING_IN, SS_OK, SS_FAILED, SS_TIMEOUT };
@@ -125,7 +129,7 @@ struct PacketLog {
   uint8_t src = 0, dst = 0;  // hashes de 1 byte (quando o tipo os tem)
   float snr = 0;
   int16_t rssi = 0;
-  uint8_t path[8] = {0};
+  uint8_t path[8] = {0};  // um byte por salto (prefixo do hash)
   uint8_t pathN = 0;
   char summary[56] = "";
 };

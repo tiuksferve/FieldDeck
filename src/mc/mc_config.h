@@ -6,7 +6,7 @@
 namespace mc {
 
 constexpr int CHANNELS = 8;
-constexpr uint16_t CONFIG_VERSION = 2;  // 2: + tema e bússola (a 1 lê-se como prefixo)
+constexpr uint16_t CONFIG_VERSION = 3;  // 2: + tema e bússola (a 1 lê-se como prefixo); 3: + hash de rota
 
 // Canal de grupo: público (chave conhecida), #hashtag (chave = SHA-256 do nome)
 // ou privado (chave aleatória partilhada à parte).
@@ -49,9 +49,14 @@ struct Config {
   // enchimento; as definições antigas lêem-se como prefixo)
   alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
   uint8_t compass = 0;           // Navegação: 0 = cima é o rumo do GPS, 1 = norte em cima
+  // ── versão 3 ── (cabe no enchimento da versão 2: o load() põe o valor por defeito)
+  // Bytes por salto no caminho das inundações que originamos (1–3). Com 1 byte
+  // há muitas colisões entre repetidores; 2 é o que a rede usa agora.
+  uint8_t pathHashSize = 2;
 };
 
 Config& config();
+uint8_t pathHashSize();  // config().pathHashSize, sempre 1–3
 void defaults(Config& c);
 bool load();   // false = valores por defeito
 bool save();

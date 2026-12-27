@@ -550,11 +550,11 @@ static void drawContacts() {
       icSignal(W - 124, y + 5, x->snr);
       snprintf(buf, sizeof(buf), "%.1f dB", x->snr);
       txt(W - 105, y + 9, buf, snrColor(x->snr), F_SMALL, textdatum_t::middle_left);
-    } else if (x && x->hops > 0 && x->advertPathLen) {
+    } else if (x && x->hops > 0 && x->advertHopsKept()) {
       char s[12];
-      const char* rn = NODE.nameForHash(x->advertPath[x->advertPathLen - 1]);
+      const char* rn = NODE.nameForHash(x->advertLastHop());
       if (rn) shortOf(rn, s, sizeof(s));
-      else snprintf(s, sizeof(s), "%02x", x->advertPath[x->advertPathLen - 1]);
+      else snprintf(s, sizeof(s), "%02x", x->advertLastHop());
       txt(W - 124, y + 9, L("via", "via"), C_FAINT, F_SMALL, textdatum_t::middle_left);
       badge(W - 124 + txtW("via ", F_SMALL), y + 3, s, C_LINE, 0, 12, C_TEXT, F_SMALLB);
     }
@@ -1868,7 +1868,7 @@ static void handleSniffer(const InputEvent& ev) {
 // ── Configuração ────────────────────────────────────────────────────────────
 enum CfgField {
   CF_H_ID, CF_NAME, CF_KEY, CF_ADV_FLOOD, CF_ADV_ZERO,
-  CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST,
+  CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST, CF_PATHHASH,
   CF_H_CH, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + mc::CHANNELS * 2 - 1,
   CF_H_NET, CF_AUTOADD, CF_DISCOVERED, CF_ADV_H, CF_GPS, CF_SHARE,
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_ROOM, CF_SND_CH_FIRST,
@@ -1921,6 +1921,12 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_CR: lab("Coding rate", "Coding rate"); snprintf(fv.value, sizeof(fv.value), "4/%u", c.cr); break;
     case CF_POWER: lab("Pot\xC3\xAAncia TX", "TX power"); num(c.txPower, " dBm"); break;
     case CF_BOOST: lab("RX boosted gain", "RX boosted gain"); yes(c.boostedGain); break;
+    case CF_PATHHASH: {  // até 64 bytes de caminho e 63 saltos
+      const int sz = mc::pathHashSize(), hops = sz == 1 ? 63 : 64 / sz;
+      lab("Hash de rota", "Path hash");
+      snprintf(fv.value, sizeof(fv.value), "%d byte%s (%d %s)", sz, sz > 1 ? "s" : "", hops, L("saltos", "hops"));
+      break;
+    }
     case CF_H_CH: fv.type = FT_HEADER; lab("Canais (#nome = chave autom\xC3\xA1tica)", "Channels (#name = automatic key)"); break;
     case CF_H_NET: fv.type = FT_HEADER; lab("Contactos e posi\xC3\xA7\xC3\xA3o", "Contacts & position"); break;
     case CF_AUTOADD: lab("Adicionar ao ouvir advert", "Add on advert"); yes(c.autoAdd); break;
@@ -2144,6 +2150,7 @@ static void handleConfig(const InputEvent& ev) {
     case CF_CR: clampAdd(c.cr, delta, 5, 8); custom(); break;
     case CF_POWER: clampAdd(c.txPower, delta, -9, 22); break;
     case CF_BOOST: c.boostedGain = !c.boostedGain; break;
+    case CF_PATHHASH: c.pathHashSize = uint8_t((mc::pathHashSize() + (delta < 0 ? 1 : 0)) % 3 + 1);  // 1→2→3→1 break;
     case CF_AUTOADD: c.autoAdd = !c.autoAdd; break;
     case CF_DISCOVERED: {
       if (!click) return;

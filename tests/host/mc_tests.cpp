@@ -122,6 +122,14 @@ int main() {
   const mc::ContactExtra* xb = A->extra(key(B->node->self_id));
   const mc::ContactExtra* xc = A->extra(key(C->node->self_id));
   CHECK(xb && xb->hops == 1 && xb->advertPath[0] == R->self_id.pub_key[0]);
+  // Hash de rota de 2 bytes (por defeito): o repetidor junta 2 bytes por salto.
+  CHECK(mc::pathHashSize() == 2);
+  CHECK(xb && xb->advertHashSize() == 2 && xb->advertHopsKept() == 1 && xb->advertLastHop() == R->self_id.pub_key[0] &&
+        xb->advertPath[1] == R->self_id.pub_key[1]);
+  {
+    const mc::ContactExtra* xa = B->node->extra(key(A->self_id));  // o nosso anúncio, ouvido via R
+    CHECK(xa && xa->hops == 1 && xa->advertHashSize() == 2 && xa->advertLastHop() == R->self_id.pub_key[0]);
+  }
   CHECK(xc && xc->hops == 0);
   CHECK(B->node->contactByKey(key(A->self_id)) != nullptr);  // B ouviu-nos via R
   CHECK(A->nameForHash(R->self_id.pub_key[0]) != nullptr);

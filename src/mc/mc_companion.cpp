@@ -417,7 +417,7 @@ void Companion::handle(size_t len) {
       strzcpy((char*)&out_[i], hooks_.firmwareVersion, 20);
       i += 20;
       out_[i++] = 0;  // sem repetição
-      out_[i++] = 0;  // path hash mode
+      out_[i++] = uint8_t(mc::pathHashSize() - 1);  // path hash mode
       write(out_, size_t(i));
       return;
     }
@@ -688,8 +688,14 @@ void Companion::handle(size_t len) {
       return;
     }
     case CMD_SET_PATH_HASH_MODE: {
-      if (len >= 3 && f[1] == 0 && f[2] == 0) writeOk();
-      else writeErr(ERR_ILLEGAL_ARG);
+      // f[1] = 0 (reservado), f[2] = modo: 0..2 → hash de 1..3 bytes
+      if (len >= 3 && f[1] == 0 && f[2] <= 2) {
+        cfg.pathHashSize = uint8_t(f[2] + 1);
+        commitConfig();
+        writeOk();
+      } else {
+        writeErr(ERR_ILLEGAL_ARG);
+      }
       return;
     }
     case CMD_REBOOT: {
@@ -877,8 +883,8 @@ void Companion::handle(size_t len) {
       put32(&out_[i], n.getRTCClock()->getCurrentTime() - (now() - x->advertMs) / 1000);
       i += 4;
       out_[i++] = x->advertPathLen;
-      memcpy(&out_[i], x->advertPath, x->advertPathLen);
-      i += x->advertPathLen;
+      memcpy(&out_[i], x->advertPath, size_t(x->advertHopsKept()) * x->advertHashSize());
+      i += x->advertHopsKept() * x->advertHashSize();
       write(out_, size_t(i));
       return;
     }

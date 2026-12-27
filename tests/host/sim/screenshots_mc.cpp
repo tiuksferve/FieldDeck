@@ -586,11 +586,15 @@ int main() {
   check(ui::mapFree, "arrastar desloca o mapa");
   tap(300, 170);  // centrar
   check(!ui::mapFree, "centrar volta ao centro");
+  key('1');  // no mapa o 0 é o zoom automático: sair primeiro
   key('0');
+  check(ui::tab == ui::T_CONFIG, "0 abre as definições");
   shot("configuracao");
   press(IN_DOWN, 4);
   shot("configuracao-radio");
-  press(IN_DOWN, 8);
+  press(IN_DOWN, 7);
+  shot("configuracao-hash-rota");
+  press(IN_DOWN, 1);
   shot("configuracao-canais");
   press(IN_DOWN, 27);
   shot("configuracao-som");

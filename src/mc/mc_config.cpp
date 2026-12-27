@@ -24,6 +24,11 @@ int presetCount() { return int(sizeof(PRESETS) / sizeof(PRESETS[0])); }
 static Config g_cfg;
 Config& config() { return g_cfg; }
 
+uint8_t pathHashSize() {
+  const uint8_t s = g_cfg.pathHashSize;
+  return s >= 1 && s <= 3 ? s : 1;
+}
+
 void defaults(Config& c) {
   c = Config();
   // Canal público do MeshCore: chave conhecida de todos.
@@ -83,17 +88,21 @@ bool mc::load() {
   Preferences p;
   if (!p.begin(MD_MC_NVS_NS, true)) return false;
   bool ok = false;
-  if (p.getUShort("ver", 0) == CONFIG_VERSION && p.getBytesLength("cfg") == sizeof(Config)) {
+  const uint16_t ver = p.getUShort("ver", 0);
+  const size_t len = p.getBytesLength("cfg");
+  if (ver == CONFIG_VERSION && len == sizeof(Config)) {
     Config tmp;
     ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == CONFIG_VERSION;
     if (ok) g_cfg = tmp;
-  } else if (p.getUShort("ver", 0) == 1 && p.getBytesLength("cfg") <= offsetof(Config, theme)) {
+  } else if ((ver == 1 && len <= offsetof(Config, theme)) || (ver == 2 && len <= sizeof(Config))) {
     // versão anterior: os campos novos estão no fim e ficam com o valor por defeito
+    // (na 2, o hash de rota ocupa o que era enchimento: repõe-se à mão)
     Config tmp = g_cfg;
-    const size_t len = p.getBytesLength("cfg");
-    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == 1;
+    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == ver;
     if (ok) {
       tmp.version = CONFIG_VERSION;
+      tmp.pathHashSize = Config().pathHashSize;
+      if (ver == 1) tmp.theme = Config().theme, tmp.compass = Config().compass;
       g_cfg = tmp;
     }
   }

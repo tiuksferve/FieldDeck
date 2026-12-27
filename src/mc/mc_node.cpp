@@ -267,8 +267,11 @@ void Node::onDiscoveredContact(ContactInfo& contact, bool is_new, uint8_t path_l
   x.snr = lastSnr_;
   x.rssi = lastRssi_;
   x.hops = int8_t(path_len & 63);
-  x.advertPathLen = uint8_t(path_len & 63) > 8 ? 8 : uint8_t(path_len & 63);
-  if (path) memcpy(x.advertPath, path, x.advertPathLen);
+  // Guarda os primeiros saltos que cabem em 8 bytes, com o tamanho do hash (bits 6–7).
+  const uint8_t sz = uint8_t((path_len >> 6) + 1), fit = uint8_t(sizeof(x.advertPath) / sz);
+  const uint8_t kept = uint8_t(path_len & 63) > fit ? fit : uint8_t(path_len & 63);
+  x.advertPathLen = uint8_t(((sz - 1) << 6) | kept);
+  if (path) memcpy(x.advertPath, path, size_t(kept) * sz);
   metrics_.advertsHeard++;
   contactsVersion_++;
   if (listener_) listener_->onAdvert(contact, is_new);
@@ -682,7 +685,7 @@ void Node::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint
     pkt->calculatePacketHash(h);
     if (m) memcpy(m->pktHash, h, 4);
   }
-  BaseChatMesh::sendFloodScoped(recipient, pkt, delay_millis);
+  sendFlood(pkt, delay_millis, pathHashSize());
 }
 
 void Node::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
@@ -692,7 +695,7 @@ void Node::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt,
     pkt->calculatePacketHash(h);
     if (m) memcpy(m->pktHash, h, 4);
   }
-  BaseChatMesh::sendFloodScoped(channel, pkt, delay_millis);
+  sendFlood(pkt, delay_millis, pathHashSize());
 }
 
 ContactInfo* Node::processAck(const uint8_t* data) {
@@ -911,7 +914,7 @@ uint32_t Node::sendTrace(const uint8_t* path, uint8_t n, uint32_t tag) {
 bool Node::advertise(bool flood) {
   mesh::Packet* pkt = hasLoc_ && config().shareLocation ? createSelfAdvert(name_, lat_, lon_) : createSelfAdvert(name_);
   if (!pkt) return false;
-  if (flood) sendFlood(pkt);
+  if (flood) sendFlood(pkt, 0, pathHashSize());
   else sendZeroHop(pkt);
   lastAdvertMs_ = _ms->getMillis();
   return true;
@@ -1018,6 +1021,14 @@ void Node::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
   if (listener_) listener_->onRawRx(snr, rssi, raw, len);
 }
 
+// Um byte por salto (o primeiro do hash, que é o prefixo da chave), seja qual
+// for o tamanho do hash no pacote.
+static void setLogPath(PacketLog& e, const mesh::Packet* pkt) {
+  const uint8_t sz = pkt->getPathHashSize(), cnt = pkt->getPathHashCount();
+  e.pathN = cnt > sizeof(e.path) ? uint8_t(sizeof(e.path)) : cnt;
+  for (uint8_t k = 0; k < e.pathN; k++) e.path[k] = pkt->path[k * sz];
+}
+
 void Node::logRx(mesh::Packet* pkt, int len, float score) {
   PacketLog& e = pushLog();
   e.tx = false;
@@ -1027,8 +1038,7 @@ void Node::logRx(mesh::Packet* pkt, int len, float score) {
   e.len = uint8_t(len);
   e.snr = lastSnr_;
   e.rssi = lastRssi_;
-  e.pathN = uint8_t(pkt->getPathByteLen() > 8 ? 8 : pkt->getPathByteLen());
-  memcpy(e.path, pkt->path, e.pathN);
+  setLogPath(e, pkt);
   fillAddresses(e, pkt);
   snprintf(e.summary, sizeof(e.summary), "%s", pkt->isRouteDirect() ? TR("rota direta", "direct route") : "");
   if (e.type == PAYLOAD_TYPE_GRP_TXT) noteGroupPacket(pkt);
@@ -1062,7 +1072,7 @@ void Node::logRx(mesh::Packet* pkt, int len, float score) {
   if (pkt->isRouteFlood()) {
     m.rxFlood++;
     m.hopsHist[e.hops < 7 ? e.hops : 7]++;
-    if (e.hops && pkt->getPathHashSize() == 1) m.relayCount[pkt->path[e.hops - 1]]++;
+    if (e.hops) m.relayCount[pkt->path[(e.hops - 1) * pkt->getPathHashSize()]]++;
   } else {
     m.rxDirect++;
   }
@@ -1098,8 +1108,7 @@ void Node::logTx(mesh::Packet* pkt, int len) {
   e.type = pkt->getPayloadType();
   e.route = pkt->getRouteType();
   e.len = uint8_t(len);
-  e.pathN = uint8_t(pkt->getPathByteLen() > 8 ? 8 : pkt->getPathByteLen());
-  memcpy(e.path, pkt->path, e.pathN);
+  setLogPath(e, pkt);
   fillAddresses(e, pkt);
   const char* who = nullptr;
   if (e.type == PAYLOAD_TYPE_TXT_MSG || e.type == PAYLOAD_TYPE_REQ || e.type == PAYLOAD_TYPE_ANON_REQ ||

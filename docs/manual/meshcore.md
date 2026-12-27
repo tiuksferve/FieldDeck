@@ -28,6 +28,12 @@ forma, por isso a interface também:
 3. Escolha o preset de rádio da sua comunidade. Em Portugal:
    *Portugal 868* (869,618 MHz, SF7, 62,5 kHz, 4/6). Também há EU/UK Narrow e
    Wide, EUA, Austrália, Nova Zelândia, ou valores à mão.
+   Logo abaixo, *Hash de rota* diz com quantos bytes cada repetidor se
+   identifica no caminho das mensagens que envia: 2 bytes por defeito (até 32
+   saltos e muito menos confusão entre repetidores), 1 byte para redes com
+   repetidores antigos, 3 bytes para redes muito grandes. As mensagens que
+   recebe chegam sempre, seja qual for o tamanho. A app MeshCore no telemóvel
+   também o pode mudar.
 4. Em **Contactos**, carregue em `A` para enviar o seu advert: os outros passam
    a vê-lo.
 5. Espere pelos adverts dos vizinhos. Os contactos aparecem sozinhos, se
