@@ -1468,14 +1468,14 @@ static void botGet(int i, FieldView& fv) {
     fv.fav = a.cmd[k].who == WHO_FAVORITES;
     snprintf(fv.label, sizeof(fv.label), "%s", autom::builtinLabel(k, config::get().lang));
     snprintf(fv.value, sizeof(fv.value), "%s", a.cmd[k].tpl[0] ? a.cmd[k].tpl : autom::defaultTemplate(k, config::get().lang));
-  } else if (i == B_H_CUSTOM) { fv.type = FT_HEADER; snprintf(fv.label, sizeof(fv.label), "%s", L("Personalizados: palavra=resposta", "Custom: word=reply")); }
+  } else if (i == B_H_CUSTOM) { fv.type = FT_HEADER; snprintf(fv.label, sizeof(fv.label), "%s", L("Personalizados: palavra: resposta", "Custom: word: reply")); }
   else if (isCustomRow(i)) {
     int k = i - B_CUSTOM;
     fv.type = FT_TEXT;
     fv.on = a.custom[k].enabled;
     fv.fav = a.custom[k].who == WHO_FAVORITES;
     snprintf(fv.label, sizeof(fv.label), "%s %d", L("Resposta", "Reply"), k + 1);
-    if (a.custom[k].word[0]) snprintf(fv.value, sizeof(fv.value), "%s=%s", a.custom[k].word, a.custom[k].reply);
+    if (a.custom[k].word[0]) snprintf(fv.value, sizeof(fv.value), "%s: %s", a.custom[k].word, a.custom[k].reply);
   } else if (i == B_H_LOG) { fv.type = FT_HEADER; snprintf(fv.label, sizeof(fv.label), "%s", L("Registo", "Log")); }
   else {
     const autom::LogEntry& e = D.bot->log(size_t(i - BOT_FIXED));
@@ -1539,16 +1539,8 @@ static void botCommitEdit() {
     snprintf(a.cmd[botSel - B_CMD].tpl, AUTO_TPL_LEN, "%s", editBuf);
   } else if (isCustomRow(botSel)) {
     AutoCustomCfg& c = a.custom[botSel - B_CUSTOM];
-    char* eq = strchr(editBuf, '=');
-    if (eq) {
-      *eq = 0;
-      snprintf(c.word, sizeof(c.word), "%s", editBuf);
-      snprintf(c.reply, sizeof(c.reply), "%s", eq + 1);
-      c.enabled = c.word[0] != 0;
-    } else {
-      c.word[0] = c.reply[0] = 0;
-      c.enabled = false;
-    }
+    // "palavra=resposta" ou "palavra: resposta": o teclado do T-Deck não tem "=".
+    c.enabled = autom::splitCustomRule(editBuf, c.word, sizeof(c.word), c.reply, sizeof(c.reply));
   }
   config::save();
 }
@@ -1601,7 +1593,8 @@ static void handleBot(const InputEvent& ev) {
     else if (ev.kind == IN_KEY && ev.key == 'w') { c.who = c.who == WHO_ALL ? WHO_FAVORITES : WHO_ALL; changed = true; }
     else if (click) {
       editing = true;
-      if (c.word[0]) snprintf(editBuf, sizeof(editBuf), "%s=%s", c.word, c.reply);
+      // com ":" (que há no teclado); "=" só se a palavra já tiver ":"
+      if (c.word[0]) snprintf(editBuf, sizeof(editBuf), strchr(c.word, ':') ? "%s=%s" : "%s: %s", c.word, c.reply);
       else editBuf[0] = 0;
     }
   }

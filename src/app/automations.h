@@ -26,6 +26,11 @@ const char* defaultTemplate(int key, uint8_t lang);
 enum Outcome : uint8_t { SENT, COOLDOWN, LIMIT, AIRTIME, DENIED, MQTT };
 const char* outcomeLabel(Outcome o, uint8_t lang);
 
+// "palavra=resposta" ou "palavra: resposta" (o teclado do T-Deck não tem "=").
+// Separa no primeiro "=" ou, sem ele, no primeiro ":"; tira os espaços à volta.
+// Devolve false sem separador ou sem palavra.
+bool splitCustomRule(const char* in, char* word, size_t wordCap, char* reply, size_t replyCap);
+
 struct Request {
   uint32_t from = 0;
   const char* text = "";

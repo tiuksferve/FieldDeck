@@ -485,4 +485,23 @@ void Engine::preview(int key, const char* tpl, const View& view, char* out, size
   replyText(key, -1, r, v2, out, cap);
 }
 
+bool splitCustomRule(const char* in, char* word, size_t wordCap, char* reply, size_t replyCap) {
+  if (wordCap) word[0] = 0;
+  if (replyCap) reply[0] = 0;
+  const char* sep = strchr(in, '=');
+  if (!sep) sep = strchr(in, ':');
+  if (!sep || !wordCap || !replyCap) return false;
+  auto copyTrim = [](const char* b, const char* e, char* out, size_t cap) {
+    while (b < e && (*b == ' ' || *b == '\t')) b++;
+    while (e > b && (e[-1] == ' ' || e[-1] == '\t')) e--;
+    size_t n = size_t(e - b);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, b, n);
+    out[n] = 0;
+  };
+  copyTrim(in, sep, word, wordCap);
+  copyTrim(sep + 1, in + strlen(in), reply, replyCap);
+  return word[0] != 0;
+}
+
 }  // namespace autom

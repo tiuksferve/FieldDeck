@@ -724,7 +724,18 @@ static void testChannelMqtt() {
   config::get() = Config();
 }
 
+static void testCustomRuleSplit() {
+  char w[16], r[64];
+  CHECK(autom::splitCustomRule("ping=pong", w, sizeof(w), r, sizeof(r)) && !strcmp(w, "ping") && !strcmp(r, "pong"), "regra: ping=pong");
+  CHECK(autom::splitCustomRule("ola: Bom dia, 10:30", w, sizeof(w), r, sizeof(r)) && !strcmp(w, "ola") &&
+        !strcmp(r, "Bom dia, 10:30"), "regra com dois pontos: %s|%s", w, r);
+  CHECK(autom::splitCustomRule("a:b=c", w, sizeof(w), r, sizeof(r)) && !strcmp(w, "a:b") && !strcmp(r, "c"), "regra: o = tem prioridade");
+  CHECK(!autom::splitCustomRule("sem separador", w, sizeof(w), r, sizeof(r)) && !w[0] && !r[0], "regra sem separador");
+  CHECK(!autom::splitCustomRule("  : resposta", w, sizeof(w), r, sizeof(r)), "regra sem palavra");
+}
+
 int main() {
+  testCustomRuleSplit();
   testAutomationsPure();
   testNodeEvictionKeepsFavorites();
   testFrequencyAndAirtime();

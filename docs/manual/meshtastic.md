@@ -184,7 +184,7 @@ triângulo amarelo na borda.
 `sinal`, `nos`, `dist`, `pos`, `hora` ou `ajuda`, e o T-Deck responde sozinho.
 Espaço liga e desliga cada comando, `w` escolhe entre responder a todos ou só
 aos favoritos, e o clique edita a resposta (com pré-visualização). Para criar
-uma resposta sua, escreva `palavra=resposta`. Há limites de frequência para não
+uma resposta sua, escreva `palavra: resposta` (o `:` está em Alt + H; `palavra=resposta` também serve). Há limites de frequência para não
 encher o canal.
 
 **Som:** cada canal e as mensagens diretas podem ter aviso sonoro (duas notas
