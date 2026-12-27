@@ -252,7 +252,7 @@ static void drawNodeDetail(const Node& n) {
   txt(68, y + 23, f, C_DIM, F_SMALL);
   hopsText(n, a, sizeof(a));
   int px = 68;
-  px += pill(px, y + 37, a, n.viaMqtt ? C_PURPLE : C_BLUE, n.viaMqtt ? rgb(45, 35, 70) : C_BLUE_D) + 5;
+  px += pill(px, y + 37, a, n.viaMqtt ? C_PURPLE : C_BLUE, n.viaMqtt ? C_PURPLE_D : C_BLUE_D) + 5;
   fmtAge(now - n.lastHeardMs, a, sizeof(a));
   snprintf(buf, sizeof(buf), "%s %s", L("ouvido", "heard"), a);
   px += pill(px, y + 37, buf, freshColor(now - n.lastHeardMs), C_ACCENT_D) + 5;
@@ -261,11 +261,11 @@ static void drawNodeDetail(const Node& n) {
     const char* kt = n.keyMismatch ? L("chave mudou!", "key changed!") : n.hasPublicKey ? L("PKI", "PKI") : L("sem chave", "no key");
     const uint16_t kc = n.keyMismatch ? C_RED : n.hasPublicKey ? C_ACCENT : C_ORANGE;
     if (px + txtW(kt, F_SMALL) + 12 < W - 10)
-      px += pill(px, y + 37, kt, kc, n.keyMismatch ? rgb(70, 25, 25) : n.hasPublicKey ? C_ACCENT_D : rgb(70, 45, 20)) + 5;
+      px += pill(px, y + 37, kt, kc, n.keyMismatch ? C_RED_D : n.hasPublicKey ? C_ACCENT_D : C_ORANGE_D) + 5;
   }
   if (n.hasEnv) {
     snprintf(buf, sizeof(buf), "%.1f\xC2\xB0" "C %.0f%%", n.env.temperature, n.env.humidity);
-    if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, rgb(18, 52, 58));
+    if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, C_CYAN_D);
   }
   // quatro números
   y += 62;
@@ -948,8 +948,11 @@ static void drawNav() {
   // bússola: cima = curso GPS quando nos mexemos, senão o norte
   const int cx = 82, cy = TOP + 95, R = 70;
   const bool moving = g.fix && g.speedKmh > 3;
-  const float up = moving ? g.courseDeg : 0;
+  // Definição "Bússola": segue o rumo do GPS (em movimento) ou norte sempre em cima.
+  const bool courseUp = moving && !config::get().compass;
+  const float up = courseUp ? g.courseDeg : 0;
   drawCompass(cx, cy, R, up);
+  if (moving && !courseUp) drawCourseMark(cx, cy, R, g.courseDeg);
   const Node* t = D.nodes->get(focusNode);
   const int x0 = 166;
   int y = TOP + 6;
@@ -964,7 +967,8 @@ static void drawNav() {
     double km = haversineKm(g.lat, g.lon, t->lat(), t->lon());
     double brg = bearingDeg(g.lat, g.lon, t->lat(), t->lon());
     float rel = float(brg) - up;
-    bool ahead = fabsf(fmodf(rel + 540.0f, 360.0f) - 180.0f) < 15;
+    const float relCourse = float(brg) - (moving ? g.courseDeg : 0);  // à frente = no nosso rumo
+    bool ahead = fabsf(fmodf(relCourse + 540.0f, 360.0f) - 180.0f) < 15;
     uint16_t col = ahead || !moving ? C_ACCENT : C_GOLD;
     drawNeedle(cx, cy, R, rel, col);
     y = drawDistance(x0, y, km, brg, col);
@@ -978,7 +982,7 @@ static void drawNav() {
     snprintf(buf, sizeof(buf), "SNR %.1f dB \xC2\xB7 %s", t->snr, hops);
     txt(x0, y, buf, C_DIM, F_SMALL);
     y += 13;
-    txt(x0, y, moving ? L("cima = curso GPS", "up = GPS course") : L("cima = norte", "up = north"), C_FAINT, F_SMALL);
+    txt(x0, y, courseUp ? L("cima = curso GPS", "up = GPS course") : moving ? L("cima = norte \xC2\xB7 rumo a amarelo", "up = north \xC2\xB7 course in yellow") : L("cima = norte", "up = north"), C_FAINT, F_SMALL);
   } else {
     cv.fillCircle(cx, cy, 5, C_TEXT);
     txt(x0, y + 4, t ? (!g.fix ? L("\xC3\x80 espera de GPS", "Waiting for GPS fix") : L("Sem posi\xC3\xA7\xC3\xA3o", "No position"))
@@ -1030,7 +1034,7 @@ static void drawTrace() {
       break;
     case TraceState::TIMEOUT:
       snprintf(buf, sizeof(buf), "%s", L("sem resposta", "no reply"));
-      pill(W - 12 - txtW(buf, F_SMALL) - 12, y + 8, buf, C_RED, rgb(64, 24, 24));
+      pill(W - 12 - txtW(buf, F_SMALL) - 12, y + 8, buf, C_RED, C_RED_D);
       break;
     case TraceState::DONE:
       snprintf(buf, sizeof(buf), "%.1f s", (tr.doneMs - tr.startedMs) / 1000.0f);
@@ -1613,7 +1617,7 @@ enum CfgField {
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_CH_FIRST, CF_SND_CH_LAST = CF_SND_CH_FIRST + MAX_CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_H_SEC, CF_SEC_STATE, CF_SEC_PUB, CF_SEC_EXPORT, CF_SEC_IMPORT, CF_SEC_NEW,
-  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_DEL_DMS, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -1716,6 +1720,9 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%s", L("muda a identidade", "new identity")); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
+    case CF_THEME: lab("Tema", "Theme"); snprintf(fv.value, sizeof(fv.value), "%s", c.theme ? L("claro", "light") : L("escuro", "dark")); break;
+    case CF_COMPASS: lab("B\xC3\xBAssola na navega\xC3\xA7\xC3\xA3o", "Navigation compass");
+      snprintf(fv.value, sizeof(fv.value), "%s", c.compass ? L("norte em cima", "north up") : L("segue o rumo (GPS)", "course up (GPS)")); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
     case CF_DST: lab("Hora de ver\xC3\xA3o UE", "EU summer time"); yes(c.euDst); break;
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
@@ -1921,6 +1928,8 @@ static void handleConfig(const InputEvent& ev) {
     case CF_POS_MIN: clampAdd(c.positionMin, delta * 5, 0, 1440); break;
     case CF_TEL_MIN: clampAdd(c.telemetryMin, delta * 5, 0, 1440); break;
     case CF_LANG: c.lang = c.lang ? 0 : 1; break;
+    case CF_THEME: c.theme = c.theme ? 0 : 1; break;
+    case CF_COMPASS: c.compass = c.compass ? 0 : 1; break;
     case CF_TZ: clampAdd(c.tzMin, delta * 30, -720, 840); break;
     case CF_DST: c.euDst = !c.euDst; break;
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
@@ -2290,6 +2299,7 @@ void loop() {
   const uint32_t now = millis();
   const Config& c = config::get();
   langEn = c.lang;
+  if (useTheme(c.theme)) dirty = true;
   setSnrSpreadingFactor(D.mesh->preset().sf);
   if (screenOn && !locked && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
     lockNow();  // o repouso também trava
@@ -2380,6 +2390,7 @@ void begin(const Deps& deps) {
   D = deps;
   soundMark = millis();
   langEn = config::get().lang;
+  useTheme(config::get().theme);
   initDisplay(config::get().brightness);
 }
 

@@ -176,7 +176,9 @@ histórico e o canal fica. Para apagar todas as diretas de uma vez, use
 
 **Ir ter com alguém:** escolha o nó e carregue em `n`. A *Navegação* mostra a
 distância e uma seta. Em movimento, o cimo da bússola é a direção em que
-caminha.
+caminha. Se preferir o norte sempre em cima, escolha *Configuração › Sistema ›
+Bússola na navegação › norte em cima*. O seu rumo aparece então como um
+triângulo amarelo na borda.
 
 **Automações:** com o bot ligado, outros nós podem enviar-lhe `ping`, `info`,
 `sinal`, `nos`, `dist`, `pos`, `hora` ou `ajuda`, e o T-Deck responde sozinho.

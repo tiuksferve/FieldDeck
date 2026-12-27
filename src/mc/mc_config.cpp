@@ -76,6 +76,7 @@ void hashtagKey(const char* name, uint8_t out[16]) {
 
 #ifdef ARDUINO
 #include <Preferences.h>
+#include <stddef.h>
 
 bool mc::load() {
   defaults(g_cfg);
@@ -86,6 +87,15 @@ bool mc::load() {
     Config tmp;
     ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == CONFIG_VERSION;
     if (ok) g_cfg = tmp;
+  } else if (p.getUShort("ver", 0) == 1 && p.getBytesLength("cfg") <= offsetof(Config, theme)) {
+    // versão anterior: os campos novos estão no fim e ficam com o valor por defeito
+    Config tmp = g_cfg;
+    const size_t len = p.getBytesLength("cfg");
+    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == 1;
+    if (ok) {
+      tmp.version = CONFIG_VERSION;
+      g_cfg = tmp;
+    }
   }
   p.end();
   return ok;

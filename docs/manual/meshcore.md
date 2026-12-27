@@ -43,7 +43,7 @@ forma, por isso a interface também:
 | **Mensagens** | canais, conversas diretas e rooms |
 | **Canais** | os canais de grupo ouvidos no ar, mesmo os que ainda não tem, e a procura por `#nome` |
 | **Mapa** | os contactos com posição e o caminho, pelos repetidores, até ao contacto escolhido |
-| **Navegação** | bússola, distância e rumo até um contacto |
+| **Navegação** | bússola, distância e rumo até um contacto (o cimo segue o rumo do GPS ou fica no norte, à escolha em *Configuração › Sistema*) |
 | **Repetidores** | entrar num repetidor, ver o estado dele e abrir as rooms |
 | **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação, repetidores do último salto e receção do rádio (erros de CRC e atrasos a ler pacotes) |
 | **Sniffer** | todos os pacotes ouvidos, com os tipos MeshCore |
@@ -116,10 +116,10 @@ T-Deck tenta dar-lhe nome com os canais que já tem, com o *Public* e com uma
 lista de `#hashtags` comuns. Só mostra um nome quando consegue decifrar a
 mensagem com ele, por isso não há nomes falsos.
 
-- **NO T-DECK**: já está nas suas definições. `OK` abre a conversa.
-- **NOVO**: o nome foi descoberto. `OK` junta-o no primeiro lugar livre e
+- **adicionado**: já está nas suas definições. `OK` abre a conversa.
+- **adicionar**: o nome foi descoberto. `OK` junta-o no primeiro lugar livre e
   abre a conversa.
-- **PRIVADO**: ouve-se, mas sem a chave não se lê nem se sabe o nome. Peça a
+- **privado**: ouve-se, mas sem a chave não se lê nem se sabe o nome. Peça a
   chave a quem usa o canal.
 
 `B` procura um nome: escreva-o (com ou sem `#`) e carregue em Enter. Se o canal

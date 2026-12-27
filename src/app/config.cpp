@@ -226,7 +226,8 @@ bool config::load() {
     Config tmp;
     ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == CONFIG_VERSION;
     if (ok) g_config = tmp;
-  } else if ((ver == 4 && len == offsetof(Config, ignoreMqtt)) || (ver == 5 && len == offsetof(Config, chUplink))) {
+  } else if ((ver == 4 && len == offsetof(Config, ignoreMqtt)) || (ver == 5 && len == offsetof(Config, chUplink)) ||
+             (ver == 6 && len <= offsetof(Config, theme))) {
     // Firmware anterior: os campos novos estão no fim e ficam com o valor por defeito.
     Config tmp;
     ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == ver;

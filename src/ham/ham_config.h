@@ -4,7 +4,7 @@
 
 namespace hamcfg {
 
-constexpr uint16_t VERSION = 1;
+constexpr uint16_t VERSION = 2;  // 2: + tema (a 1 lê-se como prefixo)
 
 struct Config {
   uint16_t version = VERSION;
@@ -42,6 +42,9 @@ struct Config {
   bool euDst = true;
   uint8_t brightness = 12;
   uint16_t screenOffS = 120;
+  // ── versão 2 ── (alignas: começa depois do fim da estrutura antiga, com o
+  // enchimento; as definições antigas lêem-se como prefixo)
+  alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
 };
 
 Config& get();

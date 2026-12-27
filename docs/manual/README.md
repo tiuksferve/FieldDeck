@@ -62,6 +62,9 @@ a salta.
 | algarismos `1`…`9` e `0` | saltar para um separador (fora dos campos de texto); o `0` é o 10.º (a Configuração no M-Powered e no MeshCore), menos no mapa, onde é o zoom automático |
 | clique enquanto escreve | acentos: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
 
+**Tema:** escuro por defeito. Para um ecrã claro, que se lê melhor ao sol,
+escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda logo).
+
 **Ecrã tátil** (pode desligar-se em *Configuração › Sistema*):
 
 | Gesto | O que faz |

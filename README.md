@@ -61,7 +61,7 @@ partições do Launcher. Em *Configuração → Voltar ao Launcher* reinicia par
 | 📋 Nós: cartões, favoritos, SNR, saltos, bateria, frescura | **Nós**: lista ordenável (recentes/SNR/distância/nome), ★ favoritos, menu de acções por nó |
 | 💬 Mensagens: canais 0–7, DMs, respostas `reply_id`, ACK/NAK, "⚠ enviada, não confirmada" | **Mensagens**: o mesmo, incluindo respostas e a confirmação por retransmissão ouvida |
 | 🗺 Mapa Leaflet | **Mapa** com mosaicos offline do cartão SD (zoom automático ou manual); sem mosaicos, um radar com anéis de distância. Ambos mostram traceroute e ligações NeighborInfo |
-| 🧭 Navegação + bússola | **Navegação**: rosa dos ventos (cima = curso GPS em movimento), distância e rumo, nós por distância, estado do GPS |
+| 🧭 Navegação + bússola | **Navegação**: rosa dos ventos (cima = curso GPS em movimento, ou norte em cima à escolha), distância e rumo, nós por distância, estado do GPS |
 | 📡 Traceroute | **Traceroute**: ida e volta com SNR por salto, 30 s entre pedidos |
 | ⚙️ Configuração (21 secções do nó) | **Configuração**: utilizador, LoRa, 8 canais, posição, sistema. **Importa o URL de canais** |
 | 📊 Métricas (13 secções) | **Métricas** (8 páginas): visão geral, nó local, canal e airtime (duty cycle vs 10 %), RF, tráfego, fiabilidade e latência, vizinhança e alcance, bateria |

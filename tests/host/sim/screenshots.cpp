@@ -860,5 +860,31 @@ int main() {
   shot("nos-procurar");
   key('\r');
   key(0x08);  // tira o filtro
+  // ── bússola com o norte em cima, em movimento ──
+  g_gps.speedKmh = 42;
+  g_gps.courseDeg = 75;
+  selectNode(peers[2].num);
+  key('n');
+  shot("navegacao-rumo");
+  config::get().compass = 1;
+  shot("navegacao-norte");
+  config::get().compass = 0;
+  g_gps.speedKmh = 0;
+  // ── tema claro ──
+  config::get().theme = 1;
+  key('1');
+  shot("tema-claro-nos");
+  key('2');
+  press(IN_CLICK);
+  shot("tema-claro-conversa");
+  key(0x08);
+  key('6');
+  shot("tema-claro-metricas");
+  key('3');
+  shot("tema-claro-mapa");
+  key('1');
+  key('0');
+  shot("tema-claro-configuracao");
+  config::get().theme = 0;
   return g_checkFail ? 1 : 0;
 }

@@ -35,29 +35,78 @@
 namespace ui {
 
 // ── aparência ───────────────────────────────────────────────────────────────
-// Modo escuro, superfícies em camadas e verde como destaque.
+// Superfícies em camadas e verde como destaque, em tema escuro ou claro.
 static constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
   return uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
-static constexpr uint16_t C_BG = rgb(13, 16, 21);
-static constexpr uint16_t C_PANEL = rgb(22, 27, 34);    // superfície (cartões, barras)
-static constexpr uint16_t C_PANEL2 = rgb(30, 37, 47);   // superfície elevada (seleção)
-static constexpr uint16_t C_LINE = rgb(41, 49, 61);     // divisórias
-static constexpr uint16_t C_TEXT = rgb(232, 235, 240);
-static constexpr uint16_t C_DIM = rgb(139, 149, 165);
-static constexpr uint16_t C_FAINT = rgb(90, 100, 116);
-static constexpr uint16_t C_ACCENT = rgb(103, 234, 148);  // verde
-static constexpr uint16_t C_ACCENT_D = rgb(31, 59, 43);
-static constexpr uint16_t C_BLUE = rgb(74, 163, 255);
-static constexpr uint16_t C_BLUE_D = rgb(27, 51, 80);
-static constexpr uint16_t C_GOLD = rgb(245, 197, 66);
-static constexpr uint16_t C_GOLD_D = rgb(58, 46, 18);
-static constexpr uint16_t C_RED = rgb(255, 92, 92);
-static constexpr uint16_t C_ORANGE = rgb(255, 169, 77);
-static constexpr uint16_t C_CYAN = rgb(77, 216, 230);
-static constexpr uint16_t C_PURPLE = rgb(180, 140, 255);
-static constexpr uint16_t C_SEL = C_PANEL2;
-static constexpr uint16_t C_MINE = C_BLUE_D;
+// As cores são variáveis: o tema (escuro ou claro) escolhe-se nas definições
+// de cada app e muda com applyTheme(). Os *_D são os fundos das etiquetas.
+static uint16_t C_BG, C_PANEL, C_PANEL2, C_LINE;  // fundo; superfície; elevada (seleção); divisórias
+static uint16_t C_TEXT, C_DIM, C_FAINT;
+static uint16_t C_ACCENT, C_ACCENT_D;              // verde
+static uint16_t C_BLUE, C_BLUE_D, C_GOLD, C_GOLD_D;
+static uint16_t C_RED, C_RED_D, C_ORANGE, C_ORANGE_D, C_CYAN, C_CYAN_D, C_PURPLE, C_PURPLE_D;
+static uint16_t C_SEL, C_MINE;
+static bool themeLight = false;
+
+static void applyTheme(bool light) {
+  themeLight = light;
+  if (!light) {  // escuro (o original)
+    C_BG = rgb(13, 16, 21);
+    C_PANEL = rgb(22, 27, 34);
+    C_PANEL2 = rgb(30, 37, 47);
+    C_LINE = rgb(41, 49, 61);
+    C_TEXT = rgb(232, 235, 240);
+    C_DIM = rgb(139, 149, 165);
+    C_FAINT = rgb(90, 100, 116);
+    C_ACCENT = rgb(103, 234, 148);
+    C_ACCENT_D = rgb(31, 59, 43);
+    C_BLUE = rgb(74, 163, 255);
+    C_BLUE_D = rgb(27, 51, 80);
+    C_GOLD = rgb(245, 197, 66);
+    C_GOLD_D = rgb(58, 46, 18);
+    C_RED = rgb(255, 92, 92);
+    C_RED_D = rgb(64, 24, 24);
+    C_ORANGE = rgb(255, 169, 77);
+    C_ORANGE_D = rgb(70, 45, 20);
+    C_CYAN = rgb(77, 216, 230);
+    C_CYAN_D = rgb(18, 52, 58);
+    C_PURPLE = rgb(180, 140, 255);
+    C_PURPLE_D = rgb(45, 35, 70);
+  } else {  // claro: papel, texto escuro e destaques mais carregados (contraste ao sol)
+    C_BG = rgb(246, 247, 249);
+    C_PANEL = rgb(231, 234, 239);
+    C_PANEL2 = rgb(212, 218, 227);
+    C_LINE = rgb(194, 201, 211);
+    C_TEXT = rgb(20, 24, 31);
+    C_DIM = rgb(78, 88, 104);
+    C_FAINT = rgb(122, 132, 147);
+    C_ACCENT = rgb(18, 140, 70);
+    C_ACCENT_D = rgb(204, 238, 214);
+    C_BLUE = rgb(22, 104, 210);
+    C_BLUE_D = rgb(208, 225, 249);
+    C_GOLD = rgb(170, 118, 0);
+    C_GOLD_D = rgb(250, 233, 190);
+    C_RED = rgb(200, 36, 36);
+    C_RED_D = rgb(250, 214, 214);
+    C_ORANGE = rgb(200, 98, 0);
+    C_ORANGE_D = rgb(252, 225, 198);
+    C_CYAN = rgb(0, 128, 145);
+    C_CYAN_D = rgb(204, 237, 242);
+    C_PURPLE = rgb(112, 72, 205);
+    C_PURPLE_D = rgb(228, 219, 250);
+  }
+  C_SEL = C_PANEL2;
+  C_MINE = C_BLUE_D;
+}
+// Chamado a cada volta: muda as cores se a definição mudou (true = redesenhar).
+static bool useTheme(bool light) {
+  static bool applied = false;
+  if (applied && light == themeLight) return false;
+  applied = true;
+  applyTheme(light);
+  return true;
+}
 
 // Inter (SIL OFL) em VLW suavizado, gerado por tools/mkvlw.py.
 static lgfx::VLWfont vR10, vR12, vB10, vB12, vB16, vB34;
@@ -1536,6 +1585,16 @@ static void drawCompass(int cx, int cy, int R, float up) {
     int x = cx + int(sinf(a) * (R - 22)), y = cy - int(cosf(a) * (R - 22));
     txt(x, y + 1, (langEn ? ptsEn : pts)[i], i == 0 ? C_RED : C_DIM, i == 0 ? F_BOLD : F_SMALL, textdatum_t::middle_center);
   }
+}
+
+// Com o norte em cima: o nosso rumo, um triângulo na borda da bússola.
+static void drawCourseMark(int cx, int cy, int R, float relDeg) {
+  const float a = relDeg * float(M_PI) / 180.0f;
+  const float s = sinf(a), c = cosf(a);
+  const int tx = cx + int(s * (R - 3)), ty = cy - int(c * (R - 3));
+  const int bx = cx + int(s * (R - 15)), by = cy - int(c * (R - 15));
+  const int lx = bx + int(c * 6), ly = by + int(s * 6), rx = bx - int(c * 6), ry = by - int(s * 6);
+  cv.fillTriangle(tx, ty, lx, ly, rx, ry, C_GOLD);
 }
 
 static void drawNeedle(int cx, int cy, int R, float relDeg, uint16_t col) {

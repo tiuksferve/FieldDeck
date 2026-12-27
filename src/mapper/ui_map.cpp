@@ -41,7 +41,7 @@ static bool confirmClear = false;
 static uint16_t netColor(uint8_t n) { return n == cov::NET_MC ? C_BLUE : C_ACCENT; }
 static uint16_t netColorD(uint8_t n) { return n == cov::NET_MC ? C_BLUE_D : C_ACCENT_D; }
 static uint16_t levelColor(float snr) {
-  static const uint16_t c[] = {C_ACCENT, C_GOLD, C_ORANGE, C_RED};
+  const uint16_t c[] = {C_ACCENT, C_GOLD, C_ORANGE, C_RED};
   return c[cov::snrLevel(snr)];
 }
 // Uma sonda vale pelo pior dos dois sentidos.
@@ -230,7 +230,7 @@ static void legend() {
   int x = 8;
   const int y = MAP_BOTTOM - 10;
   static const char* lab[] = {"5+", "0", "-10", ""};
-  static const uint16_t col[] = {C_ACCENT, C_GOLD, C_ORANGE, C_RED};
+  const uint16_t col[] = {C_ACCENT, C_GOLD, C_ORANGE, C_RED};
   cv.fillRoundRect(4, y - 8, 158, 16, 6, C_PANEL);
   for (int i = 0; i < 4; i++) {
     cv.fillCircle(x + 3, y, 3, col[i]);
@@ -493,7 +493,7 @@ enum CfgField {
   CF_H_NET, CF_MODE, CF_ALT, CF_MT_INFO, CF_MC_INFO,
   CF_H_PROBE, CF_PROBES, CF_T_MT, CF_T_MC, CF_EVERY_M, CF_EVERY_S, CF_PROBE_NOW, CF_SND, CF_VOL,
   CF_H_SAMPLES, CF_HEARD, CF_PROBES_ONLY, CF_SAVE_SD, CF_COUNT_INFO, CF_EXPORT, CF_CLEAR,
-  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
 };
@@ -558,6 +558,7 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%s", confirmClear ? L("OK outra vez para apagar", "OK again to delete") : ""); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
+    case CF_THEME: lab("Tema", "Theme"); snprintf(fv.value, sizeof(fv.value), "%s", c.theme ? L("claro", "light") : L("escuro", "dark")); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
     case CF_DST: lab("Hora de ver\xC3\xA3o UE", "EU summer time"); yes(c.euDst); break;
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
@@ -636,6 +637,7 @@ static void handleConfig(const InputEvent& ev) {
       toast(L("Amostras apagadas", "Samples deleted"));
       return;
     case CF_LANG: c.lang = !c.lang; break;
+    case CF_THEME: c.theme = c.theme ? 0 : 1; break;
     case CF_TZ: clampAdd(c.tzMin, delta * 30, -720, 840); break;
     case CF_DST: c.euDst = !c.euDst; break;
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
@@ -742,6 +744,7 @@ void loop() {
   const uint32_t now = millis();
   const mapcfg::Config& c = mapcfg::get();
   langEn = c.lang;
+  if (useTheme(c.theme)) dirty = true;
   if (screenOn && !locked && c.screenOffS && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
     lockNow();  // o repouso também trava
   }
@@ -787,6 +790,7 @@ void splashRedraw() { bootRedraw(); }
 void begin(const MapDeps& deps) {
   D = deps;
   langEn = mapcfg::get().lang;
+  useTheme(mapcfg::get().theme);
   initDisplay(mapcfg::get().brightness);
 }
 

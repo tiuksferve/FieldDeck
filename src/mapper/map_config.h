@@ -7,7 +7,7 @@
 
 namespace mapcfg {
 
-constexpr uint16_t VERSION = 1;
+constexpr uint16_t VERSION = 2;  // 2: + tema (a 1 lê-se como prefixo)
 
 enum Filter : uint8_t { F_ALL, F_MT, F_MC };
 
@@ -22,6 +22,9 @@ struct Config {
   bool euDst = true;
   uint8_t brightness = 12;      // 1–16
   uint16_t screenOffS = 0;      // 0 = nunca (num percurso o ecrã fica ligado)
+  // ── versão 2 ── (alignas: começa depois do fim da estrutura antiga, com o
+  // enchimento; as definições antigas lêem-se como prefixo)
+  alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
 };
 
 Config& get();

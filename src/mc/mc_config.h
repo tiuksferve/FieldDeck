@@ -6,7 +6,7 @@
 namespace mc {
 
 constexpr int CHANNELS = 8;
-constexpr uint16_t CONFIG_VERSION = 1;
+constexpr uint16_t CONFIG_VERSION = 2;  // 2: + tema e bússola (a 1 lê-se como prefixo)
 
 // Canal de grupo: público (chave conhecida), #hashtag (chave = SHA-256 do nome)
 // ou privado (chave aleatória partilhada à parte).
@@ -45,6 +45,10 @@ struct Config {
   uint16_t screenOffS = 60;
   bool sdLog = true;
   ChannelCfg channel[CHANNELS];
+  // ── versão 2 ── (alignas: começa depois do fim da estrutura antiga, com o
+  // enchimento; as definições antigas lêem-se como prefixo)
+  alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
+  uint8_t compass = 0;           // Navegação: 0 = cima é o rumo do GPS, 1 = norte em cima
 };
 
 Config& config();

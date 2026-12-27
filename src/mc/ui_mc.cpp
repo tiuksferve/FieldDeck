@@ -37,7 +37,7 @@ static const char* tabName(int t) {
 }
 
 // A cor do MeshCore no ecrã inicial e nos destaques próprios.
-static constexpr uint16_t C_MC = C_BLUE;
+static uint16_t& C_MC = C_BLUE;  // segue o tema
 
 // ── estado ──────────────────────────────────────────────────────────────────
 static Tab tab = T_CONTACTS;
@@ -169,8 +169,8 @@ static uint16_t typeColor(uint8_t t) {
 static uint16_t typeColorD(uint8_t t) {
   switch (t) {
     case ADV_TYPE_REPEATER: return C_GOLD_D;
-    case ADV_TYPE_ROOM: return rgb(45, 35, 70);
-    case ADV_TYPE_SENSOR: return rgb(18, 52, 58);
+    case ADV_TYPE_ROOM: return C_PURPLE_D;
+    case ADV_TYPE_SENSOR: return C_CYAN_D;
     default: return C_BLUE_D;
   }
 }
@@ -395,7 +395,7 @@ static void drawContactDetail(ContactInfo& c) {
   if (x && x->hops >= 0) {
     hopsTextOf(x->hops, a, sizeof(a));
     snprintf(buf, sizeof(buf), "advert %s", a);
-    if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, rgb(18, 52, 58));
+    if (px + txtW(buf, F_SMALL) + 12 < W - 10) pill(px, y + 37, buf, C_CYAN, C_CYAN_D);
   }
   // quatro números
   y += 62;
@@ -1061,10 +1061,11 @@ static void drawChannels() {
     badge(9, y + 7, a, h.known ? C_BLUE_D : C_PANEL, 30, 17, h.known ? C_BLUE : C_DIM, F_SMALLB);
     const char* st;
     uint16_t stc, stbg;
-    if (h.slot >= 0) { st = L("NO T-DECK", "ADDED"); stc = C_ACCENT; stbg = C_ACCENT_D; }
-    else if (h.known) { st = L("NOVO", "NEW"); stc = C_GOLD; stbg = C_GOLD_D; }
-    else { st = L("PRIVADO", "PRIVATE"); stc = C_DIM; stbg = C_PANEL; }
-    const int sw = badge(46, y + 3, st, stbg, 0, 13, stc, F_SMALLB) + 6;
+    // já nas definições / OK junta-o / sem chave (letra pequena: o nome é o que importa)
+    if (h.slot >= 0) { st = L("adicionado", "added"); stc = C_ACCENT; stbg = C_ACCENT_D; }
+    else if (h.known) { st = L("adicionar", "add"); stc = C_GOLD; stbg = C_GOLD_D; }
+    else { st = L("privado", "private"); stc = C_DIM; stbg = C_PANEL; }
+    const int sw = badge(46, y + 4, st, stbg, 0, 11, stc, F_SMALL) + 6;
     fit(h.known ? h.name : L("canal sem nome", "unnamed channel"), W - 150 - sw, f, sizeof(f), F_BOLD);
     txt(46 + sw, y + 3, f, h.known ? C_TEXT : C_DIM, F_BOLD);
     if (h.known && h.text[0]) snprintf(buf, sizeof(buf), "%s", h.text);
@@ -1117,7 +1118,7 @@ static void handleChannels(const InputEvent& ev) {
     const mc::HeardChannel& h = NODE.heardChannel(chOrder[chSel]);
     if (h.slot >= 0) openChannel(h.slot);
     else if (h.known) { char n[32]; snprintf(n, sizeof(n), "%s", h.name); addAndOpen(n); }
-    else toast(L("Privado: pe\xC3\xA7a a chave e junte-o em Configura\xC3\xA7\xC3\xA3o", "Private: ask for the key, add it in Settings"));
+    else toast(L("Privado: pe\xC3\xA7" "a a chave e junte-o em Configura\xC3\xA7\xC3\xA3o", "Private: ask for the key, add it in Settings"));
   }
 }
 
@@ -1258,8 +1259,11 @@ static void drawNav() {
   char buf[96], f[64];
   const int cx = 82, cy = TOP + 95, R = 70;
   const bool moving = g.fix && g.speedKmh > 3;
-  const float up = moving ? g.courseDeg : 0;
+  // Definição "Bússola": segue o rumo do GPS (em movimento) ou norte sempre em cima.
+  const bool courseUp = moving && !mc::config().compass;
+  const float up = courseUp ? g.courseDeg : 0;
   drawCompass(cx, cy, R, up);
+  if (moving && !courseUp) drawCourseMark(cx, cy, R, g.courseDeg);
   ContactInfo* t = NODE.contactByKey(focusKey);
   const int x0 = 166;
   int y = TOP + 6;
@@ -1274,7 +1278,8 @@ static void drawNav() {
     double km = haversineKm(g.lat, g.lon, latOf(*t), lonOf(*t));
     double brg = bearingDeg(g.lat, g.lon, latOf(*t), lonOf(*t));
     float rel = float(brg) - up;
-    bool ahead = fabsf(fmodf(rel + 540.0f, 360.0f) - 180.0f) < 15;
+    const float relCourse = float(brg) - (moving ? g.courseDeg : 0);  // à frente = no nosso rumo
+    bool ahead = fabsf(fmodf(relCourse + 540.0f, 360.0f) - 180.0f) < 15;
     uint16_t col = ahead || !moving ? C_ACCENT : C_GOLD;
     drawNeedle(cx, cy, R, rel, col);
     y = drawDistance(x0, y, km, brg, col);
@@ -1290,7 +1295,7 @@ static void drawNav() {
     snprintf(buf, sizeof(buf), "%s \xC2\xB7 %s", typeName(t->type), p);
     txt(x0, y, buf, C_DIM, F_SMALL);
     y += 13;
-    txt(x0, y, moving ? L("cima = curso GPS", "up = GPS course") : L("cima = norte", "up = north"), C_FAINT, F_SMALL);
+    txt(x0, y, courseUp ? L("cima = curso GPS", "up = GPS course") : moving ? L("cima = norte \xC2\xB7 rumo a amarelo", "up = north \xC2\xB7 course in yellow") : L("cima = norte", "up = north"), C_FAINT, F_SMALL);
   } else {
     cv.fillCircle(cx, cy, 5, C_TEXT);
     txt(x0, y + 4, t ? (!g.fix ? L("\xC3\x80 espera de GPS", "Waiting for GPS fix") : L("Sem posi\xC3\xA7\xC3\xA3o", "No position"))
@@ -1343,7 +1348,7 @@ static void sessionPill(int x, int y, const mc::Session* s, bool right = false) 
   if (!s || s->state == mc::SS_NONE) { t = L("sem sess\xC3\xA3o", "no session"); fg = C_DIM; bg = C_LINE; }
   else if (s->state == mc::SS_LOGGING_IN) { t = L("a entrar\xE2\x80\xA6", "logging in\xE2\x80\xA6"); fg = C_GOLD; bg = C_GOLD_D; }
   else if (s->state == mc::SS_OK) { t = (s->perms & 1) ? "admin" : L("convidado", "guest"); fg = C_ACCENT; bg = C_ACCENT_D; }
-  else if (s->state == mc::SS_FAILED) { t = L("recusado", "refused"); fg = C_RED; bg = rgb(60, 24, 24); }
+  else if (s->state == mc::SS_FAILED) { t = L("recusado", "refused"); fg = C_RED; bg = C_RED_D; }
   else { t = L("sem resposta", "no reply"); fg = C_ORANGE; bg = C_GOLD_D; }
   int w = txtW(t, F_SMALL) + 12;
   pill(right ? x - w : x, y, t, fg, bg);
@@ -1869,7 +1874,7 @@ enum CfgField {
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_ROOM, CF_SND_CH_FIRST,
   CF_SND_CH_LAST = CF_SND_CH_FIRST + mc::CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
-  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -1955,6 +1960,9 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%s", L("esquece os telem\xC3\xB3veis", "forgets paired phones")); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
+    case CF_THEME: lab("Tema", "Theme"); snprintf(fv.value, sizeof(fv.value), "%s", c.theme ? L("claro", "light") : L("escuro", "dark")); break;
+    case CF_COMPASS: lab("B\xC3\xBAssola na navega\xC3\xA7\xC3\xA3o", "Navigation compass");
+      snprintf(fv.value, sizeof(fv.value), "%s", c.compass ? L("norte em cima", "north up") : L("segue o rumo (GPS)", "course up (GPS)")); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
     case CF_DST: lab("Hora de ver\xC3\xA3o UE", "EU summer time"); yes(c.euDst); break;
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
@@ -2152,6 +2160,8 @@ static void handleConfig(const InputEvent& ev) {
     case CF_GPS: c.gpsEnabled = !c.gpsEnabled; break;
     case CF_SHARE: c.shareLocation = !c.shareLocation; break;
     case CF_LANG: c.lang = c.lang ? 0 : 1; break;
+    case CF_THEME: c.theme = c.theme ? 0 : 1; break;
+    case CF_COMPASS: c.compass = c.compass ? 0 : 1; break;
     case CF_TZ: clampAdd(c.tzMin, delta * 30, -720, 840); break;
     case CF_DST: c.euDst = !c.euDst; break;
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
@@ -2418,6 +2428,7 @@ void loop() {
   const uint32_t now = millis();
   const mc::Config& c = mc::config();
   langEn = c.lang;
+  if (useTheme(c.theme)) dirty = true;
   setSnrSpreadingFactor(c.sf);
   if (screenOn && !locked && c.screenOffS && !textEntryActive() && now - input::lastActivityMs() > c.screenOffS * 1000UL) {
     lockNow();  // o repouso também trava
@@ -2504,6 +2515,7 @@ void begin(const McDeps& deps) {
   D = deps;
   soundMark = millis();
   langEn = mc::config().lang;
+  useTheme(mc::config().theme);
   initDisplay(mc::config().brightness);
 }
 

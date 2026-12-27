@@ -596,5 +596,17 @@ int main() {
   g_bleState = 3;  // app MeshCore ligada por Bluetooth
   press(IN_DOWN, 8);
   shot("configuracao-app");
+  // ── tema claro ──
+  mc::config().theme = 1;
+  key('1');
+  shot("tema-claro-contactos");
+  key('3');
+  shot("tema-claro-canais");
+  key('2');
+  shot("tema-claro-mensagens");
+  key('9');
+  shot("tema-claro-espectro");
+  key('8');
+  mc::config().theme = 0;
   return g_checkFail ? 1 : 0;
 }

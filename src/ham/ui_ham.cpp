@@ -1959,7 +1959,7 @@ enum CfgField {
   CF_H_LOG, CF_POWER, CF_MYREF, CF_CONTEST, CF_CPOWER, CF_CSTART, CF_CEXPORT,
   CF_H_CW, CF_WPM, CF_FWPM, CF_TONE, CF_IDMIN,
   CF_H_SND, CF_SND, CF_VOL,
-  CF_H_SYS, CF_LANG, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
 };
@@ -2049,6 +2049,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_VOL: lab("  Volume", "  Volume"); num(sound::settings().volume, " / 10"); break;
     case CF_H_SYS: fv.type = FT_HEADER; lab("Sistema", "System"); break;
     case CF_LANG: lab("Idioma", "Language"); snprintf(fv.value, sizeof(fv.value), "%s", c.lang ? "English" : "Portugu\xC3\xAAs"); break;
+    case CF_THEME: lab("Tema", "Theme"); snprintf(fv.value, sizeof(fv.value), "%s", c.theme ? L("claro", "light") : L("escuro", "dark")); break;
     case CF_TZ: lab("Fuso (min)", "Timezone (min)"); num(c.tzMin); break;
     case CF_DST: lab("Hora de ver\xC3\xA3o UE", "EU summer time"); yes(c.euDst); break;
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
@@ -2177,6 +2178,7 @@ static void handleConfig(const InputEvent& ev) {
       sound::play(sound::TONE_OK);
       return;
     case CF_LANG: c.lang = !c.lang; break;
+    case CF_THEME: c.theme = c.theme ? 0 : 1; break;
     case CF_TZ: clampAdd(c.tzMin, delta * 30, -720, 840); break;
     case CF_DST: c.euDst = !c.euDst; break;
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
@@ -2301,6 +2303,7 @@ void loop() {
   const uint32_t now = millis();
   const hamcfg::Config& c = hamcfg::get();
   langEn = c.lang;
+  if (useTheme(c.theme)) dirty = true;
   if (screenOn && !locked && c.screenOffS && now - input::lastActivityMs() > c.screenOffS * 1000UL &&
       !(tab == T_SAT && satDetail)) {  // a seguir um satélite o ecrã fica ligado
     lockNow();  // o repouso também trava
@@ -2366,6 +2369,7 @@ void begin(const HamDeps& deps) {
   D = deps;
   langEn = hamcfg::get().lang;
   formReset(false);
+  useTheme(hamcfg::get().theme);
   initDisplay(hamcfg::get().brightness);
 }
 

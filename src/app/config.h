@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-constexpr uint16_t CONFIG_VERSION = 6;  // 5: + MQTT; 6: + MQTT por canal (as antigas lêem-se como prefixo)
+constexpr uint16_t CONFIG_VERSION = 7;  // 5: + MQTT; 6: + MQTT por canal; 7: + tema e bússola (as antigas lêem-se como prefixo)
 constexpr int MAX_CHANNELS = 8;  // como o firmware (índices 0–7)
 constexpr int AUTO_BUILTINS = 8;
 constexpr int AUTO_CUSTOM = 8;
@@ -90,6 +90,10 @@ struct Config {
     chUplink = uint8_t(up ? chUplink | 1 << ch : chUplink & ~(1 << ch));
     chDownlink = uint8_t(down ? chDownlink | 1 << ch : chDownlink & ~(1 << ch));
   }
+  // ── versão 7 ── (alignas: começa depois do fim da estrutura antiga, com o
+  // enchimento; as definições antigas lêem-se como prefixo)
+  alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
+  uint8_t compass = 0;           // Navegação: 0 = cima é o rumo do GPS, 1 = norte em cima
 
   Config() {
     channel[0].enabled = true;
