@@ -685,6 +685,25 @@ static void testTrackballAndSearch() {
   CHECK(db.sorted(out, 8, NodeDB::ONLY_RF, nullptr, 0, 0, false) == 1 && out[0] == 0, "s\xC3\xB3 RF");
 }
 
+// Tabela cheia: despeja o mais antigo, mas não um favorito (nem uma DM).
+static uint32_t g_keepNum = 0;
+static bool keepTest(uint32_t n) { return n == g_keepNum; }
+static void testNodeEvictionKeepsFavorites() {
+  std::unique_ptr<NodeDB> db(new NodeDB);
+  db->setLocal(1);
+  db->touch(1, 0);
+  Node* fav = db->touch(0xFA000001, 0);  // o mais antigo de todos
+  fav->hasPublicKey = true;
+  g_keepNum = fav->num;
+  db->setKeep(keepTest);
+  for (uint32_t i = 0; db->count() < MAX_NODES; i++) db->touch(0x10000000 + i, 1000 + i);
+  db->touch(0x20000000, 900000);  // cheia: um sai
+  CHECK(db->count() == MAX_NODES, "despejo: a tabela fica cheia");
+  CHECK(db->get(0xFA000001) && db->get(0xFA000001)->hasPublicKey, "despejo: o favorito fica, com a chave");
+  CHECK(!db->get(0x10000000), "despejo: sai o mais antigo dos outros");
+  CHECK(db->get(1) && db->get(0x20000000), "despejo: o local e o novo estão");
+}
+
 static void testChannelMqtt() {
   config::get() = Config();
   uint8_t k1[32], k2[16];
@@ -707,6 +726,7 @@ static void testChannelMqtt() {
 
 int main() {
   testAutomationsPure();
+  testNodeEvictionKeepsFavorites();
   testFrequencyAndAirtime();
   testMesh();
   testPrivateChannel();

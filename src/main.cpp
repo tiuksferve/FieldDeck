@@ -162,6 +162,17 @@ static uint32_t saveEpoch(const persist::Pending& p) {
   return p.active() ? p.savedEpoch + (millis() - p.loadMs) / 1000 : 0;
 }
 
+// Favoritos e nós com quem há conversa direta não saem da tabela quando ela
+// enche (com o MQTT enche depressa): com eles ia a chave e a DM falhava.
+static bool keepNode(uint32_t num) {
+  if (config::get().isFavorite(num)) return true;
+  for (size_t i = 0; i < g_msgs->count(); i++) {
+    const Message& m = g_msgs->at(i);
+    if (m.isDm && (m.from == num || m.to == num)) return true;
+  }
+  return false;
+}
+
 static void saveNodes() {
   if (!storage::ok()) return;
   sdpersist::save(NODES_FILE, [](persist::Sink& s) { return g_nodes->save(s, millis(), saveEpoch(g_pendNodes)); });
@@ -489,6 +500,7 @@ void setup() {
   config::load();
   g_nodes = psramNew<NodeDB>();
   g_msgs = psramNew<MessageStore>();
+  g_nodes->setKeep(keepNode);
   g_metrics = psramNew<Metrics>();
   g_bot = psramNew<autom::Engine>();
   g_mesh = new Mesh(*g_nodes, *g_msgs, *g_metrics, *g_bot);

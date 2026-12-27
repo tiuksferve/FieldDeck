@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <strings.h>
 
@@ -83,14 +84,18 @@ Node* NodeDB::touch(uint32_t num, uint32_t nowMs) {
   if (Node* n = get(num)) return n;
   size_t slot = count_;
   if (count_ >= MAX_NODES) {
-    // Despeja o que não se ouve há mais tempo (nunca o nó local).
-    slot = 0;
+    // Despeja o que não se ouve há mais tempo: nunca o nó local e, enquanto
+    // houver outro, nunca um que se guarda (favorito, conversa direta).
+    slot = SIZE_MAX;
     uint32_t oldest = 0;
-    for (size_t i = 0; i < count_; i++) {
-      if (nodes_[i].num == local_) continue;
-      uint32_t age = nowMs - nodes_[i].lastHeardMs;
-      if (age >= oldest) { oldest = age; slot = i; }
-    }
+    for (int pass = 0; pass < 2 && slot == SIZE_MAX; pass++)
+      for (size_t i = 0; i < count_; i++) {
+        if (nodes_[i].num == local_) continue;
+        if (pass == 0 && keep_ && keep_(nodes_[i].num)) continue;
+        uint32_t age = nowMs - nodes_[i].lastHeardMs;
+        if (slot == SIZE_MAX || age >= oldest) { oldest = age; slot = i; }
+      }
+    if (slot == SIZE_MAX) slot = 0;
   } else {
     count_++;
   }

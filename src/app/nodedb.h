@@ -76,6 +76,9 @@ class NodeDB {
   const Node* get(uint32_t num) const;
   // Devolve o nó, criando-o (e despejando o mais antigo se a tabela encher).
   Node* touch(uint32_t num, uint32_t nowMs);
+  // Nós que nunca se despejam enquanto houver outros (favoritos, conversas
+  // diretas): com eles iria a chave PKI e as DMs deixavam de sair.
+  void setKeep(bool (*keep)(uint32_t num)) { keep_ = keep; }
   size_t count() const { return count_; }
   Node& at(size_t i) { return nodes_[i]; }
   const Node& at(size_t i) const { return nodes_[i]; }
@@ -112,6 +115,7 @@ class NodeDB {
   Node nodes_[MAX_NODES];
   size_t count_ = 0;
   uint32_t local_ = 0;
+  bool (*keep_)(uint32_t) = nullptr;
 };
 
 // Geodesia (graus, km), como no core/automations.py.
