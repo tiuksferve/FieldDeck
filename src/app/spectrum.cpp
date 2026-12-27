@@ -9,14 +9,14 @@ bool isEu(float mhz) { return mhz >= 863.0f && mhz <= 870.0f; }
 
 int spansFor(float mtMHz, float mcMHz, Span* out, int cap) {
   if (cap < 2) return 0;
-  if (isEu(mtMHz) || isEu(mcMHz)) {
-    out[0] = Span{863.0f, 0.1f, 71, 125};
-    out[1] = Span{868.0f, 0.025f, 81, 62.5f};
-    return 2;
-  }
-  const float c = (mtMHz + mcMHz) / 2;
-  out[0] = Span{c - 3.5f, 0.1f, 71, 125};
-  out[1] = Span{c - 1.0f, 0.025f, 81, 62.5f};
+  const float mid = (mtMHz + mcMHz) / 2;
+  // Pormenor (2 MHz) centrado na rede: no meio das duas se couberem, senão na 1.ª.
+  // Fica na grelha de 25 kHz para os passos não mudarem de sítio.
+  const float c = fabsf(mtMHz - mcMHz) <= 1.6f ? mid : mtMHz;
+  const float c25 = lroundf(c * 40.0f) / 40.0f;
+  out[1] = Span{c25 - 1.0f, 0.025f, 81, 62.5f};
+  if (isEu(mtMHz) || isEu(mcMHz)) out[0] = Span{863.0f, 0.1f, 71, 125};
+  else out[0] = Span{mid - 3.5f, 0.1f, 71, 125};
   return 2;
 }
 

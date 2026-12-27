@@ -152,7 +152,11 @@ bool LoRaRadio::scanBegin(float bwKHz) {
   // preâmbulos no ruído muitas vezes e, a cada um, fixa o ganho (AGC): o nível
   // medido passava a depender do momento e a cascata ficava às riscas.
   // reconfigure() repõe o SF da rede.
-  return g_lora.setSpreadingFactor(12) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(bwKHz) == RADIOLIB_ERR_NONE;
+  // Com filtro estreito usa-se SF11: SF12 a 62,5 kHz (símbolos de 65 ms) deixava
+  // o RSSI sempre no mínimo (−128); SF11 a 62,5 tem o símbolo do SF12 a 125 kHz.
+  scanBwKHz_ = bwKHz;
+  const int sf = bwKHz < 100 ? 11 : 12;
+  return g_lora.setBandwidth(bwKHz) == RADIOLIB_ERR_NONE && g_lora.setSpreadingFactor(sf) == RADIOLIB_ERR_NONE;
 }
 
 float LoRaRadio::rssiAt(float mhz) {
@@ -161,13 +165,19 @@ float LoRaRadio::rssiAt(float mhz) {
   // Sem recalibrar a imagem: dentro da mesma banda a calibração do arranque serve.
   if (g_lora.setFrequency(mhz, true) != RADIOLIB_ERR_NONE) return -200;
   g_lora.startReceive();
-  delayMicroseconds(500);  // PLL e AGC
+  // PLL e AGC; com o filtro mais estreito o recetor demora mais a assentar.
+  delayMicroseconds(scanBwKHz_ < 100 ? 1000 : 500);
   // O pior caso de um pacote LoRa é passar entre leituras: fica o máximo de 4.
+  // −127,5 (0xFF) é "ainda sem medição": não conta, tenta-se mais vezes.
   float best = -200;
-  for (int i = 0; i < 4; i++) {
+  int got = 0;
+  for (int i = 0; i < 12 && got < 4; i++) {
     const float v = g_lora.getRSSI(false);
-    if (v > best) best = v;
+    if (v > -127.4f) {
+      got++;
+      if (v > best) best = v;
+    }
     delayMicroseconds(120);
   }
-  return best;
+  return got ? best : -127.5f;
 }

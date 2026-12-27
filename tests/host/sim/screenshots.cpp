@@ -715,7 +715,7 @@ int main() {
   key('c');
   for (int i = 0; i < 12; i++) draw();
   shot("espectro-pormenor");
-  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f, "faixa de pormenor");
+  check(fabsf(g_spec.span().startMHz - 868.525f) < 0.01f, "faixa de pormenor centrada na rede");
   key('f');
   for (int i = 0; i < 12; i++) draw();
   shot("espectro-fixo");

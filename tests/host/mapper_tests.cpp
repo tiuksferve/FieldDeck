@@ -224,7 +224,10 @@ int main() {
     spec::Span sp[2];
     CHECK(spec::spansFor(869.525f, 869.618f, sp, 2) == 2);
     CHECK(sp[0].startMHz == 863.0f && sp[0].bins == 71 && fabsf(sp[0].endMHz() - 870.0f) < 0.001f);
-    CHECK(fabsf(sp[1].endMHz() - 870.0f) < 0.001f && sp[1].bwKHz == 62.5f);
+    // pormenor centrado entre as duas redes (869,57 → 869,575 na grelha de 25 kHz)
+    CHECK(fabsf(sp[1].startMHz - 868.575f) < 0.001f && fabsf(sp[1].endMHz() - 870.575f) < 0.001f && sp[1].bwKHz == 62.5f);
+    CHECK(spec::spansFor(869.618f, 869.618f, sp, 2) == 2 && fabsf(sp[1].startMHz + 1.0f - 869.625f) < 0.001f);
+    CHECK(spec::spansFor(867.0f, 869.618f, sp, 2) == 2 && fabsf(sp[1].startMHz + 1.0f - 867.0f) < 0.001f);
     CHECK(spec::spansFor(906.875f, 910.525f, sp, 2) == 2 && fabsf(sp[0].startMHz - (908.7f - 3.5f)) < 0.01f);
     static spec::Spectrum s;
     spec::Span eu;

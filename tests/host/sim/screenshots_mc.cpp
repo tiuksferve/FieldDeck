@@ -558,7 +558,7 @@ int main() {
   for (int i = 0; i < 12; i++) draw();
   shot("espectro");
   press(IN_UP, 2);  // pormenor (vários passos dão o mesmo)
-  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f, "\xE2\x86\x91 d\xC3\xA1 o pormenor");
+  check(fabsf(g_spec.span().startMHz - 868.625f) < 0.01f, "\xE2\x86\x91 d\xC3\xA1 o pormenor centrado na rede");
   key('c');
   for (int i = 0; i < 12; i++) draw();
   shot("espectro-pormenor");

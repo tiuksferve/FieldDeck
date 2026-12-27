@@ -58,10 +58,12 @@ static int svMhzX(const spec::Spectrum& sp, float mhz) {
   const spec::Span& s = sp.span();
   return SV_GX + int((mhz - s.startMHz + s.stepMHz / 2) / (s.stepMHz * s.bins) * SV_GW);
 }
-// cascata: fundo azul-escuro → azul → ciano → amarelo → vermelho
+// cascata: fundo azul-escuro → azul → ciano → amarelo → vermelho. O ruído de
+// fundo fica já num azul visível (e não quase preto), para se ver a textura e
+// perceber que a cascata está a correr mesmo sem ninguém a emitir.
 static uint16_t svHeat(float above) {
   static const uint8_t st[][3] = {{8, 12, 30}, {20, 50, 140}, {30, 170, 220}, {245, 210, 60}, {255, 70, 50}};
-  float t = above / 36.0f;
+  float t = (above + 6) / 42.0f;
   t = t < 0 ? 0 : t > 0.999f ? 0.999f : t;
   const float k = t * 4;
   const int i = int(k);

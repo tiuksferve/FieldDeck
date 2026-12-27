@@ -428,7 +428,7 @@ int main() {
   check(g_spec.strongest() >= 0 && g_spec.peak[g_spec.binOf(869.525f)] > -90, "o pacote LongFast ficou nos m\xC3\xA1ximos");
   check(fabsf(g_spec.noiseFloor() + 122.5f) < 2, "ru\xC3\xAD" "do de fundo perto de -122 dBm");
   press(IN_UP);
-  check(fabsf(g_spec.span().startMHz - 868.0f) < 0.01f && fabsf(g_spec.freqOf(ui::svCursor) - 869.5f) < 0.001f,
+  check(fabsf(g_spec.span().startMHz - 868.575f) < 0.01f && fabsf(g_spec.freqOf(ui::svCursor) - 869.5f) < 0.001f,
         "faixa de pormenor, cursor no mesmo s\xC3\xADtio");
   key('m');
   check(g_spec.binOf(869.525f) == ui::svCursor, "M p\xC3\xB5" "e o cursor na frequ\xC3\xAAncia Meshtastic");

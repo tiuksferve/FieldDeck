@@ -48,6 +48,7 @@ class LoRaRadio {
  private:
   bool ok_ = false;
   bool scanning_ = false;
+  float scanBwKHz_ = 125;  // filtro da medição (escolhe o SF e o tempo de espera)
   int16_t err_ = 0;
   uint32_t rx_ = 0, crc_ = 0;
   uint32_t maxDelay_ = 0, late_ = 0, queued_ = 0;
