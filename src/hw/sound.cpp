@@ -100,7 +100,9 @@ void loadSettings() {
   g_settings.volume = p.getUChar("snd_vol", 6);
   g_settings.dm = p.getBool("snd_dm", true);
   g_settings.room = p.getBool("snd_room", true);
-  g_settings.channels = p.getUChar("snd_ch", 0xFF);
+  // "snd_ch" (8 bits) era o das versões com 8 canais: os novos ficam com som
+  if (p.isKey("snd_ch32")) g_settings.channels = p.getUInt("snd_ch32", 0xFFFFFFFF);
+  else g_settings.channels = 0xFFFFFF00u | p.getUChar("snd_ch", 0xFF);
   p.end();
   if (g_settings.volume < 1 || g_settings.volume > 10) g_settings.volume = 6;
 }
@@ -112,7 +114,7 @@ void saveSettings() {
   p.putUChar("snd_vol", g_settings.volume);
   p.putBool("snd_dm", g_settings.dm);
   p.putBool("snd_room", g_settings.room);
-  p.putUChar("snd_ch", g_settings.channels);
+  p.putUInt("snd_ch32", g_settings.channels);
   p.end();
 }
 

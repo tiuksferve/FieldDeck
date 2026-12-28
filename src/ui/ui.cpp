@@ -366,7 +366,7 @@ static void drawNodes() {
     hitAdd(0, y, W, RH, HK_ROW, nodeTop + i, &nodeSel, HF_DIRECT);
     const uint32_t age = now - n.lastHeardMs;
     if (sel) {
-      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      selRow(3, y + 1, W - 9, RH - 2, 6);
       cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
     nodeBadge(9, y + 6, n.num, 40, 17);
@@ -585,7 +585,7 @@ static void drawConvList() {
     const ConvKey& k = list[i];
     const bool sel = int(i) == convSel;
     hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
-    if (sel) cv.fillRoundRect(3, y, W - 9, RH - 2, 6, C_PANEL2);
+    if (sel) selRow(3, y, W - 9, RH - 2, 6);
     // ícone: # do canal (dourado se privado) ou rótulo do nó
     if (!k.dm) {
       const ChannelCfg& ch = config::get().channel[k.channel];
@@ -2116,7 +2116,7 @@ static void drawSniffer() {
     const PacketLog& p = m.log(top + i);
     const int y = y0 + i * RH;
     hitAdd(0, y, W, RH, HK_ROW, top + i, &snifSel, HF_DIRECT);
-    if (top + i == snifSel) cv.fillRoundRect(3, y, W - 9, RH, 5, C_PANEL2);
+    if (top + i == snifSel) selRow(3, y, W - 9, RH, 5);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));

@@ -190,6 +190,29 @@ int main() {
   run(5000);
   got = lastIn(A, mc::CONV_CHANNEL);
   CHECK(got && got->conv.key == 19 && strcmp(got->text, "ola oeiras") == 0);
+  // apagar conversas: o canal fica na lista (vazio); diretas e rooms saem
+  {
+    mc::ConvKey k;
+    k.kind = mc::CONV_CHANNEL;
+    k.key = 19;
+    const size_t before = A->messageCount();
+    CHECK(A->deleteConversation(k) >= 1 && A->lastOf(k) == nullptr);
+    CHECK(A->messageCount() < before && A->lastOf(mc::ConvKey{mc::CONV_CHANNEL, 1}) != nullptr);
+    mc::ConvKey all[48];
+    size_t n = A->conversations(all, 48);
+    const mc::ConvKey* dm = nullptr;
+    for (size_t i = 0; i < n; i++)
+      if (all[i].kind != mc::CONV_CHANNEL) dm = &all[i];
+    CHECK(dm != nullptr);  // A já recebeu diretas
+    if (dm) {
+      const mc::ConvKey d = *dm;
+      CHECK(A->deleteConversation(d) >= 1);
+      n = A->conversations(all, 48);
+      bool still = false;
+      for (size_t i = 0; i < n; i++) still |= all[i] == d;
+      CHECK(!still);
+    }
+  }
 
   // ── região (flood scope): a inundação leva o código de transporte ──
   {

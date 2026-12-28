@@ -796,6 +796,22 @@ void Node::markRead(const ConvKey& k) {
   if (changed) msgsVersion_++;
 }
 
+size_t Node::deleteConversation(const ConvKey& k) {
+  const size_t start = (headMsg_ + MAX_MSGS - nMsgs_) % MAX_MSGS;
+  size_t w = 0;
+  for (size_t i = 0; i < nMsgs_; i++) {
+    Message& m = msgs_[(start + i) % MAX_MSGS];
+    if (m.conv == k) continue;
+    if (w != i) msgs_[(start + w) % MAX_MSGS] = m;
+    w++;
+  }
+  const size_t removed = nMsgs_ - w;
+  nMsgs_ = w;
+  headMsg_ = (start + w) % MAX_MSGS;
+  if (removed) msgsVersion_++;
+  return removed;
+}
+
 const Message* Node::lastOf(const ConvKey& k) const {
   for (size_t i = nMsgs_; i-- > 0;)
     if (messageAt(i).conv == k) return &messageAt(i);

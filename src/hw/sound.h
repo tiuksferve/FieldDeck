@@ -15,10 +15,10 @@ struct Settings {
   uint8_t volume = 6;     // 1 … 10
   bool dm = true;         // mensagens diretas
   bool room = true;       // rooms (só MeshCore)
-  uint8_t channels = 0xFF;  // bit i = som no canal i
-  bool channelOn(int i) const { return i >= 0 && i < 8 && (channels >> i) & 1; }
+  uint32_t channels = 0xFFFFFFFF;  // bit i = som no canal i (até 32 canais)
+  bool channelOn(int i) const { return i >= 0 && i < 32 && (channels >> i) & 1; }
   void toggleChannel(int i) {
-    if (i >= 0 && i < 8) channels ^= uint8_t(1u << i);
+    if (i >= 0 && i < 32) channels ^= 1u << i;
   }
 };
 Settings& settings();

@@ -370,7 +370,9 @@ void Companion::loop() {
       node_.setSendScope(nullptr);  // a região imposta pela app acaba com a ligação
     }
   }
-  size_t len = link_.readFrame(cmd_);
+  // Sem ligação cifrada os comandos esperam na fila (a app pode escrever enquanto
+  // o telemóvel ainda está a emparelhar).
+  size_t len = conn ? link_.readFrame(cmd_) : 0;
   if (len > 0) {
     if (len > FRAME_MAX) len = FRAME_MAX;
     cmd_[len] = 0;

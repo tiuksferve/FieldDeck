@@ -409,7 +409,7 @@ static void drawList() {
     const cov::Sample& s = D.store->at(size_t(idx[listTop + i]));
     const int y = y0 + i * RH;
     hitAdd(0, y, W, RH, HK_ROW, listTop + i, &listSel, HF_DIRECT);
-    if (listTop + i == listSel) cv.fillRoundRect(3, y, W - 9, RH, 5, C_PANEL2);
+    if (listTop + i == listSel) selRow(3, y, W - 9, RH, 5);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(s.epoch ? s.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));

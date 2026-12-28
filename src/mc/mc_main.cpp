@@ -393,7 +393,11 @@ struct BleLink : mc::FrameLink {
   bool connected() const override { return ble::state() == ble::CONNECTED; }
   bool writeBusy() const override { return ble::notifyFull(); }
   bool writeFrame(const uint8_t* buf, size_t len) override { return ble::notify(buf, len); }
-  size_t readFrame(uint8_t* dest) override { return ble::read(dest, mc::FRAME_MAX); }
+  size_t readFrame(uint8_t* dest) override {
+    const size_t n = ble::read(dest, mc::FRAME_MAX);
+    if (n) Serial.printf("BLE: comando %u (%u bytes)\n", dest[0], unsigned(n));
+    return n;
+  }
 };
 static BleLink g_bleLink;
 static mc::Companion* g_companion;

@@ -59,7 +59,13 @@ class ServerCb : public NimBLEServerCallbacks {
     g_secure = false;
     g_evPair = true;
     Serial.printf("BLE: ligado %s\n", NimBLEAddress(d->peer_ota_addr).toString().c_str());
-    if (!g_enabled) s->disconnect(d->conn_handle);
+    if (!g_enabled) {
+      s->disconnect(d->conn_handle);
+      return;
+    }
+    // Pedimos já a cifra: o telemóvel emparelha (PIN) ou usa a chave guardada
+    // antes de a app começar a mandar comandos.
+    NimBLEDevice::startSecurity(d->conn_handle);
   }
   void onMTUChange(uint16_t mtu, ble_gap_conn_desc*) override { Serial.printf("BLE: MTU %u\n", mtu); }
   void onDisconnect(NimBLEServer* s, ble_gap_conn_desc* d) override {
@@ -201,8 +207,12 @@ bool begin(const char* deviceName, Profile prof) {
     g_fromNumChr->setValue((uint8_t*)&z, 4);
   } else {
     svc = g_server->createService(NUS_SERVICE);
+    // Escrita com e sem resposta, e sem exigir cifra no ATT: uma escrita sem
+    // resposta que chegue antes da cifra seria deitada fora sem erro e a app (iPhone)
+    // ficava em "timeout". Os frames ficam na fila e o Companion só os trata depois
+    // de emparelhado e cifrado (state() == CONNECTED); as respostas só saem cifradas.
     NimBLECharacteristic* rx =
-        svc->createCharacteristic(NUS_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | wenc);
+        svc->createCharacteristic(NUS_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
     rx->setCallbacks(&g_writeCb);
     g_nusTx = svc->createCharacteristic(NUS_TX, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | enc);
     g_nusTx->setCallbacks(&g_notifyCb);

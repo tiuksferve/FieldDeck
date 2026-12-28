@@ -262,6 +262,9 @@ class Node : public BaseChatMesh {
   size_t unread(const ConvKey& k) const;
   size_t unreadTotal() const;
   void markRead(const ConvKey& k);
+  // Apaga as mensagens de uma conversa (direta e room saem da lista; o canal fica,
+  // vazio). Devolve quantas apagou.
+  size_t deleteConversation(const ConvKey& k);
   size_t conversations(ConvKey* out, size_t cap);     // canais activos e depois as mais recentes
   const Message* lastOf(const ConvKey& k) const;
   const char* channelName(int idx) const;

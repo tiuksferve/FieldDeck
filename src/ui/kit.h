@@ -96,7 +96,8 @@ static void applyTheme(bool light) {
     C_PURPLE = rgb(112, 72, 205);
     C_PURPLE_D = rgb(228, 219, 250);
   }
-  C_SEL = C_PANEL2;
+  // Linha escolhida: fundo mais claro que as superfícies e borda verde (selRow).
+  C_SEL = light ? C_PANEL2 : rgb(36, 47, 60);
   C_MINE = C_BLUE_D;
 }
 // Chamado a cada volta: muda as cores se a definição mudou (true = redesenhar).
@@ -143,6 +144,11 @@ static bool langEn = false;
 
 static LGFX_TDeck tft;
 static LGFX_Sprite cv(&tft);
+// Destaque da linha escolhida nas listas: fundo e borda (bem visível no escuro).
+static void selRow(int x, int y, int w, int h, int r) {
+  cv.fillRoundRect(x, y, w, h, r, C_SEL);
+  cv.drawRoundRect(x, y, w, h, r, C_ACCENT);
+}
 // ── estado comum ────────────────────────────────────────────────────────────
 static char toastText[64] = "";
 static uint32_t toastUntil = 0;
@@ -1035,7 +1041,7 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
     const bool adjRow = fv.type == FT_NUM || fv.type == FT_ENUM;
     const bool active = s && (editing || (adjusting && adjRow));
     if (s) {
-      cv.fillRoundRect(x, y, w, RH, 7, active ? C_BLUE_D : C_PANEL2);
+      cv.fillRoundRect(x, y, w, RH, 7, active ? C_BLUE_D : C_SEL);
       cv.drawRoundRect(x, y, w, RH, 7, active ? C_BLUE : C_ACCENT);
     }
     // nome (com recuo para as linhas que começam por dois espaços)

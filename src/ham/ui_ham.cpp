@@ -281,7 +281,7 @@ static void drawSatList() {
     const int y = y0 + r * RH;
     const bool sel = idx == satSel;
     hitAdd(0, y, W, RH, HK_ROW, idx, &satSel);
-    if (sel) cv.fillRoundRect(3, y, W - 8, RH - 1, 5, C_PANEL2);
+    if (sel) selRow(3, y, W - 8, RH - 1, 5);
     const bool live = row.geo || (now >= row.p.aos && now <= row.p.los);
     if (row.geo) {
       badge(8, y + 2, L("SEMPRE", "ALWAYS"), C_BLUE, 54, 15);
@@ -852,7 +852,7 @@ static void drawLogForm() {
     const Box b = boxOf(f);
     const bool sel = f == logSel;
     hitAdd(b.x, b.y, b.w, b.h, HK_ROW, f, &logSel);
-    cv.fillRoundRect(b.x, b.y, b.w, b.h, 5, sel ? C_PANEL2 : C_PANEL);
+    cv.fillRoundRect(b.x, b.y, b.w, b.h, 5, sel ? C_SEL : C_PANEL);
     if (sel) cv.drawRoundRect(b.x, b.y, b.w, b.h, 5, C_ACCENT);
     txt(b.x + 5, b.y + 6, L(b.pt, b.en), C_FAINT, F_SMALL, textdatum_t::middle_left);
     const char* v = "";
@@ -924,7 +924,7 @@ static void drawLogForm() {
   }
   const bool ls = logSel == LF_LIST;
   hitAdd(lb.x, lb.y, lb.w, lb.h, HK_ROW, LF_LIST, &logSel);
-  cv.fillRoundRect(lb.x, lb.y, lb.w, lb.h, 5, ls ? C_PANEL2 : C_PANEL);
+  cv.fillRoundRect(lb.x, lb.y, lb.w, lb.h, 5, ls ? C_SEL : C_PANEL);
   if (ls) cv.drawRoundRect(lb.x, lb.y, lb.w, lb.h, 5, C_ACCENT);
   snprintf(buf, sizeof(buf), "%s: %d QSO \xC2\xB7 %d %s", L("Registo", "Log"), n, D.log->pendingQrz(),
            L("por enviar ao QRZ", "not on QRZ"));
@@ -945,7 +945,7 @@ static void drawLogList() {
     const hamlog::Qso& q = D.log->at(n - 1 - idx);
     const int y = y0 + r * RH;
     hitAdd(0, y, W, RH, HK_ROW, idx, &listSel);
-    if (idx == listSel) cv.fillRoundRect(3, y, W - 8, RH - 1, 5, C_PANEL2);
+    if (idx == listSel) selRow(3, y, W - 8, RH - 1, 5);
     char t[16];
     fmtUtc(q.epoch, t, sizeof(t), "%d/%m %H:%M");
     txt(8, y + RH / 2, t, C_DIM, F_SMALL, textdatum_t::middle_left);
@@ -1193,7 +1193,7 @@ static void drawRptList() {
     const rpt::Repeater& p = D.rpts[rptOrder[idx]];
     const int y = y0 + r * RH;
     hitAdd(0, y, W, RH, HK_ROW, idx, &rptSel);
-    if (idx == rptSel) cv.fillRoundRect(3, y, W - 8, RH - 1, 5, C_PANEL2);
+    if (idx == rptSel) selRow(3, y, W - 8, RH - 1, 5);
     txt(8, y + RH / 2, p.call, p.onAir ? C_TEXT : C_FAINT, F_BOLD, textdatum_t::middle_left);
     snprintf(buf, sizeof(buf), "%.3f", double(p.outMHz));
     txt(72, y + RH / 2, buf, C_ACCENT, F_BODY, textdatum_t::middle_left);
@@ -1353,7 +1353,7 @@ static void drawDx() {
     const dx::Spot& s = D.spots->at(dxRows[idx]);
     const int y = y0 + r * RH;
     hitAdd(0, y, W, RH, HK_ROW, idx, &dxSel);
-    if (idx == dxSel) cv.fillRoundRect(3, y, W - 8, RH - 1, 5, C_PANEL2);
+    if (idx == dxSel) selRow(3, y, W - 8, RH - 1, 5);
     if (s.hhmm != 0xFFFF) {
       snprintf(buf, sizeof(buf), "%02u%02u", s.hhmm / 100, s.hhmm % 100);
       txt(8, y + RH / 2, buf, C_FAINT, F_SMALL, textdatum_t::middle_left);
@@ -1604,7 +1604,7 @@ static void drawToolMenu() {
     const int i = toolTop + r;
     const int y = y0 + r * RH;
     hitAdd(0, y, W, RH, HK_ROW, i, &toolSel, HF_DIRECT);
-    cv.fillRoundRect(6, y, W - 14, RH - 2, 6, i == toolSel ? C_PANEL2 : C_PANEL);
+    cv.fillRoundRect(6, y, W - 14, RH - 2, 6, i == toolSel ? C_SEL : C_PANEL);
     if (i == toolSel) cv.drawRoundRect(6, y, W - 14, RH - 2, 6, C_ACCENT);
     txt(16, y + RH / 2 - 1, toolName(i), C_TEXT, F_BODY, textdatum_t::middle_left);
     if (i == TL_IDTIMER && idRunning && hamcfg::get().idMin) {

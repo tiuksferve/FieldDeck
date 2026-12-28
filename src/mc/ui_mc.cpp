@@ -531,7 +531,7 @@ static void drawContacts() {
     hitAdd(0, y, W, RH, HK_ROW, conTop + i, &conSel, HF_DIRECT);
     const uint32_t age = ageOf(ct);
     if (sel) {
-      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      selRow(3, y + 1, W - 9, RH - 2, 6);
       cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
     keyBadge(9, y + 6, key, 40, 17);
@@ -722,7 +722,7 @@ static void drawConvList() {
     const ConvKey& k = list[i];
     const bool sel = int(i) == convSel;
     hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
-    if (sel) cv.fillRoundRect(3, y, W - 9, RH - 2, 6, C_PANEL2);
+    if (sel) selRow(3, y, W - 9, RH - 2, 6);
     if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 4, 40, 22, int(k.key), F_TITLE);
     else keyBadge(9, y + 7, k.key, 40, 17);
     fit(convName(k), W - 120, f, sizeof(f), F_BOLD);
@@ -765,8 +765,8 @@ static void drawConvList() {
     if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
   }
   cv.clearClipRect();
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;nos Contactos: D = nova direta",
-             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;in Contacts: D = new DM"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;Del|apagar",
+             "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;Del|delete"));
 }
 
 static void statusText(const Message& m, char* out, size_t cap) {
@@ -882,8 +882,26 @@ static void drawChat() {
 
 static void handleMsgs(const InputEvent& ev) {
   if (!inChat) {
+    static int delArmed = -1;  // Del uma vez avisa; a segunda (na mesma linha) apaga
     ConvKey list[48];
     size_t n = buildConvList(list, 48);
+    if (ev.kind == IN_KEY && ev.key == 0x08 && n) {
+      const ConvKey k = list[convSel];
+      char t[64];
+      if (delArmed != convSel) {
+        delArmed = convSel;
+        snprintf(t, sizeof(t), L("Del outra vez: apagar %s", "Del again: delete %s"), convName(k));
+        toast(t);
+        return;
+      }
+      delArmed = -1;
+      NODE.deleteConversation(k);
+      if (k.kind == mc::CONV_CHANNEL) snprintf(t, sizeof(t), L("%s: mensagens apagadas", "%s: messages deleted"), convName(k));
+      else snprintf(t, sizeof(t), L("Conversa apagada", "Conversation deleted"));
+      toast(t);  // a lista volta a ajustar convSel ao desenhar
+      return;
+    }
+    delArmed = -1;
     if (ev.kind == IN_UP && convSel > 0) convSel--;
     else if (ev.kind == IN_DOWN && convSel + 1 < int(n)) convSel++;
     else if ((ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r')) && n) openChat(list[convSel]);
@@ -1065,7 +1083,7 @@ static void drawChannels() {
     const bool sel = chTop + i == chSel;
     hitAdd(0, y, W, RH, HK_ROW, chTop + i, &chSel, HF_DIRECT);
     if (sel) {
-      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      selRow(3, y + 1, W - 9, RH - 2, 6);
       cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
     snprintf(a, sizeof(a), "%02X", h.hash);
@@ -1521,7 +1539,7 @@ static void drawRepeaters() {
     const bool sel = rptTop + i == rptSel;
     hitAdd(0, y, W, RH, HK_ROW, rptTop + i, &rptSel, HF_DIRECT);
     if (sel) {
-      cv.fillRoundRect(3, y + 1, W - 9, RH - 2, 6, C_PANEL2);
+      selRow(3, y + 1, W - 9, RH - 2, 6);
       cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
     keyBadge(9, y + 7, key, 40, 17);
@@ -1885,7 +1903,7 @@ static void drawSniffer() {
     const mc::PacketLog& p = NODE.logAt(top + i);
     const int y = y0 + i * RH;
     hitAdd(0, y, W, RH, HK_ROW, top + i, &snifSel, HF_DIRECT);
-    if (top + i == snifSel) cv.fillRoundRect(3, y, W - 9, RH, 5, C_PANEL2);
+    if (top + i == snifSel) selRow(3, y, W - 9, RH, 5);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
