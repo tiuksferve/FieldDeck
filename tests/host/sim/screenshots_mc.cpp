@@ -595,6 +595,8 @@ int main() {
   press(IN_DOWN, 7);
   shot("configuracao-hash-rota");
   press(IN_DOWN, 1);
+  shot("configuracao-regiao");
+  press(IN_DOWN, 1);
   shot("configuracao-canais");
   press(IN_DOWN, 27);
   shot("configuracao-som");

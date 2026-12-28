@@ -59,7 +59,7 @@ CRYPTO = ../../.pio/libdeps/tdeck-meshcore/Crypto
 B64 = ../../.pio/libdeps/tdeck-meshcore/base64/src
 MC_SRC = $(wildcard $(MCLIB)/*.cpp) $(wildcard $(MCLIB)/helpers/*.cpp) ../../src/mc/mc_node.cpp ../../src/mc/mc_config.cpp \
          ../../src/app/persist.cpp $(filter-out $(CRYPTO)/RNG.cpp $(CRYPTO)/NoiseSource.cpp $(CRYPTO)/AESEsp32.cpp,$(wildcard $(CRYPTO)/*.cpp))
-MCDEFS = -include sim/stub/mc_compat.h -DMD_MESHCORE -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
+MCDEFS = -include sim/stub/mc_compat.h -DMD_MESHCORE -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=20
 MCINC = -Isim/stub -I../../src -I$(MCLIB) -I../../lib/ed25519/src -I$(CRYPTO) -I$(B64)
 
 mc_c.a: $(wildcard ../../lib/ed25519/src/*.c)
@@ -88,7 +88,7 @@ gesture_tests: gesture_tests.cpp ../../src/ui/gesture.h
 
 # Cobertura: as duas pilhas (Meshtastic e MeshCore) no mesmo programa, como no T-Deck.
 MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/app/spectrum.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
-MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
+MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=20
 mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) mc_c.a
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MAPDEFS) $(MCINC) -o $@ mapper_tests.cpp \
 	  $(MAPPER_SRC) $(sort $(SRC) $(MC_SRC)) sim/stub/rng_stub.cpp mc_c.a -lmbedcrypto

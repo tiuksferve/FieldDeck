@@ -280,6 +280,15 @@ class Node : public BaseChatMesh {
   bool advertise(bool flood);
   uint32_t lastAdvertMs() const { return lastAdvertMs_; }
   void setLocation(bool has, double lat, double lon);
+  bool hasLocation() const { return hasLoc_; }
+  double latitude() const { return lat_; }
+  double longitude() const { return lon_; }
+
+  // Região das inundações. A app pode impor uma (só nesta ligação) ou pedir
+  // envio sem região; senão vale a de config().scopeKey.
+  void setSendScope(const uint8_t* key);  // nullptr = volta à região das definições
+  void setSendUnscoped() { sendUnscoped_ = true; }
+  static uint16_t transportCode(const uint8_t key[16], const mesh::Packet* pkt);
 
   // Sniffer e métricas
   size_t logCount() const { return nLog_; }
@@ -355,6 +364,9 @@ class Node : public BaseChatMesh {
   char nameOverride_[32] = "";
   bool hasLoc_ = false;
   double lat_ = 0, lon_ = 0;
+  uint8_t sendScope_[16] = {0};
+  bool sendUnscoped_ = false;
+  void floodScoped(mesh::Packet* pkt, uint32_t delay_millis);
 
   Message* msgs_ = nullptr;  // anel de MAX_MSGS
   size_t nMsgs_ = 0, headMsg_ = 0;

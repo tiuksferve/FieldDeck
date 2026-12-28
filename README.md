@@ -563,7 +563,7 @@ O MeshCore organiza a rede de outra forma, e a interface acompanha:
 - **Espectro**, como na Cobertura, com os indicadores do canal MeshCore.
 - **Configuração**: nome, chave pública, adverts, presets de rádio da
   comunidade (Portugal 868 = 869,618 MHz SF7 62,5 kHz 4/6, EU/UK Narrow e
-  Wide, EUA, Austrália, Nova Zelândia) ou personalizado, 8 canais, adicionar
+  Wide, EUA, Austrália, Nova Zelândia) ou personalizado, 20 canais, adicionar
   contactos automaticamente, posição no advert, sistema e Launcher.
 
 A identidade (Ed25519) cria-se no primeiro arranque e fica no NVS. Os

@@ -11,6 +11,7 @@
 
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#include <SHA256.h>
 
 // Resumos do sniffer no idioma das definições.
 #define TR(pt, en) (config().lang ? (en) : (pt))
@@ -678,6 +679,45 @@ bool Node::sendChannel(int idx, const char* text, uint32_t epoch) {
 }
 
 // Guarda o hash do nosso pacote para reconhecer o eco dos repetidores.
+// Região (flood scope), como no companion_radio do MeshCore: o código de
+// transporte é HMAC-SHA256(chave, tipo ‖ payload), 2 bytes, sem 0000 nem FFFF.
+// Os repetidores com regiões só encaminham o que tem o código de uma região
+// que aceitam (sem código = região "*").
+static bool zeroKey(const uint8_t* k) {
+  for (int i = 0; i < 16; i++)
+    if (k[i]) return false;
+  return true;
+}
+
+uint16_t Node::transportCode(const uint8_t key[16], const mesh::Packet* pkt) {
+  uint16_t code;
+  SHA256 sha;
+  sha.resetHMAC(key, 16);
+  const uint8_t type = pkt->getPayloadType();
+  sha.update(&type, 1);
+  sha.update(pkt->payload, pkt->payload_len);
+  sha.finalizeHMAC(key, 16, &code, 2);
+  if (code == 0) code++;
+  else if (code == 0xFFFF) code--;
+  return code;
+}
+
+void Node::setSendScope(const uint8_t* key) {
+  if (key) memcpy(sendScope_, key, 16);
+  else memset(sendScope_, 0, 16);
+  sendUnscoped_ = false;
+}
+
+void Node::floodScoped(mesh::Packet* pkt, uint32_t delay_millis) {
+  const uint8_t* key = zeroKey(sendScope_) ? config().scopeKey : sendScope_;
+  if (sendUnscoped_ || zeroKey(key)) {
+    sendFlood(pkt, delay_millis, pathHashSize());
+    return;
+  }
+  uint16_t codes[2] = {transportCode(key, pkt), 0};
+  sendFlood(pkt, codes, delay_millis, pathHashSize());
+}
+
 void Node::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis) {
   if (sendingMsgId_) {
     Message* m = findMessage(sendingMsgId_);
@@ -685,7 +725,7 @@ void Node::sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint
     pkt->calculatePacketHash(h);
     if (m) memcpy(m->pktHash, h, 4);
   }
-  sendFlood(pkt, delay_millis, pathHashSize());
+  floodScoped(pkt, delay_millis);
 }
 
 void Node::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis) {
@@ -695,7 +735,7 @@ void Node::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt,
     pkt->calculatePacketHash(h);
     if (m) memcpy(m->pktHash, h, 4);
   }
-  sendFlood(pkt, delay_millis, pathHashSize());
+  floodScoped(pkt, delay_millis);
 }
 
 ContactInfo* Node::processAck(const uint8_t* data) {
@@ -914,7 +954,7 @@ uint32_t Node::sendTrace(const uint8_t* path, uint8_t n, uint32_t tag) {
 bool Node::advertise(bool flood) {
   mesh::Packet* pkt = hasLoc_ && config().shareLocation ? createSelfAdvert(name_, lat_, lon_) : createSelfAdvert(name_);
   if (!pkt) return false;
-  if (flood) sendFlood(pkt, 0, pathHashSize());
+  if (flood) floodScoped(pkt, 0);
   else sendZeroHop(pkt);
   lastAdvertMs_ = _ms->getMillis();
   return true;

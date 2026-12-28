@@ -34,6 +34,10 @@ forma, por isso a interface também:
    repetidores antigos, 3 bytes para redes muito grandes. As mensagens que
    recebe chegam sempre, seja qual for o tamanho. A app MeshCore no telemóvel
    também o pode mudar.
+   *Região (flood scope)*: se os repetidores da sua zona usam regiões, escreva
+   o nome da região (por exemplo `pt`, sem ou com `#`), igual ao dos
+   repetidores, maiúsculas incluídas. As mensagens que envia em inundação levam
+   então o código dessa região. Vazio = sem região (o normal).
 4. Em **Contactos**, carregue em `A` para enviar o seu advert: os outros passam
    a vê-lo.
 5. Espere pelos adverts dos vizinhos. Os contactos aparecem sozinhos, se
@@ -48,7 +52,7 @@ forma, por isso a interface também:
 | **Contactos** | pessoas, repetidores, rooms e sensores ouvidos, com o caminho até cada um |
 | **Mensagens** | canais, conversas diretas e rooms |
 | **Canais** | os canais de grupo ouvidos no ar, mesmo os que ainda não tem, e a procura por `#nome` |
-| **Mapa** | os contactos com posição e o caminho, pelos repetidores, até ao contacto escolhido |
+| **Mapa** | os contactos com posição (os descobertos, ainda por adicionar, a cinzento) e o caminho até ao contacto escolhido, pelos repetidores: grosso pela rota direta, fino pelo caminho do último advert. Sem fix de GPS, a sua posição é a última conhecida |
 | **Navegação** | bússola, distância e rumo até um contacto (o cimo segue o rumo do GPS ou fica no norte, à escolha em *Configuração › Sistema*) |
 | **Repetidores** | entrar num repetidor, ver o estado dele e abrir as rooms |
 | **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação, repetidores do último salto e receção do rádio (erros de CRC e atrasos a ler pacotes) |

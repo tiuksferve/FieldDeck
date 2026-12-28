@@ -367,6 +367,7 @@ void Companion::loop() {
     if (!conn) {
       iterating_ = false;
       appName_[0] = 0;
+      node_.setSendScope(nullptr);  // a região imposta pela app acaba com a ligação
     }
   }
   size_t len = link_.readFrame(cmd_);
@@ -925,12 +926,39 @@ void Companion::handle(size_t len) {
       write(out_, 1);
       return;
     }
-    case CMD_SET_FLOOD_SCOPE_KEY:
-      writeOk();  // regiões (scopes): ainda não, envia sempre sem âmbito
+    case CMD_SET_FLOOD_SCOPE_KEY: {
+      if (len < 2) break;
+      if (f[1] == 0) n.setSendScope(len >= 2 + 16 ? &f[2] : nullptr);
+      else if (f[1] == 1) n.setSendUnscoped();
+      else break;
+      writeOk();
       return;
+    }
+    case CMD_SET_DEFAULT_FLOOD_SCOPE: {
+      if (len >= 1 + 31 + 16) {
+        const size_t nl = strnlen((const char*)&f[1], 31);
+        if (nl == 0 || nl >= 31) { writeErr(ERR_ILLEGAL_ARG); return; }
+        memcpy(cfg.scopeName, &f[1], nl);
+        cfg.scopeName[nl] = 0;
+        memcpy(cfg.scopeKey, &f[1 + 31], 16);
+      } else {
+        memset(cfg.scopeName, 0, sizeof(cfg.scopeName));
+        memset(cfg.scopeKey, 0, sizeof(cfg.scopeKey));
+      }
+      commitConfig();
+      writeOk();
+      return;
+    }
     case CMD_GET_DEFAULT_FLOOD_SCOPE: {
       out_[0] = RESP_DEFAULT_FLOOD_SCOPE;
-      write(out_, 1);
+      if (cfg.scopeName[0]) {
+        memset(&out_[1], 0, 31);
+        memcpy(&out_[1], cfg.scopeName, strnlen(cfg.scopeName, 30));
+        memcpy(&out_[1 + 31], cfg.scopeKey, 16);
+        write(out_, 1 + 31 + 16);
+      } else {
+        write(out_, 1);
+      }
       return;
     }
     case CMD_RUN_CLI_COMMAND: {

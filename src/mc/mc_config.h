@@ -3,10 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef MAX_GROUP_CHANNELS
+#define MAX_GROUP_CHANNELS 20  // vem do platformio.ini / Makefile dos testes
+#endif
+
 namespace mc {
 
-constexpr int CHANNELS = 8;
-constexpr uint16_t CONFIG_VERSION = 3;  // 2: + tema e bússola (a 1 lê-se como prefixo); 3: + hash de rota
+constexpr int CHANNELS = MAX_GROUP_CHANNELS;  // 20 (até à versão 4 eram 8)
+constexpr uint16_t CONFIG_VERSION = 5;  // 2: + tema e bússola (a 1 lê-se como prefixo); 3: + hash de rota; 4: + região; 5: 20 canais
 
 // Canal de grupo: público (chave conhecida), #hashtag (chave = SHA-256 do nome)
 // ou privado (chave aleatória partilhada à parte).
@@ -25,7 +29,10 @@ struct RadioPreset {
 const RadioPreset* presetAt(int i);  // nullptr no fim
 int presetCount();
 
-struct Config {
+// N = número de canais: Config usa CHANNELS; ConfigT<8> é a disposição até à
+// versão 4, para o load() converter as definições antigas.
+template <int N>
+struct ConfigT {
   uint16_t version = CONFIG_VERSION;
   char name[32] = "";   // vazio = "FieldDeck" + 4 hex da chave
   uint8_t preset = 0;   // índice em presetAt(); presetCount() = personalizado
@@ -44,7 +51,7 @@ struct Config {
   uint8_t brightness = 12;
   uint16_t screenOffS = 60;
   bool sdLog = true;
-  ChannelCfg channel[CHANNELS];
+  ChannelCfg channel[N];
   // ── versão 2 ── (alignas: começa depois do fim da estrutura antiga, com o
   // enchimento; as definições antigas lêem-se como prefixo)
   alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
@@ -53,10 +60,20 @@ struct Config {
   // Bytes por salto no caminho das inundações que originamos (1–3). Com 1 byte
   // há muitas colisões entre repetidores; 2 é o que a rede usa agora.
   uint8_t pathHashSize = 2;
+  // ── versão 4 ── Região (flood scope) por defeito das inundações que originamos.
+  // Nome vazio = sem região. Chave = SHA-256("#nome")[0..15], como no MeshCore
+  // (ou a que a app mandar, para regiões privadas).
+  char scopeName[31] = "";
+  uint8_t scopeKey[16] = {0};
 };
+using Config = ConfigT<CHANNELS>;
+using ConfigV4 = ConfigT<8>;
 
 Config& config();
 uint8_t pathHashSize();  // config().pathHashSize, sempre 1–3
+// Região pública: "pt", "#pt" → chave SHA-256("#pt") (16 bytes); "" → zeros.
+void regionKey(const char* name, uint8_t out[16]);
+void setRegion(Config& c, const char* name);  // nome normalizado (sem '#') e chave
 void defaults(Config& c);
 bool load();   // false = valores por defeito
 bool save();

@@ -72,6 +72,10 @@ int main() {
   cfg.channel[1].enabled = true;
   strcpy(cfg.channel[1].name, "#teste");
   mc::hashtagKey("#teste", cfg.channel[1].secret);
+  static_assert(mc::CHANNELS == 20, "20 lugares de canal");
+  cfg.channel[19].enabled = true;  // o último lugar também funciona
+  strcpy(cfg.channel[19].name, "#oeiras");
+  mc::hashtagKey("#oeiras", cfg.channel[19].secret);
 
   // ── utilidades ──
   {
@@ -181,6 +185,45 @@ int main() {
   got = lastIn(A, mc::CONV_CHANNEL);
   CHECK(got && got->conv.key == 1 && strcmp(got->authorName, "Rui Heltec") == 0);
   CHECK(got && got->author == key(B->node->self_id));
+  // canal #oeiras no 20.º lugar
+  CHECK(B->node->sendChannel(19, "ola oeiras"));
+  run(5000);
+  got = lastIn(A, mc::CONV_CHANNEL);
+  CHECK(got && got->conv.key == 19 && strcmp(got->text, "ola oeiras") == 0);
+
+  // ── região (flood scope): a inundação leva o código de transporte ──
+  {
+    uint8_t k1[16], k2[16], z[16] = {0};
+    mc::regionKey("pt", k1);
+    mc::regionKey("#pt", k2);
+    CHECK(memcmp(k1, k2, 16) == 0 && memcmp(k1, z, 16) != 0);
+    mc::regionKey("", k2);
+    CHECK(memcmp(k2, z, 16) == 0);
+    mc::setRegion(mc::config(), "#pt");
+    CHECK(strcmp(mc::config().scopeName, "pt") == 0 && memcmp(mc::config().scopeKey, k1, 16) == 0);
+    CHECK(A->sendChannel(0, "com regiao"));
+    run(5000);
+    got = lastIn(B->node, mc::CONV_CHANNEL);
+    CHECK(got && strcmp(got->text, "com regiao") == 0);
+    bool scoped = false;
+    for (size_t i = 0; i < A->logCount() && !scoped; i++) {
+      const mc::PacketLog& l = A->logAt(i);
+      if (l.tx && l.type == PAYLOAD_TYPE_GRP_TXT) { scoped = l.route == ROUTE_TYPE_TRANSPORT_FLOOD; break; }
+    }
+    CHECK(scoped);
+    A->setSendUnscoped();  // a app pediu sem região
+    CHECK(A->sendChannel(0, "sem regiao"));
+    run(5000);
+    bool flood = false;
+    for (size_t i = 0; i < A->logCount(); i++) {
+      const mc::PacketLog& l = A->logAt(i);
+      if (l.tx && l.type == PAYLOAD_TYPE_GRP_TXT) { flood = l.route == ROUTE_TYPE_FLOOD; break; }
+    }
+    CHECK(flood);
+    A->setSendScope(nullptr);
+    mc::setRegion(mc::config(), "");
+    CHECK(mc::config().scopeName[0] == 0);
+  }
 
   // ── canais ouvidos: A descobre canais que não tem configurados ──
   {

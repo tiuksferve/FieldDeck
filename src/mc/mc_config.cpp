@@ -1,5 +1,6 @@
 #include "mc/mc_config.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include <Utils.h>
@@ -27,6 +28,21 @@ Config& config() { return g_cfg; }
 uint8_t pathHashSize() {
   const uint8_t s = g_cfg.pathHashSize;
   return s >= 1 && s <= 3 ? s : 1;
+}
+
+void regionKey(const char* name, uint8_t out[16]) {
+  memset(out, 0, 16);
+  if (*name == '#') name++;
+  if (!*name) return;
+  char tmp[34];
+  snprintf(tmp, sizeof(tmp), "#%s", name);
+  hashtagKey(tmp, out);  // a mesma regra dos canais #hashtag
+}
+
+void setRegion(Config& c, const char* name) {
+  if (*name == '#') name++;
+  snprintf(c.scopeName, sizeof(c.scopeName), "%s", name);
+  regionKey(c.scopeName, c.scopeKey);
 }
 
 void defaults(Config& c) {
@@ -83,6 +99,35 @@ void hashtagKey(const char* name, uint8_t out[16]) {
 #include <Preferences.h>
 #include <stddef.h>
 
+// Versão 4 → 5: os mesmos campos, com 20 lugares de canal em vez de 8.
+static void migrateV4(const mc::ConfigV4& o, mc::Config& c) {
+  c.version = mc::CONFIG_VERSION;
+  memcpy(c.name, o.name, sizeof(c.name));
+  c.preset = o.preset;
+  c.freqMHz = o.freqMHz;
+  c.bwKHz = o.bwKHz;
+  c.sf = o.sf;
+  c.cr = o.cr;
+  c.txPower = o.txPower;
+  c.boostedGain = o.boostedGain;
+  c.gpsEnabled = o.gpsEnabled;
+  c.shareLocation = o.shareLocation;
+  c.advertHours = o.advertHours;
+  c.autoAdd = o.autoAdd;
+  c.lang = o.lang;
+  c.tzMin = o.tzMin;
+  c.euDst = o.euDst;
+  c.brightness = o.brightness;
+  c.screenOffS = o.screenOffS;
+  c.sdLog = o.sdLog;
+  for (int i = 0; i < mc::CHANNELS; i++) c.channel[i] = i < 8 ? o.channel[i] : mc::ChannelCfg();
+  c.theme = o.theme;
+  c.compass = o.compass;
+  c.pathHashSize = o.pathHashSize;
+  memcpy(c.scopeName, o.scopeName, sizeof(c.scopeName));
+  memcpy(c.scopeKey, o.scopeKey, sizeof(c.scopeKey));
+}
+
 bool mc::load() {
   defaults(g_cfg);
   Preferences p;
@@ -94,17 +139,22 @@ bool mc::load() {
     Config tmp;
     ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == CONFIG_VERSION;
     if (ok) g_cfg = tmp;
-  } else if ((ver == 1 && len <= offsetof(Config, theme)) || (ver == 2 && len <= sizeof(Config))) {
-    // versão anterior: os campos novos estão no fim e ficam com o valor por defeito
-    // (na 2, o hash de rota ocupa o que era enchimento: repõe-se à mão)
-    Config tmp = g_cfg;
-    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == ver;
+  } else if ((ver == 1 && len <= offsetof(ConfigV4, theme)) || (ver >= 2 && ver <= 4 && len <= sizeof(ConfigV4))) {
+    // versão anterior (8 canais): os campos novos estavam no fim e ficam com o
+    // valor por defeito (podem ocupar o que era enchimento: repõem-se à mão)
+    ConfigV4* o = new ConfigV4();
+    ok = p.getBytes("cfg", o, len) == len && o->version == ver;
     if (ok) {
-      tmp.version = CONFIG_VERSION;
-      tmp.pathHashSize = Config().pathHashSize;
-      if (ver == 1) tmp.theme = Config().theme, tmp.compass = Config().compass;
-      g_cfg = tmp;
+      const ConfigV4 d;
+      if (ver < 2) o->theme = d.theme, o->compass = d.compass;
+      if (ver < 3) o->pathHashSize = d.pathHashSize;
+      if (ver < 4) {
+        memcpy(o->scopeName, d.scopeName, sizeof(o->scopeName));
+        memcpy(o->scopeKey, d.scopeKey, sizeof(o->scopeKey));
+      }
+      migrateV4(*o, g_cfg);
     }
+    delete o;
   }
   p.end();
   return ok;

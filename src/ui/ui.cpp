@@ -2097,7 +2097,18 @@ static void drawSniffer() {
     drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro pacote;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|other packet;Del|back"));
     return;
   }
-  const int RH = 17, y0 = TOP + 2;
+  // cabeçalho das colunas
+  {
+    const int hy = TOP + 9;
+    txt(8, hy, L("Hora", "Time"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    txt(66, hy, L("N\xC3\xB3", "Node"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    txt(110, hy, L("Tipo", "Type"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    txt(206, hy, "SNR", C_FAINT, F_SMALLB, textdatum_t::middle_right);
+    txt(218, hy, "#", C_FAINT, F_SMALLB, textdatum_t::middle_right);
+    txt(224, hy, L("Conte\xC3\xBA" "do", "Content"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    cv.drawFastHLine(3, TOP + 18, W - 9, C_LINE);
+  }
+  const int RH = 17, y0 = TOP + 20;
   const int visible = (BOTTOM - y0) / RH;
   int top = 0;
   keepVisible(snifSel, top, visible);

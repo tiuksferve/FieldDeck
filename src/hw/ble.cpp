@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <esp_mac.h>
 #include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -57,25 +58,34 @@ class ServerCb : public NimBLEServerCallbacks {
     g_connected = true;
     g_secure = false;
     g_evPair = true;
+    Serial.printf("BLE: ligado %s\n", NimBLEAddress(d->peer_ota_addr).toString().c_str());
     if (!g_enabled) s->disconnect(d->conn_handle);
   }
+  void onMTUChange(uint16_t mtu, ble_gap_conn_desc*) override { Serial.printf("BLE: MTU %u\n", mtu); }
   void onDisconnect(NimBLEServer* s, ble_gap_conn_desc* d) override {
     g_connected = g_secure = false;
     g_conn = 0xFFFF;
     xQueueReset(g_rx);
     if (g_from) xQueueReset(g_from);
     g_evDisc = true;
+    Serial.println("BLE: desligado");
     startAdvertising();
   }
   uint32_t onPassKeyRequest() override { return g_settings.pin; }
   bool onConfirmPIN(uint32_t) override { return true; }
   void onAuthenticationComplete(ble_gap_conn_desc* d) override {
     if (!d->sec_state.encrypted || !d->sec_state.authenticated) {
+      // Chave antiga ou emparelhamento sem PIN: esquecer este telemóvel para
+      // que a próxima tentativa volte a pedir o PIN em vez de falhar outra vez.
+      Serial.printf("BLE: emparelhamento falhou (cifrado %d, autenticado %d)\n", d->sec_state.encrypted,
+                    d->sec_state.authenticated);
+      NimBLEDevice::deleteBond(NimBLEAddress(d->peer_id_addr));
       NimBLEDevice::getServer()->disconnect(d->conn_handle);
       return;
     }
     g_secure = true;
     g_evConn = true;
+    Serial.println("BLE: emparelhado e cifrado");
   }
 };
 
@@ -86,6 +96,12 @@ class WriteCb : public NimBLECharacteristicCallbacks {
     f.len = uint16_t(v.length() < FRAME ? v.length() : FRAME);
     memcpy(f.buf, v.data(), f.len);
     if (f.len) xQueueSend(g_rx, &f, 0);
+  }
+};
+
+class NotifyCb : public NimBLECharacteristicCallbacks {
+  void onSubscribe(NimBLECharacteristic*, ble_gap_conn_desc*, uint16_t v) override {
+    Serial.printf("BLE: app %s as notificações\n", v ? "subscreveu" : "cancelou");
   }
 };
 
@@ -100,6 +116,7 @@ class FromRadioCb : public NimBLECharacteristicCallbacks {
 ServerCb g_serverCb;
 WriteCb g_writeCb;
 FromRadioCb g_fromCb;
+NotifyCb g_notifyCb;
 
 }  // namespace
 
@@ -150,6 +167,17 @@ bool begin(const char* deviceName, Profile prof) {
   if (!g_rx || (prof == MESHTASTIC && !g_from) || (prof == NUS && !g_tx)) return false;
 
   NimBLEDevice::init(deviceName);
+  if (prof == NUS) {
+    // Endereço próprio para o MeshCore (estático aleatório, sempre o mesmo neste
+    // T-Deck). Com o mesmo endereço do M-Powered, o telemóvel reaproveitava a
+    // lista de serviços que guardou da app Meshtastic, não encontrava o serviço
+    // do MeshCore e a app ficava sem conseguir ligar.
+    uint8_t mac[6], a[6];
+    esp_efuse_mac_get_default(mac);
+    for (int i = 0; i < 5; i++) a[i] = mac[5 - i];
+    a[5] = uint8_t((mac[0] ^ 0x2A) | 0xC0);  // 2 bits de topo a 1 = estático aleatório
+    if (ble_hs_id_set_rnd(a) == 0) NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+  }
   NimBLEDevice::setMTU(517);
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
   NimBLEDevice::setSecurityAuth(true, true, true);  // bonding, MITM, secure connections
@@ -173,9 +201,11 @@ bool begin(const char* deviceName, Profile prof) {
     g_fromNumChr->setValue((uint8_t*)&z, 4);
   } else {
     svc = g_server->createService(NUS_SERVICE);
-    NimBLECharacteristic* rx = svc->createCharacteristic(NUS_RX, NIMBLE_PROPERTY::WRITE | wenc);
+    NimBLECharacteristic* rx =
+        svc->createCharacteristic(NUS_RX, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | wenc);
     rx->setCallbacks(&g_writeCb);
     g_nusTx = svc->createCharacteristic(NUS_TX, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY | enc);
+    g_nusTx->setCallbacks(&g_notifyCb);
   }
   svc->start();
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();

@@ -176,6 +176,17 @@ static uint16_t typeColorD(uint8_t t) {
 }
 
 static bool hasPos(const ContactInfo& c) { return c.gps_lat != 0 || c.gps_lon != 0; }
+// A nossa posição para mapa e distâncias: o GPS, ou sem fix a última que o nó
+// conhece (a do último fix ou a que a app MeshCore lhe deu).
+static GpsState myPos() {
+  GpsState g = gps::state();
+  if (!g.fix && NODE.hasLocation()) {
+    g.fix = true;
+    g.lat = NODE.latitude();
+    g.lon = NODE.longitude();
+  }
+  return g;
+}
 static double latOf(const ContactInfo& c) { return c.gps_lat / 1e6; }
 static double lonOf(const ContactInfo& c) { return c.gps_lon / 1e6; }
 
@@ -280,7 +291,7 @@ static const char* sortName() {
 }
 
 static void refreshContacts() {
-  const GpsState& g = gps::state();
+  const GpsState g = myPos();
   // Ordena índices com a idade e a distância já calculadas: com 200 contactos,
   // copiar ContactInfo e procurar o "ouvido há" a cada comparação demorava
   // dezenas de ms, e o rádio fica à espera enquanto isso.
@@ -375,7 +386,7 @@ static void contactAction(int action, ContactInfo& c) {
 static void drawContactDetail(ContactInfo& c) {
   const uint32_t key = mc::Node::keyOf(c.id.pub_key);
   const mc::ContactExtra* x = NODE.extra(key);
-  const GpsState& g = gps::state();
+  const GpsState g = myPos();
   char buf[96], f[96], a[48];
   int y = TOP + 4;
   cv.fillRoundRect(6, y, W - 12, 56, 8, C_PANEL);
@@ -467,7 +478,7 @@ static void drawContacts() {
     if (c) { drawContactDetail(*c); return; }
     conDetail = false;
   }
-  const GpsState& g = gps::state();
+  const GpsState g = myPos();
   char buf[96], f[96], a[48];
   int rpt = 0, rooms = 0;
   ContactInfo c;
@@ -1123,12 +1134,22 @@ static void handleChannels(const InputEvent& ev) {
 }
 
 // ── Mapa ────────────────────────────────────────────────────────────────────
-static MapPt mapPts[MAX_CONTACTS];
+static MapPt mapPts[MAX_CONTACTS + mc::MAX_DISCOVERED];
 static MapSeg mapSegs[16];
+
+// Repetidor com posição cujo hash (os primeiros hs bytes da chave) é h.
+static ContactInfo* repeaterAt(const uint8_t* h, int hs) {
+  ContactInfo t;
+  for (int k = 0; k < NODE.contactCount(); k++)
+    if (NODE.contactAt(k, t) && (t.type == ADV_TYPE_REPEATER || t.type == ADV_TYPE_ROOM) &&
+        memcmp(t.id.pub_key, h, size_t(hs)) == 0 && hasPos(t))
+      return NODE.contactByKey(mc::Node::keyOf(t.id.pub_key));
+  return nullptr;
+}
 
 static MapScene buildScene() {
   MapScene s;
-  const GpsState& g = gps::state();
+  const GpsState g = myPos();
   s.haveMe = g.fix;
   s.myLat = g.lat;
   s.myLon = g.lon;
@@ -1152,37 +1173,60 @@ static MapScene buildScene() {
     else p.color = nodeColor(key);
     n++;
   }
+  // descobertos (ainda não adicionados), mais apagados
+  for (int i = 0; i < NODE.discoveredCount() && n < int(sizeof(mapPts) / sizeof(mapPts[0])); i++) {
+    const ContactInfo& d = NODE.discoveredAt(i);
+    if (!hasPos(d) || NODE.contactByKey(mc::Node::keyOf(d.id.pub_key))) continue;
+    MapPt& p = mapPts[n++];
+    p = MapPt();
+    p.lat = latOf(d);
+    p.lon = lonOf(d);
+    p.id = mc::Node::keyOf(d.id.pub_key);
+    shortOf(d.name, p.label, sizeof(p.label));
+    p.color = C_FAINT;
+  }
   s.pts = mapPts;
   s.n = n;
-  // o caminho de saída do contacto escolhido, pelos repetidores com posição
+  // O caminho do contacto escolhido, pelos repetidores com posição: o de saída
+  // (rota direta, grosso) ou, sem ele, o que o último advert fez (fino).
   int ns = 0;
-  if (focus && focus->out_path_len != OUT_PATH_UNKNOWN && hasPos(*focus)) {
-    const int hops = focus->out_path_len & 63, hs = (focus->out_path_len >> 6) + 1;
+  auto seg = [&](double la1, double lo1, double la2, double lo2, bool thick) {
+    if (ns >= int(sizeof(mapSegs) / sizeof(mapSegs[0]))) return;
+    MapSeg& sg = mapSegs[ns++];
+    sg = MapSeg();
+    sg.la1 = la1; sg.lo1 = lo1; sg.la2 = la2; sg.lo2 = lo2;
+    sg.color = thick ? C_CYAN : C_DIM;
+    sg.thick = thick;
+  };
+  // pontos[0] = nós … pontos[last] = o contacto; os que não se sabem onde estão quebram a linha
+  auto walk = [&](const uint8_t* path, int hops, int hs, bool fromMe, bool thick) {
     double la = g.lat, lo = g.lon;
     bool have = g.fix;
-    for (int i = 0; i <= hops && ns < 16; i++) {
+    if (!fromMe) { la = latOf(*focus); lo = lonOf(*focus); have = true; }
+    for (int i = 0; i <= hops; i++) {
       double la2, lo2;
-      if (i == hops) { la2 = latOf(*focus); lo2 = lonOf(*focus); }
-      else {
-        uint8_t h = focus->out_path[i * hs];
-        ContactInfo* r = nullptr;
-        for (int k = 0; k < NODE.contactCount() && !r; k++) {
-          ContactInfo t;
-          if (NODE.contactAt(k, t) && t.type == ADV_TYPE_REPEATER && t.id.pub_key[0] == h && hasPos(t))
-            r = NODE.contactByKey(mc::Node::keyOf(t.id.pub_key));
-        }
+      if (i == hops) {
+        if (fromMe) { la2 = latOf(*focus); lo2 = lonOf(*focus); }
+        else if (g.fix) { la2 = g.lat; lo2 = g.lon; }
+        else break;
+      } else {
+        ContactInfo* r = repeaterAt(&path[i * hs], hs);
         if (!r) { have = false; continue; }
         la2 = latOf(*r);
         lo2 = lonOf(*r);
       }
-      if (have) {
-        MapSeg& sg = mapSegs[ns++];
-        sg = MapSeg();
-        sg.la1 = la; sg.lo1 = lo; sg.la2 = la2; sg.lo2 = lo2;
-        sg.color = C_CYAN;
-        sg.thick = true;
-      }
+      if (have) seg(la, lo, la2, lo2, thick);
       la = la2; lo = lo2; have = true;
+    }
+  };
+  if (focus && hasPos(*focus)) {
+    if (focus->out_path_len != OUT_PATH_UNKNOWN) {
+      walk(focus->out_path, focus->out_path_len & 63, (focus->out_path_len >> 6) + 1, true, true);
+    } else {
+      // o advert veio do contacto até nós: advertPath[0] é o repetidor mais perto dele
+      const mc::ContactExtra* x = NODE.extra(mc::Node::keyOf(focus->id.pub_key));
+      if (x && x->hops >= 0 && x->hops == x->advertHopsKept())
+        walk(x->advertPath, x->advertHopsKept(), x->advertHashSize(), false, false);
     }
   }
   s.segs = mapSegs;
@@ -1193,7 +1237,7 @@ static MapScene buildScene() {
 static void focusCard() {
   ContactInfo* c = NODE.contactByKey(focusKey);
   if (!c) return;
-  const GpsState& g = gps::state();
+  const GpsState g = myPos();
   char sub[96], p[48];
   distBearingAge(g.fix, g.lat, g.lon, hasPos(*c), latOf(*c), lonOf(*c), ageOf(*c) == 0xFFFFFFFF ? 0 : ageOf(*c), sub, sizeof(sub));
   pathText(*c, p, sizeof(p));
@@ -1238,7 +1282,7 @@ static void handleMap(const InputEvent& ev) {
 
 // ── Navegação ───────────────────────────────────────────────────────────────
 static int navList(uint32_t* out, int cap) {
-  const GpsState& g = gps::state();
+  const GpsState g = myPos();
   ContactInfo c;
   struct E { uint32_t k; double d; } e[MAX_CONTACTS];
   int n = 0;
@@ -1822,7 +1866,18 @@ static void drawSniffer() {
     drawHint(L("\xE2\x86\x91\xE2\x86\x93|outro pacote;Del|voltar", "\xE2\x86\x91\xE2\x86\x93|other packet;Del|back"));
     return;
   }
-  const int RH = 17, y0 = TOP + 2;
+  // cabeçalho das colunas
+  {
+    const int hy = TOP + 9;
+    txt(8, hy, L("Hora", "Time"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    txt(67, hy, L("Tipo", "Type"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    txt(134, hy, "F/D", C_FAINT, F_SMALLB, textdatum_t::middle_center);
+    txt(170, hy, "SNR", C_FAINT, F_SMALLB, textdatum_t::middle_right);
+    txt(184, hy, "#", C_FAINT, F_SMALLB, textdatum_t::middle_right);
+    txt(192, hy, L("Conte\xC3\xBA" "do", "Content"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
+    cv.drawFastHLine(3, TOP + 18, W - 9, C_LINE);
+  }
+  const int RH = 17, y0 = TOP + 20;
   const int visible = (BOTTOM - y0) / RH;
   int top = 0;
   keepVisible(snifSel, top, visible);
@@ -1868,7 +1923,7 @@ static void handleSniffer(const InputEvent& ev) {
 // ── Configuração ────────────────────────────────────────────────────────────
 enum CfgField {
   CF_H_ID, CF_NAME, CF_KEY, CF_ADV_FLOOD, CF_ADV_ZERO,
-  CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST, CF_PATHHASH,
+  CF_H_RADIO, CF_PRESET, CF_FREQ, CF_BW, CF_SF, CF_CR, CF_POWER, CF_BOOST, CF_PATHHASH, CF_SCOPE,
   CF_H_CH, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + mc::CHANNELS * 2 - 1,
   CF_H_NET, CF_AUTOADD, CF_DISCOVERED, CF_ADV_H, CF_GPS, CF_SHARE,
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_ROOM, CF_SND_CH_FIRST,
@@ -1927,6 +1982,12 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%d byte%s (%d %s)", sz, sz > 1 ? "s" : "", hops, L("saltos", "hops"));
       break;
     }
+    case CF_SCOPE:
+      fv.type = FT_TEXT;
+      lab("Regi\xC3\xA3o (flood scope)", "Region (flood scope)");
+      if (c.scopeName[0]) snprintf(fv.value, sizeof(fv.value), "#%s", c.scopeName);
+      else snprintf(fv.value, sizeof(fv.value), "%s", L("nenhuma", "none"));
+      break;
     case CF_H_CH: fv.type = FT_HEADER; lab("Canais (#nome = chave autom\xC3\xA1tica)", "Channels (#name = automatic key)"); break;
     case CF_H_NET: fv.type = FT_HEADER; lab("Contactos e posi\xC3\xA7\xC3\xA3o", "Contacts & position"); break;
     case CF_AUTOADD: lab("Adicionar ao ouvir advert", "Add on advert"); yes(c.autoAdd); break;
@@ -2026,6 +2087,15 @@ static void cfgCommitEdit() {
   mc::Config& c = mc::config();
   switch (cfgSel) {
     case CF_NAME: snprintf(c.name, sizeof(c.name), "%s", editBuf); break;
+    case CF_SCOPE: {
+      // sem espaços nas pontas; vazio = sem região
+      char* s = editBuf;
+      while (*s == ' ') s++;
+      size_t n = strlen(s);
+      while (n && s[n - 1] == ' ') s[--n] = 0;
+      mc::setRegion(c, s);
+      break;
+    }
     case CF_FREQ: {
       float f = float(atof(editBuf));
       if (f < 150 || f > 960) { toast(L("Frequ\xC3\xAAncia inv\xC3\xA1lida", "Invalid frequency")); return; }
@@ -2101,6 +2171,12 @@ static void handleConfig(const InputEvent& ev) {
       if (!click) return;
       editing = true;
       snprintf(editBuf, sizeof(editBuf), "%s", NODE.name());
+      changed = false;
+      break;
+    case CF_SCOPE:
+      if (!click) return;
+      editing = true;
+      snprintf(editBuf, sizeof(editBuf), "%s", c.scopeName);
       changed = false;
       break;
     case CF_KEY: {
