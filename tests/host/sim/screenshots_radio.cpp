@@ -185,6 +185,10 @@ static void draw() {
   ui::lastDraw = 0;
   ui::dirty = true;
   ui::loop();
+  for (int i = 0; i < 60 && ui::animating(); i++) {  // as listas acabam de deslizar
+    g_simMs += 33;
+    ui::loop();
+  }
 }
 static void shot(const char* name, bool keepToast = false) {
   if (!keepToast) ui::toastText[0] = 0;

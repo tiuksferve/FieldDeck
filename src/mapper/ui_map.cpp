@@ -405,13 +405,13 @@ static void drawList() {
   if (listSel >= n) listSel = n ? n - 1 : 0;
   const int RH = 20, y0 = TOP + 2;
   const int visible = (BOTTOM - y0) / RH;
-  keepVisible(listSel, listTop, visible);
   char buf[48], f[48];
-  for (int i = 0; i < visible && listTop + i < n; i++) {
-    const cov::Sample& s = D.store->at(size_t(idx[listTop + i]));
-    const int y = y0 + i * RH;
-    hitAdd(0, y, W, RH, HK_ROW, listTop + i, &listSel, HF_DIRECT);
-    if (listTop + i == listSel) selRow(3, y, W - 9, RH, 5);
+  const ScrollRows sr = scrollBegin(listSel, listTop, n, 1, RH, y0, BOTTOM);
+  for (int i = sr.first; i < sr.last; i++) {
+    const cov::Sample& s = D.store->at(size_t(idx[i]));
+    const int y = sr.y(i);
+    hitAdd(0, y, W, RH, HK_ROW, i, &listSel, HF_DIRECT);
+    if (sr.selected(i)) selRow(3, y, W - 9, RH, 5);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(s.epoch ? s.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
@@ -448,7 +448,7 @@ static void drawList() {
   if (!n)
     txt(W / 2, 100, L("Sem amostras: precisam de GPS.", "No samples: they need GPS."), C_DIM, F_BODY,
         textdatum_t::top_center);
-  scrollbar(listTop, visible, n, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|ver no mapa;F|filtro;" MD_SD_DIR "/samples.csv", "OK|show on map;F|filter;" MD_SD_DIR "/samples.csv"));
 }
 
@@ -682,6 +682,7 @@ static void goBack() { adjusting = false; dirty = true; }
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
+  noteUiInput();
   langEn = mapcfg::get().lang;
   // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
   // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
@@ -701,6 +702,7 @@ void handle(const InputEvent& ev) {
   tabGrid = false;
   if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
   if (ev.kind == IN_KEY && ev.key == '?') { helpOpen = true; return; }
+  if (scrollWake(ev)) return;  // lista rolada com o dedo: primeiro volta a escolha
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues()) {
     const int nt = tab + (ev.kind == IN_RIGHT ? 1 : -1);  // sem dar a volta: pára no primeiro e no último
     if (nt >= 0 && nt < T_COUNT) tab = Tab(nt);
@@ -744,6 +746,8 @@ void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
 
 static uint32_t lastStoreVersion = 0;
 
+bool animating() { return uiAnim; }
+
 void loop() {
   const uint32_t now = millis();
   const mapcfg::Config& c = mapcfg::get();
@@ -762,7 +766,7 @@ void loop() {
     backlightSet(0);
   }
   if (!screenOn) return;
-  if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 150) return;
+  if (!frameDue(now, lastDraw, dirty, 150)) return;
   dirty = false;
   lastDraw = now;
   cv.fillScreen(C_BG);
@@ -779,7 +783,7 @@ void loop() {
   drawTopBar();
   if (tabGrid) drawTabGrid(T_COUNT, tab, tabName);
   drawToast();
-  cv.pushSprite(0, 0);
+  present();
 }
 
 void splash(const char* line) {

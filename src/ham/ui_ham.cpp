@@ -87,7 +87,7 @@ static void busyCard(const char* text) {
 
 void busy(const char* text) {
   busyCard(text);
-  cv.pushSprite(0, 0);
+  present();
 }
 
 // Acção pela Internet: mensagem de espera, faz, mostra o resultado.
@@ -273,13 +273,12 @@ static void drawSatList() {
   const int n = satRows(rows, 44, now);
   const int RH = 20, y0 = TOP + 18, visible = (BOTTOM - y0) / RH;
   if (satSel >= n) satSel = n ? n - 1 : 0;
-  keepVisible(satSel, satTop, visible);
-  for (int r = 0; r < visible && satTop + r < n; r++) {
-    const int idx = satTop + r;
+  const ScrollRows sr = scrollBegin(satSel, satTop, n, 1, RH, y0, BOTTOM);
+  for (int idx = sr.first; idx < sr.last; idx++) {
     const SatRow& row = rows[idx];
     const sat::Entry& e = db.at(row.sat);
-    const int y = y0 + r * RH;
-    const bool sel = idx == satSel;
+    const int y = sr.y(idx);
+    const bool sel = sr.selected(idx);
     hitAdd(0, y, W, RH, HK_ROW, idx, &satSel);
     if (sel) selRow(3, y, W - 8, RH, 5);
     const bool live = row.geo || (now >= row.p.aos && now <= row.p.los);
@@ -321,7 +320,7 @@ static void drawSatList() {
   if (!n) txt(W / 2, TOP + 70, db.busy() ? L("A calcular passagens\xE2\x80\xA6", "Computing passes\xE2\x80\xA6")
                                          : L("Sem passagens nas pr\xC3\xB3ximas 24 h", "No passes in the next 24 h"),
               C_DIM, F_BODY, textdatum_t::middle_center);
-  scrollbar(satTop, visible, n, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|pormenor;T|todos/tabela;U|TLE", "OK|detail;T|all/listed;U|TLE"));
 }
 
@@ -940,13 +939,12 @@ static void drawLogList() {
   char buf[96];
   const int RH = 18, y0 = TOP + 2, visible = (BOTTOM - y0) / RH;
   if (listSel >= n) listSel = n ? n - 1 : 0;
-  keepVisible(listSel, listTop, visible);
-  for (int r = 0; r < visible && listTop + r < n; r++) {
-    const int idx = listTop + r;
+  const ScrollRows sr = scrollBegin(listSel, listTop, n, 1, RH, y0, BOTTOM);
+  for (int idx = sr.first; idx < sr.last; idx++) {
     const hamlog::Qso& q = D.log->at(n - 1 - idx);
-    const int y = y0 + r * RH;
+    const int y = sr.y(idx);
     hitAdd(0, y, W, RH, HK_ROW, idx, &listSel);
-    if (idx == listSel) selRow(3, y, W - 8, RH - 1, 5);
+    if (sr.selected(idx)) selRow(3, y, W - 8, RH - 1, 5);
     char t[16];
     fmtUtc(q.epoch, t, sizeof(t), "%d/%m %H:%M");
     txt(8, y + RH / 2, t, C_DIM, F_SMALL, textdatum_t::middle_left);
@@ -958,7 +956,7 @@ static void drawLogList() {
     else txt(W - 12, y + RH / 2, "QRZ", C_FAINT, F_SMALL, textdatum_t::middle_right);
   }
   if (!n) txt(W / 2, TOP + 60, L("Registo vazio", "Empty log"), C_DIM, F_BODY, textdatum_t::middle_center);
-  scrollbar(listTop, visible, n, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|ver;Q|enviar QRZ;C|Cabrillo;Del|voltar", "OK|view;Q|send QRZ;C|Cabrillo;Del|back"));
 }
 
@@ -1185,16 +1183,15 @@ static void drawRptList() {
   txt(8, TOP + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
   const int RH = 20, y0 = TOP + 18, visible = (BOTTOM - y0) / RH;
   if (rptSel >= n) rptSel = n ? n - 1 : 0;
-  keepVisible(rptSel, rptTop, visible);
   double lat, lon, alt;
   bool gps;
   const bool have = myPos(lat, lon, alt, gps);
-  for (int r = 0; r < visible && rptTop + r < n; r++) {
-    const int idx = rptTop + r;
+  const ScrollRows sr = scrollBegin(rptSel, rptTop, n, 1, RH, y0, BOTTOM);
+  for (int idx = sr.first; idx < sr.last; idx++) {
     const rpt::Repeater& p = D.rpts[rptOrder[idx]];
-    const int y = y0 + r * RH;
+    const int y = sr.y(idx);
     hitAdd(0, y, W, RH, HK_ROW, idx, &rptSel);
-    if (idx == rptSel) selRow(3, y, W - 8, RH - 1, 5);
+    if (sr.selected(idx)) selRow(3, y, W - 8, RH - 1, 5);
     txt(8, y + RH / 2, p.call, p.onAir ? C_TEXT : C_FAINT, F_BOLD, textdatum_t::middle_left);
     snprintf(buf, sizeof(buf), "%.3f", double(p.outMHz));
     txt(72, y + RH / 2, buf, C_ACCENT, F_BODY, textdatum_t::middle_left);
@@ -1217,7 +1214,7 @@ static void drawRptList() {
       txt(W - 10, y + RH / 2, buf, C_TEXT, F_SMALL, textdatum_t::middle_right);
     }
   }
-  scrollbar(rptTop, visible, n, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("B|banda;M|modo;O|no ar;U|actualizar", "B|band;M|mode;O|on air;U|update"));
 }
 
@@ -1348,13 +1345,12 @@ static void drawDx() {
   const int n = buildDx();
   const int RH = 18, y0 = TOP + 18, visible = (BOTTOM - y0) / RH;
   if (dxSel >= n) dxSel = n ? n - 1 : 0;
-  keepVisible(dxSel, dxTop, visible);
-  for (int r = 0; r < visible && dxTop + r < n; r++) {
-    const int idx = dxTop + r;
+  const ScrollRows sr = scrollBegin(dxSel, dxTop, n, 1, RH, y0, BOTTOM);
+  for (int idx = sr.first; idx < sr.last; idx++) {
     const dx::Spot& s = D.spots->at(dxRows[idx]);
-    const int y = y0 + r * RH;
+    const int y = sr.y(idx);
     hitAdd(0, y, W, RH, HK_ROW, idx, &dxSel);
-    if (idx == dxSel) selRow(3, y, W - 8, RH - 1, 5);
+    if (sr.selected(idx)) selRow(3, y, W - 8, RH - 1, 5);
     if (s.hhmm != 0xFFFF) {
       snprintf(buf, sizeof(buf), "%02u%02u", s.hhmm / 100, s.hhmm % 100);
       txt(8, y + RH / 2, buf, C_FAINT, F_SMALL, textdatum_t::middle_left);
@@ -1376,7 +1372,7 @@ static void drawDx() {
       txt(W / 2, TOP + 90, L("Precisa do indicativo (Configura\xC3\xA7\xC3\xA3o)", "Needs your callsign (Settings)"),
           C_GOLD, F_SMALL, textdatum_t::middle_center);
   }
-  scrollbar(dxTop, visible, n, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|registar;C|ligar/desligar;B|banda;X|limpar", "OK|log;C|connect;B|band;X|clear"));
 }
 
@@ -1600,13 +1596,12 @@ static void calcGet(int i, FieldView& fv) {
 
 static void drawToolMenu() {
   const int RH = 20, y0 = TOP + 3, visible = (BOTTOM - y0) / RH;
-  keepVisible(toolSel, toolTop, visible);
-  for (int r = 0; r < visible && toolTop + r < TL_COUNT; r++) {
-    const int i = toolTop + r;
-    const int y = y0 + r * RH;
+  const ScrollRows sr = scrollBegin(toolSel, toolTop, TL_COUNT, 1, RH, y0, BOTTOM);
+  for (int i = sr.first; i < sr.last; i++) {
+    const int y = sr.y(i);
     hitAdd(0, y, W, RH, HK_ROW, i, &toolSel, HF_DIRECT);
-    cv.fillRoundRect(6, y, W - 14, RH - 2, 6, i == toolSel ? C_SEL : C_PANEL);
-    if (i == toolSel) cv.drawRoundRect(6, y, W - 14, RH - 2, 6, C_ACCENT);
+    cv.fillRoundRect(6, y, W - 14, RH - 2, 6, sr.selected(i) ? C_SEL : C_PANEL);
+    if (sr.selected(i)) cv.drawRoundRect(6, y, W - 14, RH - 2, 6, C_ACCENT);
     txt(16, y + RH / 2 - 1, toolName(i), C_TEXT, F_BODY, textdatum_t::middle_left);
     if (i == TL_IDTIMER && idRunning && hamcfg::get().idMin) {
       const uint32_t left = hamcfg::get().idMin * 60 - (millis() - idStart) / 1000 % (hamcfg::get().idMin * 60u);
@@ -1618,7 +1613,7 @@ static void drawToolMenu() {
     cv.drawLine(ax, ay - 4, ax + 4, ay, C_FAINT);
     cv.drawLine(ax + 4, ay, ax, ay + 4, C_FAINT);
   }
-  scrollbar(toolTop, visible, TL_COUNT, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|abrir", "OK|open"));
 }
 
@@ -2245,6 +2240,7 @@ static void goBack() {
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
+  noteUiInput();
   langEn = hamcfg::get().lang;
   // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
   // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
@@ -2264,6 +2260,7 @@ void handle(const InputEvent& ev) {
   tabGrid = false;
   if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
   if (ev.kind == IN_KEY && ev.key == '?' && !textEntryActive()) { helpOpen = true; return; }
+  if (scrollWake(ev)) return;  // lista rolada com o dedo: primeiro volta a escolha
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues()) {
     const int nt = tab + (ev.kind == IN_RIGHT ? 1 : -1);  // sem dar a volta: pára no primeiro e no último
     if (nt >= 0 && nt < T_COUNT) setTab(nt);
@@ -2302,6 +2299,8 @@ void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
 
 static uint32_t seenLog = 0, seenSats = 0, seenSpots = 0, lastSec = 0;
 
+bool animating() { return uiAnim; }
+
 void loop() {
   const uint32_t now = millis();
   const hamcfg::Config& c = hamcfg::get();
@@ -2328,7 +2327,7 @@ void loop() {
     backlightSet(0);
   }
   if (!screenOn) return;
-  if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
+  if (!frameDue(now, lastDraw, dirty)) return;
   dirty = false;
   lastDraw = now;
   cv.fillScreen(C_BG);
@@ -2358,7 +2357,7 @@ void loop() {
   drawTopBar(tb);
   if (tabGrid) drawTabGrid(T_COUNT, tab, tabName);
   drawToast();
-  cv.pushSprite(0, 0);
+  present();
 }
 
 void splash(const char* line) {

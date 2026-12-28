@@ -352,7 +352,6 @@ static void drawNodes() {
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
   const int y0 = TOP + 20;
   const CardGeo cg = cardGeo(y0, BOTTOM);
-  cardKeep(nodeSel, nodeTop, cg);
   if (!nodeOrderN && (nodeSearch[0] || nodeSort == NodeDB::ONLY_RF || nodeSort == NodeDB::ONLY_MQTT)) {
     txt(W / 2, 100, L("Nenhum n\xC3\xB3 com este filtro.", "No node matches."), C_DIM, F_BODY, textdatum_t::top_center);
   } else if (!nodeOrderN) {
@@ -363,20 +362,21 @@ static void drawNodes() {
   }
   {  // cartões em duas colunas
     const int N = int(nodeOrderN);
-    for (int i = 0; i < cg.cols * cg.rows && nodeTop + i < N; i++) {
-      const Node& n = D.nodes->at(nodeOrder[nodeTop + i]);
-      const int x = cg.x(i), y = cg.y(i), cw = cg.cw, ch = cg.ch;
-      const bool sel = nodeTop + i == nodeSel;
-      hitAdd(x, y, cw, ch, HK_ROW, nodeTop + i, &nodeSel, HF_DIRECT);
+    const ScrollRows sr = scrollBegin(nodeSel, nodeTop, N, cg.cols, cg.ch + cg.gap, cg.y0, cg.yEnd(), cg.gap);
+    for (int i = sr.first; i < sr.last; i++) {
+      const Node& n = D.nodes->at(nodeOrder[i]);
+      const int x = cg.x(i), y = sr.y(i), cw = cg.cw, ch = cg.ch;
+      const bool sel = sr.selected(i);
+      hitAdd(x, y, cw, ch, HK_ROW, i, &nodeSel, HF_DIRECT);
       cardBox(x, y, cw, ch, sel);
       const uint32_t age = now - n.lastHeardMs;
-      nodeBadge(x + 6, y + 6, n.num, 44, 15);
+      nodeBadge(x + 6, y + 5, n.num, 44, 14);
       fmtAge(age, buf, sizeof(buf));
-      txt(x + cw - 7, y + 13, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
-      if (isFav(n.num)) icStar(x + cw - 7 - txtW(buf, F_SMALL) - 8, y + 13, 5, C_GOLD);
-      fit(n.longName[0] ? n.longName : n.label(), cw - 12, f, sizeof(f), F_BOLD);
-      txt(x + 6, y + ch / 2 + 1, f, n.num == focusNode ? C_CYAN : C_TEXT, F_BOLD, textdatum_t::middle_left);
-      const int by = y + ch - 11;
+      txt(x + cw - 7, y + 12, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
+      if (isFav(n.num)) icStar(x + cw - 7 - txtW(buf, F_SMALL) - 8, y + 12, 5, C_GOLD);
+      fit(n.longName[0] ? n.longName : n.label(), cw - 12, f, sizeof(f), F_SMALLB);
+      txt(x + 6, y + ch / 2 + 2, f, n.num == focusNode ? C_CYAN : C_TEXT, F_SMALLB, textdatum_t::middle_left);
+      const int by = y + ch - 10;
       icSignal(x + 6, by - 5, n.snr, n.viaMqtt);
       snprintf(buf, sizeof(buf), "%.1f", n.snr);
       txt(x + 24, by, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_SMALL, textdatum_t::middle_left);
@@ -389,8 +389,8 @@ static void drawNodes() {
         txt(x + cw - 7, by, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
       }
     }
+    scrollEnd(sr);
   }
-  scrollbar(nodeTop / cg.cols, cg.rows, (int(nodeOrderN) + cg.cols - 1) / cg.cols, y0, BOTTOM);
   if (nodeSearching)
     drawHint(L("escreva|nome ou ID;Enter|ver;Del|apagar", "type|name or ID;Enter|done;Del|delete"));
   else
@@ -548,6 +548,14 @@ static void toggleConvSound(const ConvKey& k) {
   toast(t);
 }
 
+// Posições das conversas no último desenho (para achar a linha de uma posição).
+static int convPos[40], convPosN = 0;
+static int convAt(int px) {
+  for (int i = 0; i < convPosN; i++)
+    if (convPos[i] + 16 > px) return i;  // a primeira com mais de metade à vista
+  return convPosN ? convPosN - 1 : 0;
+}
+
 static void drawConvList() {
   ConvKey list[40];
   size_t n = buildConvList(list, 40);
@@ -564,17 +572,21 @@ static void drawConvList() {
     pos[i] = yy;
     yy += RH;
   }
-  int scroll = 0;
-  if (n && pos[convSel] + RH > viewH) scroll = pos[convSel] + RH - viewH;
-  cv.setClipRect(0, viewTop, W, viewH);
+  (void)viewH;
+  for (size_t i = 0; i < n; i++) convPos[i] = pos[i];
+  convPosN = int(n);
+  // a linha escolhida à vista, com o título da secção quando é a primeira
+  const int selTop = n ? pos[convSel] - (convSel == 0 || convSel == firstDm ? SH : 0) : 0;
+  const ScrollRows sr = scrollBeginVar(convSel, int(n), yy, viewTop, BOTTOM, selTop, n ? pos[convSel] + RH : 0, convAt);
+  const int scroll = sr.off;
   if (n) sectionLabel(8, viewTop - scroll + 8, L("Canais", "Channels"));
   if (firstDm >= 0) sectionLabel(8, viewTop + pos[firstDm] - SH - scroll + 8, L("Diretas", "Direct"));
   for (size_t i = 0; i < n; i++) {
     const int y = viewTop + pos[i] - scroll;
     if (y + RH < viewTop || y > BOTTOM) continue;
     const ConvKey& k = list[i];
-    const bool sel = int(i) == convSel;
-    hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
+    const bool sel = sr.selected(int(i));
+    hitAdd(0, y, W, RH, HK_ROW, int(i), &convSel, HF_DIRECT);
     if (sel) selRow(3, y + 1, W - 9, RH - 2, 6);
     // ícone: # do canal (dourado se privado) ou rótulo do nó
     if (!k.dm) {
@@ -619,9 +631,9 @@ static void drawConvList() {
       txt(W - 13 - w / 2, y + 22, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
     }
     const bool nextIsRow = i + 1 < n && !(list[i + 1].dm && int(i + 1) == firstDm);
-    if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
+    if (!sel && nextIsRow && !sr.selected(int(i + 1))) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
   }
-  cv.clearClipRect();
+  scrollEnd(sr);
   drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;D D|apagar",
              "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;D D|delete"));
 }
@@ -2102,13 +2114,13 @@ static void drawSniffer() {
   }
   const int RH = 19, y0 = TOP + 20;
   const int visible = (BOTTOM - y0) / RH;
-  int top = 0;
-  keepVisible(snifSel, top, visible);
-  for (int i = 0; i < visible && top + i < int(n); i++) {
-    const PacketLog& p = m.log(top + i);
-    const int y = y0 + i * RH;
-    hitAdd(0, y, W, RH, HK_ROW, top + i, &snifSel, HF_DIRECT);
-    if (top + i == snifSel) selRow(3, y, W - 9, RH, 5);
+  static int top = 0;  // primeira linha à vista (a rolagem guarda-a)
+  const ScrollRows sr = scrollBegin(snifSel, top, int(n), 1, RH, y0, BOTTOM);
+  for (int i = sr.first; i < sr.last; i++) {
+    const PacketLog& p = m.log(i);
+    const int y = sr.y(i);
+    hitAdd(0, y, W, RH, HK_ROW, i, &snifSel, HF_DIRECT);
+    if (sr.selected(i)) selRow(3, y, W - 9, RH, 5);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
@@ -2129,7 +2141,7 @@ static void drawSniffer() {
     txt(224, y + 10, f, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
-  scrollbar(top, visible, int(n), y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|detalhes;tamb\xC3\xA9m em " MD_SD_DIR "/packets.csv", "OK|details;also in " MD_SD_DIR "/packets.csv"));
 }
 
@@ -2163,6 +2175,7 @@ static void setTab(int t);
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
+  noteUiInput();
   langEn = config::get().lang;
   // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
   // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
@@ -2193,6 +2206,7 @@ void handle(const InputEvent& ev) {
   tabGrid = false;
   if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
   if (ev.kind == IN_KEY && ev.key == '?' && !textEntryActive()) { helpOpen = true; return; }
+  if (scrollWake(ev)) return;  // lista rolada com o dedo: primeiro volta a escolha
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;
     if (tab + d < 0 || tab + d >= T_COUNT) return;  // sem dar a volta: pára no primeiro e no último
@@ -2310,6 +2324,8 @@ static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastBotVersion = 0;
 bool screenIsOn() { return screenOn && !locked; }
 bool notifying() { return screenOn && notify::running(); }
 
+bool animating() { return uiAnim; }
+
 void loop() {
   const uint32_t now = millis();
   const Config& c = config::get();
@@ -2362,12 +2378,12 @@ void loop() {
     if (now - lastDraw < 40) return;
     lastDraw = now;
     notify::draw(notify::elapsed());
-    cv.pushSprite(0, 0);
+    present();
     dirty = true;  // ao acabar, volta a desenhar o separador
     return;
   }
   // Redesenha no máximo a 8 fps; e uma vez por segundo para relógios e idades.
-  if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
+  if (!frameDue(now, lastDraw, dirty)) return;
   dirty = false;
   lastDraw = now;
   cv.fillScreen(C_BG);
@@ -2389,7 +2405,7 @@ void loop() {
   drawTopBar();
   if (tabGrid) drawTabGrid(T_COUNT, tab, tabName);
   drawToast();
-  cv.pushSprite(0, 0);
+  present();
 }
 
 void splash(const char* line) {

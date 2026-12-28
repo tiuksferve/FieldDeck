@@ -30,6 +30,8 @@ Ver [FieldDeck para MeshCore](#fielddeck-para-meshcore), [FieldDeck Cobertura](#
 **Versão 0.3.0:** nova navegação. Cada separador tem um ícone numa barra em
 baixo (tocável), as teclas de cada ecrã passaram para uma ajuda (ⓘ ao lado do
 título, ou `?`) e os Nós e Contactos aparecem em cartões de duas colunas.
+As listas deslizam suavemente, com o trackball e com o dedo, e o ecrã só recebe
+as linhas que mudaram.
 
 ---
 
@@ -248,7 +250,7 @@ O teclado e o trackball continuam a fazer tudo; o toque é um atalho
 | tocar no título | grelha com os separadores (seleção rápida) |
 | `‹` antes do título | voltar atrás (detalhe, conversa, edição) |
 | deslizar para o lado | separador seguinte / anterior (no mapa: a partir da barra de cima, da de baixo ou de uma margem lateral) |
-| arrastar para cima/baixo | percorrer a lista |
+| arrastar para cima/baixo | a lista segue o dedo (com inércia), sem escolher nada; o trackball escolhe depois a primeira linha à vista |
 | tocar numa linha | abre (nós, conversas, pacotes, menus); nas definições escolhe, e os interruptores mudam logo |
 | arrastar para o lado numa definição escolhida | mudar o valor (gesto deliberado, não precisa do clique) |
 | toque longo numa conversa | som ligado / desligado |

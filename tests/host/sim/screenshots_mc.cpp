@@ -208,6 +208,10 @@ static void draw() {
   ui::lastDraw = 0;
   ui::dirty = true;
   ui::loop();
+  for (int i = 0; i < 60 && ui::animating(); i++) {  // as listas acabam de deslizar
+    g_simMs += 33;
+    ui::loop();
+  }
 }
 static void tap(int x, int y) {
   draw();
@@ -215,6 +219,21 @@ static void tap(int x, int y) {
   ui::touch(1, xs, ys);
   g_simMs += 40;
   ui::touch(0, xs, ys);
+  g_simMs += 400;
+}
+// Arrastar e parar o dedo antes de largar (sem inércia).
+static void dragStop(int x0, int y0, int x1, int y1, int steps = 12) {
+  draw();
+  int16_t xs[1], ys[1];
+  for (int i = 0; i <= steps; i++) {
+    xs[0] = int16_t(x0 + (x1 - x0) * i / steps);
+    ys[0] = int16_t(y0 + (y1 - y0) * i / steps);
+    ui::touch(1, xs, ys);
+    g_simMs += 16;
+  }
+  g_simMs += 200;  // parado
+  ui::touch(1, xs, ys);
+  ui::touch(0, nullptr, nullptr);
   g_simMs += 400;
 }
 static void drag(int x0, int y0, int x1, int y1, int steps = 12) {
@@ -646,5 +665,13 @@ int main() {
   key('?');
   shot("ajuda-teclas");
   key('?');
+
+  // ── rolar com o dedo: nada fica escolhido; o trackball escolhe o primeiro à vista ──
+  dragStop(160, 200, 160, 128);
+  shot("contactos-toque-rolar");
+  press(IN_DOWN);
+  shot("contactos-toque-trackball");
+  drag(160, 190, 160, 110, 4);  // deslize rápido: a lista continua com inércia
+  shot("contactos-toque-inercia");
   return g_checkFail ? 1 : 0;
 }

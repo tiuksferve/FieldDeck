@@ -514,7 +514,6 @@ static void drawContacts() {
   pill(W - 8 - pw - 5 - fw, TOP + 3, filterName(), C_MC, C_BLUE_D);
   const int y0 = TOP + 20;
   const CardGeo cg = cardGeo(y0, BOTTOM);
-  cardKeep(conSel, conTop, cg);
   if (!conN) {
     txt(W / 2, 96, L("Ainda n\xC3\xA3o ouvimos nenhum advert.", "No adverts heard yet."), C_DIM, F_BODY, textdatum_t::top_center);
     txt(W / 2, 116, L("A = anunciar-me \xC2\xB7 os outros respondem com o deles", "A = advertise \xC2\xB7 others answer with theirs"),
@@ -525,28 +524,29 @@ static void drawContacts() {
     }
   }
   {  // cartões em duas colunas
-    for (int i = 0; i < cg.cols * cg.rows && conTop + i < conN; i++) {
-      ContactInfo* cp = NODE.contactByKey(conOrder[conTop + i]);
+    const ScrollRows sr = scrollBegin(conSel, conTop, conN, cg.cols, cg.ch + cg.gap, cg.y0, cg.yEnd(), cg.gap);
+    for (int i = sr.first; i < sr.last; i++) {
+      ContactInfo* cp = NODE.contactByKey(conOrder[i]);
       if (!cp) continue;
       const ContactInfo& ct = *cp;
-      const uint32_t key = conOrder[conTop + i];
-      const int x = cg.x(i), y = cg.y(i), cw = cg.cw, ch = cg.ch;
-      const bool sel = conTop + i == conSel;
-      hitAdd(x, y, cw, ch, HK_ROW, conTop + i, &conSel, HF_DIRECT);
+      const uint32_t key = conOrder[i];
+      const int x = cg.x(i), y = sr.y(i), cw = cg.cw, ch = cg.ch;
+      const bool sel = sr.selected(i);
+      hitAdd(x, y, cw, ch, HK_ROW, i, &conSel, HF_DIRECT);
       cardBox(x, y, cw, ch, sel);
       const uint32_t age = ageOf(ct);
       const mc::ContactExtra* xe = NODE.extra(key);
       // topo: emblema e idade
-      keyBadge(x + 6, y + 6, key, 40, 15);
+      keyBadge(x + 6, y + 5, key, 40, 14);
       fmtAgeSafe(age, buf, sizeof(buf));
-      txt(x + cw - 7, y + 13, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
+      txt(x + cw - 7, y + 12, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
       int rx = x + cw - 7 - txtW(buf, F_SMALL) - 4;
-      if (ct.isFav()) icStar(rx - 4, y + 13, 5, C_GOLD);
+      if (ct.isFav()) icStar(rx - 4, y + 12, 5, C_GOLD);
       // nome
-      fit(ct.name, cw - 12, f, sizeof(f), F_BOLD);
-      txt(x + 6, y + ch / 2 + 1, f, key == focusKey ? C_CYAN : C_TEXT, F_BOLD, textdatum_t::middle_left);
+      fit(ct.name, cw - 12, f, sizeof(f), F_SMALLB);
+      txt(x + 6, y + ch / 2 + 2, f, key == focusKey ? C_CYAN : C_TEXT, F_SMALLB, textdatum_t::middle_left);
       // base: tipo e saltos; à direita sinal ou repetidor
-      const int by = y + ch - 11;
+      const int by = y + ch - 10;
       int bx = x + 6;
       if (ct.type != ADV_TYPE_CHAT)
         bx += badge(bx, by - 6, ct.type == ADV_TYPE_REPEATER ? "RPT" : ct.type == ADV_TYPE_ROOM ? "ROOM" : "SNS",
@@ -565,8 +565,8 @@ static void drawContacts() {
         if (x + cw - 7 - txtW(buf, F_SMALL) > bx) txt(x + cw - 7, by, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
       }
     }
+    scrollEnd(sr);
   }
-  scrollbar(conTop / cg.cols, cg.rows, (conN + cg.cols - 1) / cg.cols, y0, BOTTOM);
   if (conSearching) drawHint(L("escreva|nome ou chave;Enter|ver;Del|apagar", "type|name or key;Enter|done;Del|delete"));
   else drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;B|procurar;T|tipo;S|ordenar;D|DM", "OK|actions;B|search;T|type;S|sort;D|DM"));
 }
@@ -684,6 +684,14 @@ static void toggleConvSound(const ConvKey& k) {
   toast(t);
 }
 
+// Posições das conversas no último desenho (para achar a linha de uma posição).
+static int convPos[48], convPosN = 0;
+static int convAt(int px) {
+  for (int i = 0; i < convPosN; i++)
+    if (convPos[i] + 16 > px) return i;  // a primeira com mais de metade à vista
+  return convPosN ? convPosN - 1 : 0;
+}
+
 static void drawConvList() {
   ConvKey list[48];
   size_t n = buildConvList(list, 48);
@@ -698,9 +706,13 @@ static void drawConvList() {
     pos[i] = yy;
     yy += RH;
   }
-  int scroll = 0;
-  if (n && pos[convSel] + RH > viewH) scroll = pos[convSel] + RH - viewH;
-  cv.setClipRect(0, viewTop, W, viewH);
+  (void)viewH;
+  for (size_t i = 0; i < n; i++) convPos[i] = pos[i];
+  convPosN = int(n);
+  // a linha escolhida à vista, com o título da secção quando é a primeira
+  const int selTop = n ? pos[convSel] - (secStart[list[convSel].kind] == convSel ? SH : 0) : 0;
+  const ScrollRows sr = scrollBeginVar(convSel, int(n), yy, viewTop, BOTTOM, selTop, n ? pos[convSel] + RH : 0, convAt);
+  const int scroll = sr.off;
   static const char* secPt[] = {"Canais", "Diretas", "Rooms"};
   static const char* secEn[] = {"Channels", "Direct", "Rooms"};
   for (int s = 0; s < 3; s++)
@@ -709,8 +721,8 @@ static void drawConvList() {
     const int y = viewTop + pos[i] - scroll;
     if (y + RH < viewTop || y > BOTTOM) continue;
     const ConvKey& k = list[i];
-    const bool sel = int(i) == convSel;
-    hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
+    const bool sel = sr.selected(int(i));
+    hitAdd(0, y, W, RH, HK_ROW, int(i), &convSel, HF_DIRECT);
     if (sel) selRow(3, y + 1, W - 9, RH - 2, 6);
     if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 5, 40, 22, int(k.key), F_TITLE);
     else keyBadge(9, y + 8, k.key, 40, 17);
@@ -751,9 +763,9 @@ static void drawConvList() {
       txt(W - 13 - w / 2, y + 22, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
     }
     const bool nextIsRow = i + 1 < n && list[i + 1].kind == k.kind;
-    if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
+    if (!sel && nextIsRow && !sr.selected(int(i + 1))) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
   }
-  cv.clearClipRect();
+  scrollEnd(sr);
   drawHint(L("\xE2\x86\x91\xE2\x86\x93|escolher;OK|abrir;M|som;Del|apagar",
              "\xE2\x86\x91\xE2\x86\x93|choose;OK|open;M|sound;Del|delete"));
 }
@@ -1140,7 +1152,6 @@ static void drawChannels() {
   }
   const int y0 = TOP + 20, RH = 31;
   const int visible = (BOTTOM - y0) / RH;
-  keepVisible(chSel, chTop, visible);
   if (!chN) {
     txt(W / 2, 92, L("Ainda n\xC3\xA3o se ouviu nenhum canal.", "No channel heard yet."), C_DIM, F_BODY, textdatum_t::top_center);
     txt(W / 2, 112, L("Cada mensagem de grupo no ar aparece aqui,", "Every group message on the air shows up here,"), C_FAINT,
@@ -1148,11 +1159,12 @@ static void drawChannels() {
     txt(W / 2, 126, L("mesmo de canais que n\xC3\xA3o tem.", "even from channels you don't have."), C_FAINT, F_SMALL,
         textdatum_t::top_center);
   }
-  for (int i = 0; i < visible && chTop + i < chN; i++) {
-    const mc::HeardChannel& h = NODE.heardChannel(chOrder[chTop + i]);
-    const int y = y0 + i * RH;
-    const bool sel = chTop + i == chSel;
-    hitAdd(0, y, W, RH, HK_ROW, chTop + i, &chSel, HF_DIRECT);
+  const ScrollRows sr = scrollBegin(chSel, chTop, chN, 1, RH, y0, BOTTOM);
+  for (int i = sr.first; i < sr.last; i++) {
+    const mc::HeardChannel& h = NODE.heardChannel(chOrder[i]);
+    const int y = sr.y(i);
+    const bool sel = sr.selected(i);
+    hitAdd(0, y, W, RH, HK_ROW, i, &chSel, HF_DIRECT);
     if (sel) {
       selRow(3, y + 1, W - 9, RH - 2, 6);
     }
@@ -1179,10 +1191,10 @@ static void drawChannels() {
     txt(W - 13, y + 23, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
     snprintf(a, sizeof(a), "%.1f dB", h.snr);
     txt(W - 13 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(h.snr), F_SMALL, textdatum_t::middle_right);
-    const bool nextSel = chTop + i + 1 == chSel;
-    if (!sel && !nextSel && i + 1 < visible && chTop + i + 1 < chN) cv.drawFastHLine(46, y + RH, W - 56, C_LINE);
+    const bool nextSel = sr.selected(i + 1);
+    if (!sel && !nextSel && i + 1 < chN) cv.drawFastHLine(46, y + RH, W - 56, C_LINE);
   }
-  scrollbar(chTop, visible, chN, y0, BOTTOM);
+  scrollEnd(sr);
   if (chSearching) drawHint(L("escreva|#nome;Enter|testar;Del|apagar", "type|#name;Enter|test;Del|delete"));
   else if (chN && NODE.heardChannel(chOrder[chSel]).slot >= 0) drawHint(L("OK|abrir;B|procurar #nome;\xE2\x86\x90\xE2\x86\x92|separador", "OK|open;B|find #name;\xE2\x86\x90\xE2\x86\x92|tab"));
   else if (chN && NODE.heardChannel(chOrder[chSel]).known) drawHint(L("OK|juntar e abrir;B|procurar #nome;\xE2\x86\x90\xE2\x86\x92|separador", "OK|add & open;B|find #name;\xE2\x86\x90\xE2\x86\x92|tab"));
@@ -1594,20 +1606,20 @@ static void drawRepeaters() {
   char buf[96], f[96], a[48];
   const int y0 = TOP + 2, RH = 32;
   const int visible = (BOTTOM - y0) / RH;
-  keepVisible(rptSel, rptTop, visible);
   if (!rptN) {
     txt(W / 2, 96, L("Nenhum repetidor ou room ouvido.", "No repeaters or rooms heard."), C_DIM, F_BODY, textdatum_t::top_center);
     txt(W / 2, 116, L("Aparecem quando se ouve o advert deles.", "They appear when their advert is heard."), C_FAINT, F_SMALL,
         textdatum_t::top_center);
   }
-  for (int i = 0; i < visible && rptTop + i < rptN; i++) {
-    const uint32_t key = rptOrder[rptTop + i];
+  const ScrollRows sr = scrollBegin(rptSel, rptTop, rptN, 1, RH, y0, BOTTOM);
+  for (int i = sr.first; i < sr.last; i++) {
+    const uint32_t key = rptOrder[i];
     ContactInfo* c = NODE.contactByKey(key);
     if (!c) continue;
     const mc::Session* s = NODE.session(key);
-    const int y = y0 + i * RH;
-    const bool sel = rptTop + i == rptSel;
-    hitAdd(0, y, W, RH, HK_ROW, rptTop + i, &rptSel, HF_DIRECT);
+    const int y = sr.y(i);
+    const bool sel = sr.selected(i);
+    hitAdd(0, y, W, RH, HK_ROW, i, &rptSel, HF_DIRECT);
     if (sel) {
       selRow(3, y + 1, W - 9, RH - 2, 6);
     }
@@ -1628,10 +1640,10 @@ static void drawRepeaters() {
       snprintf(a, sizeof(a), "%.1f dB", x->snr);
       txt(W - 13 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(x->snr), F_SMALL, textdatum_t::middle_right);
     }
-    const bool nextSel = rptTop + i + 1 == rptSel;
-    if (!sel && !nextSel && i + 1 < visible && rptTop + i + 1 < rptN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
+    const bool nextSel = sr.selected(i + 1);
+    if (!sel && !nextSel && i + 1 < rptN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
   }
-  scrollbar(rptTop, visible, rptN, y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|abrir;S|pedir estado;\xE2\x86\x90\xE2\x86\x92|separador", "OK|open;S|request status;\xE2\x86\x90\xE2\x86\x92|tab"));
 }
 
@@ -1966,13 +1978,13 @@ static void drawSniffer() {
   }
   const int RH = 19, y0 = TOP + 20;
   const int visible = (BOTTOM - y0) / RH;
-  int top = 0;
-  keepVisible(snifSel, top, visible);
-  for (int i = 0; i < visible && top + i < int(n); i++) {
-    const mc::PacketLog& p = NODE.logAt(top + i);
-    const int y = y0 + i * RH;
-    hitAdd(0, y, W, RH, HK_ROW, top + i, &snifSel, HF_DIRECT);
-    if (top + i == snifSel) selRow(3, y, W - 9, RH, 5);
+  static int top = 0;  // primeira linha à vista (a rolagem guarda-a)
+  const ScrollRows sr = scrollBegin(snifSel, top, int(n), 1, RH, y0, BOTTOM);
+  for (int i = sr.first; i < sr.last; i++) {
+    const mc::PacketLog& p = NODE.logAt(i);
+    const int y = sr.y(i);
+    hitAdd(0, y, W, RH, HK_ROW, i, &snifSel, HF_DIRECT);
+    if (sr.selected(i)) selRow(3, y, W - 9, RH, 5);
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
@@ -1991,7 +2003,7 @@ static void drawSniffer() {
     txt(192, y + 10, f, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
-  scrollbar(top, visible, int(n), y0, BOTTOM);
+  scrollEnd(sr);
   drawHint(L("OK|detalhes;F|inunda\xC3\xA7\xC3\xA3o;D|direto", "OK|details;F|flood;D|direct"));
 }
 
@@ -2469,6 +2481,7 @@ static void setTab(int t);
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
+  noteUiInput();
   langEn = mc::config().lang;
   // Trava: carregar no trackball ~1 s apaga o ecrã e a luz do teclado. Com o
   // ecrã apagado (pela trava ou pelo repouso) só o clique do trackball o acorda.
@@ -2499,6 +2512,7 @@ void handle(const InputEvent& ev) {
   tabGrid = false;
   if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
   if (ev.kind == IN_KEY && ev.key == '?' && !textEntryActive()) { helpOpen = true; return; }
+  if (scrollWake(ev)) return;  // lista rolada com o dedo: primeiro volta a escolha
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !pwEditing &&
       !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;
@@ -2609,6 +2623,8 @@ static void soundCheck() {
 
 static uint32_t lastMsgsVersion = 0, lastLogVersion = 0, lastContactsVersion = 0;
 
+bool animating() { return uiAnim; }
+
 void loop() {
   const uint32_t now = millis();
   const mc::Config& c = mc::config();
@@ -2658,11 +2674,11 @@ void loop() {
     if (now - lastDraw < 40) return;
     lastDraw = now;
     notify::draw(notify::elapsed());
-    cv.pushSprite(0, 0);
+    present();
     dirty = true;
     return;
   }
-  if ((!dirty && now - lastDraw < 1000) || now - lastDraw < 120) return;
+  if (!frameDue(now, lastDraw, dirty)) return;
   dirty = false;
   lastDraw = now;
   cv.fillScreen(C_BG);
@@ -2684,7 +2700,7 @@ void loop() {
   drawTopBar();
   if (tabGrid) drawTabGrid(T_COUNT, tab, tabName);
   drawToast();
-  cv.pushSprite(0, 0);
+  present();
 }
 
 void splash(const char* line) {

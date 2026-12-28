@@ -538,7 +538,7 @@ static void start(BootApp app, const char* version) {
 
 static void frame() {
   render((millis() - S.t0) / 1000.0f);
-  cv.pushSprite(0, 0);
+  present();
 }
 
 static void addLine(const char* line) {

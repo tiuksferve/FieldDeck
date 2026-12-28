@@ -60,6 +60,7 @@ void splashRedraw();          // simulador: redesenha o quadro atual
 void handle(const InputEvent& ev);
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys);
 void loop();
+bool animating();   // uma lista ainda está a deslizar (o próximo loop() desenha)
 void toast(const char* text);
 // Desenha já uma mensagem de espera (antes de uma operação que bloqueia).
 void busy(const char* text);

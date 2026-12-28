@@ -164,6 +164,7 @@ struct CardGeo {
   int cols, rows, cw, ch, gap, y0;
   int x(int i) const { return 5 + (i % cols) * (cw + gap); }
   int y(int i) const { return y0 + (i / cols) * (ch + gap); }
+  int yEnd() const { return y0 + rows * ch + (rows - 1) * gap; }  // fim da página
 };
 static CardGeo cardGeo(int y0, int bottom) {
   CardGeo g;
@@ -175,13 +176,6 @@ static CardGeo cardGeo(int y0, int bottom) {
   g.ch = (avail - g.gap * (g.rows - 1)) / g.rows;
   g.cw = (W - 10 - 4 - g.gap * (g.cols - 1)) / g.cols;  // 4: barra de deslocamento
   return g;
-}
-// O primeiro cartão visível fica numa linha inteira; a escolha à vista.
-static void cardKeep(int sel, int& top, const CardGeo& g) {
-  int r = sel / g.cols, tr = top / g.cols;
-  if (r < tr) tr = r;
-  if (r >= tr + g.rows) tr = r - g.rows + 1;
-  top = (tr < 0 ? 0 : tr) * g.cols;
 }
 static void cardBox(int x, int y, int w, int h, bool sel) {
   if (sel) {
@@ -220,8 +214,24 @@ static char hintText[200];  // teclas do ecrã (vão para a ajuda ⓘ)
 static bool touchUi = false;  // há ecrã tátil: desenhar os botões do mapa
 static bool tabGrid = false;  // grelha dos separadores aberta
 
-static void hitReset() { nHits = 0; hintText[0] = 0; }
+// Linhas de uma lista a rolar: as zonas tocáveis ficam cortadas à parte visível.
+static int hitClipY0 = 0, hitClipY1 = 0;  // 0, 0 = sem corte
+static int nScrollAreas = 0;
+static bool uiAnim = false;  // há uma animação a correr: desenhar a ~30 fps
+static void hitReset() {
+  nHits = 0;
+  hintText[0] = 0;
+  hitClipY0 = hitClipY1 = 0;
+  nScrollAreas = 0;
+  uiAnim = false;
+}
 static void hitAdd(int x, int y, int w, int h, uint8_t kind, int value = 0, int* sel = nullptr, uint8_t flags = 0) {
+  if (hitClipY1 > hitClipY0) {
+    const int y1 = y + h < hitClipY1 ? y + h : hitClipY1;
+    if (y < hitClipY0) y = hitClipY0;
+    if (y1 <= y) return;  // fora da parte visível
+    h = y1 - y;
+  }
   if (nHits < int(sizeof(hits) / sizeof(hits[0])))
     hits[nHits++] = Hit{int16_t(x), int16_t(y), int16_t(w), int16_t(h), kind, flags, int16_t(value), sel};
 }
@@ -231,6 +241,244 @@ static const Hit* hitAt(int x, int y, int slop = 3) {
     if (x >= h.x - slop && x < h.x + h.w + slop && y >= h.y - slop && y < h.y + h.h + slop) return &h;
   }
   return nullptr;
+}
+
+// ── rolagem suave das listas ────────────────────────────────────────────────
+// Cada lista tem a sua posição em píxeis. Com o trackball a escolha anda e a
+// lista desliza até ela; com o dedo a lista segue o dedo (e continua com
+// inércia ao largar) sem escolher nada: fica "solta" até um toque numa linha
+// ou até mexer no trackball, que escolhe a primeira linha à vista.
+struct Scroll {
+  int* key = nullptr;   // a selecção da lista (identifica-a)
+  float pos = 0;        // px rolados (topo da lista)
+  float vel = 0;        // px/s, inércia depois de largar o dedo
+  bool free = false;    // rolada com o dedo: nada escolhido
+  bool held = false;    // o dedo está na lista
+  bool rest = true;     // parada no último desenho
+  uint32_t ms = 0;      // último desenho
+  float target = -1;    // alturas variáveis: onde a lista quer ficar
+};
+static Scroll scrolls[24];
+static Scroll& scrollOf(int* sel) {
+  for (Scroll& s : scrolls)
+    if (s.key == sel) return s;
+  for (Scroll& s : scrolls)
+    if (!s.key) { s.key = sel; return s; }
+  static Scroll spare;  // não deve acontecer: mais listas do que lugares
+  spare = Scroll();
+  return spare;
+}
+// Listas desenhadas no último ecrã (para o toque e para o trackball).
+struct ScrollArea {
+  Scroll* s;
+  int* sel;
+  int* top;
+  int16_t y0, y1, pitch, cols, count, maxPos;
+  bool (*skip)(void* aux, int idx);  // opcional: linhas que não se escolhem (títulos)
+  void* aux;
+  int (*indexAt)(int px);  // alturas variáveis (pitch 0): a linha nessa posição
+};
+static ScrollArea scrollAreas[3];
+
+struct ScrollRows {
+  Scroll* s;
+  int* sel;
+  int first, last;  // índices a desenhar: [first, last)
+  int cols, pitch, y0, y1, off, count, maxPos;
+  int y(int idx) const { return y0 + (idx / cols) * pitch - off; }
+  bool selected(int idx) const { return !s->free && idx == *sel; }
+};
+
+static constexpr float SCROLL_EASE_MS = 45;    // trackball: chega à linha em ~150 ms
+static constexpr float SCROLL_FLING_MS = 325;  // inércia do dedo (como num telemóvel)
+
+// Tempo desde o último desenho da lista (depois de parada conta um quadro: não salta).
+static float scrollDt(Scroll& s) {
+  const uint32_t now = millis();
+  float dt = s.rest ? 33.0f : float(now - s.ms);
+  if (dt > 250) dt = 250;
+  if (dt < 0) dt = 0;
+  s.ms = now;
+  return dt;
+}
+// Solta: inércia depois de largar o dedo, travada nas pontas.
+static void scrollFling(Scroll& s, float dt, int maxPos) {
+  if (!s.held && s.vel != 0) {
+    const float k = expf(-dt / SCROLL_FLING_MS);
+    s.pos += s.vel * (SCROLL_FLING_MS / 1000.0f) * (1 - k);
+    s.vel *= k;
+    if (fabsf(s.vel) < 25) s.vel = 0;
+  }
+  if (s.pos < 0) { s.pos = 0; s.vel = 0; }
+  if (s.pos > maxPos) { s.pos = float(maxPos); s.vel = 0; }
+  s.rest = s.vel == 0;  // com o dedo na lista, cada movimento já pede um quadro
+}
+// Com escolha: desliza até `target`.
+static void scrollEase(Scroll& s, float dt, float target, int maxPos) {
+  if (target > maxPos) target = float(maxPos);
+  if (target < 0) target = 0;
+  const float d = target - s.pos;
+  if (fabsf(d) < 0.6f) s.pos = target;
+  else s.pos += d * (1 - expf(-dt / SCROLL_EASE_MS));
+  s.vel = 0;
+  s.held = false;
+  s.rest = s.pos == target;
+}
+static void scrollArea(Scroll& s, int& sel, int* top, int y0, int y1, int pitch, int cols, int count, int maxPos,
+                       int (*indexAt)(int)) {
+  if (nScrollAreas < int(sizeof(scrollAreas) / sizeof(scrollAreas[0])))
+    scrollAreas[nScrollAreas++] = ScrollArea{&s, &sel, top, int16_t(y0), int16_t(y1), int16_t(pitch), int16_t(cols),
+                                             int16_t(count), int16_t(maxPos), nullptr, nullptr, indexAt};
+  cv.setClipRect(0, y0, W, y1 - y0);
+  hitClipY0 = y0;
+  hitClipY1 = y1;
+}
+
+// Começa a desenhar uma lista com `count` itens em `cols` colunas, uma linha a
+// cada `pitch` px, na faixa y0 … y1. `top` é o primeiro item da linha de cima
+// (mantido como antes, para quem o usa). `gap` = espaço depois da última linha
+// que não conta (o intervalo entre cartões).
+static ScrollRows scrollBegin(int& sel, int& top, int count, int cols, int pitch, int y0, int y1, int gap = 0) {
+  Scroll& s = scrollOf(&sel);
+  const int viewH = y1 - y0;
+  const int rows = (count + cols - 1) / cols;
+  const int content = rows * pitch - gap;
+  const int maxPos = content > viewH ? content - viewH : 0;
+  const int fullRows = (viewH + gap) / pitch < 1 ? 1 : (viewH + gap) / pitch;
+  const float dt = scrollDt(s);
+  if (sel >= count) sel = count - 1;
+  if (sel < 0) sel = 0;
+  if (s.free) {
+    scrollFling(s, dt, maxPos);
+    top = int(s.pos) / pitch * cols;
+  } else {
+    // a escolha à vista, com a linha de cima inteira
+    int tr = top / cols;
+    const int r = sel / cols;
+    if (r < tr) tr = r;
+    if (r >= tr + fullRows) tr = r - fullRows + 1;
+    if (tr < 0) tr = 0;
+    top = tr * cols;
+    scrollEase(s, dt, float(tr * pitch), maxPos);
+  }
+  if (!s.rest) uiAnim = true;
+  ScrollRows r;
+  r.s = &s;
+  r.sel = &sel;
+  r.cols = cols;
+  r.pitch = pitch;
+  r.y0 = y0;
+  r.y1 = y1;
+  r.count = count;
+  r.maxPos = maxPos;
+  r.off = int(lroundf(s.pos));
+  r.first = (r.off / pitch) * cols;
+  r.last = ((r.off + viewH + pitch - 1) / pitch + 1) * cols;
+  if (r.last > count) r.last = count;
+  if (r.first > count) r.first = count;
+  scrollArea(s, sel, &top, y0, y1, pitch, cols, count, maxPos, nullptr);
+  return r;
+}
+
+// Lista com linhas de alturas diferentes (as conversas, com títulos de secção):
+// quem desenha dá a altura total, onde está a linha escolhida e como achar a
+// linha numa posição. Devolve os px rolados em `off` (first/last: a lista toda).
+static ScrollRows scrollBeginVar(int& sel, int count, int content, int y0, int y1, int selTop, int selBottom,
+                                 int (*indexAt)(int px)) {
+  static int noTop = 0;
+  Scroll& s = scrollOf(&sel);
+  const int viewH = y1 - y0;
+  const int maxPos = content > viewH ? content - viewH : 0;
+  const float dt = scrollDt(s);
+  if (s.free) {
+    scrollFling(s, dt, maxPos);
+    s.target = s.pos;
+  } else {
+    // mexe o menos possível para a escolha ficar à vista
+    float t = s.target < 0 ? s.pos : s.target;
+    if (selBottom > t + viewH) t = float(selBottom - viewH);
+    if (selTop < t) t = float(selTop);
+    if (t > maxPos) t = float(maxPos);
+    if (t < 0) t = 0;
+    s.target = t;
+    scrollEase(s, dt, t, maxPos);
+  }
+  if (!s.rest) uiAnim = true;
+  ScrollRows r;
+  r.s = &s;
+  r.sel = &sel;
+  r.cols = 1;
+  r.pitch = 1;
+  r.y0 = y0;
+  r.y1 = y1;
+  r.count = count;
+  r.maxPos = maxPos;
+  r.off = int(lroundf(s.pos));
+  r.first = 0;
+  r.last = count;
+  scrollArea(s, sel, &noTop, y0, y1, 0, 1, count, maxPos, indexAt);
+  return r;
+}
+
+// Lista solta → escolhe a linha mais perto do topo à vista (fica inteira).
+// keepView: a lista fica onde está (só acerta se a linha estiver cortada).
+static void scrollPin(const ScrollArea& a, int idx, bool keepView = false) {
+  if (a.skip) {  // à frente, a primeira linha que se escolhe; senão, para trás
+    int j = idx;
+    while (j < a.count && a.skip(a.aux, j)) j++;
+    if (j >= a.count)
+      for (j = idx; j > 0 && a.skip(a.aux, j); j--) {}
+    idx = j;
+  }
+  if (idx >= a.count) idx = a.count - 1;
+  if (idx < 0) idx = 0;
+  *a.sel = idx;
+  if (a.pitch > 0) *a.top = (keepView ? int(a.s->pos) / a.pitch : idx / a.cols) * a.cols;
+  else a.s->target = a.s->pos;  // alturas variáveis: fica onde está e acerta o mínimo
+  a.s->free = false;
+  a.s->held = false;
+  a.s->vel = 0;
+}
+static int scrollFirstVisible(const ScrollArea& a) {
+  if (a.indexAt) return a.indexAt(int(lroundf(a.s->pos)));
+  return int(lroundf(a.s->pos / a.pitch)) * a.cols;
+}
+// Trackball ou teclas com uma lista solta: a escolha volta, na primeira linha à
+// vista. ↑↓ e OK só a mostram (true = consumido); ←→ mudam de separador.
+static bool scrollWake(const InputEvent& ev) {
+  if (ev.kind == IN_LEFT || ev.kind == IN_RIGHT || ev.kind == IN_LOCK) return false;
+  for (int i = 0; i < nScrollAreas; i++) {
+    const ScrollArea& a = scrollAreas[i];
+    if (!a.s->free) continue;
+    scrollPin(a, scrollFirstVisible(a));
+    return ev.kind == IN_UP || ev.kind == IN_DOWN || ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
+  }
+  return false;
+}
+static const ScrollArea* scrollAreaAt(int y) {
+  for (int i = nScrollAreas; i-- > 0;)
+    if (y >= scrollAreas[i].y0 && y < scrollAreas[i].y1) return &scrollAreas[i];
+  return nullptr;
+}
+static const ScrollArea* scrollAreaOf(const int* sel) {
+  for (int i = 0; i < nScrollAreas; i++)
+    if (scrollAreas[i].sel == sel) return &scrollAreas[i];
+  return nullptr;
+}
+
+// Fim da lista: tira o corte e desenha a barra de deslocamento.
+static void scrollEnd(const ScrollRows& r) {
+  cv.clearClipRect();
+  hitClipY0 = hitClipY1 = 0;
+  const Scroll& s = *r.s;
+  if (r.maxPos > 0) {
+    const int viewH = r.y1 - r.y0;
+    const int h = viewH - 4;
+    int bh = int(long(h) * viewH / (viewH + r.maxPos));
+    if (bh < 10) bh = 10;
+    const int by = r.y0 + 2 + int(long(h - bh) * r.off / r.maxPos);
+    cv.fillRoundRect(W - 4, by, 3, bh, 1, s.free || s.vel != 0 ? C_DIM : C_FAINT);
+  }
 }
 
 // ── utilidades ──────────────────────────────────────────────────────────────
@@ -1285,16 +1533,22 @@ static bool adjustFilter(const InputEvent& ev, FieldType t) {
 // Lista de campos em cartões agrupados por secção, como nas definições de um telemóvel.
 static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldView&), int bottom) {
   const int RH = 22, y0 = TOP + 3;
-  const int visible = (bottom - y0) / RH;
-  keepVisible(sel, top, visible);
+  const ScrollRows sr = scrollBegin(sel, top, count, 1, RH, y0, bottom);
+  if (nScrollAreas && scrollAreas[nScrollAreas - 1].sel == &sel) {
+    scrollAreas[nScrollAreas - 1].aux = reinterpret_cast<void*>(get);
+    scrollAreas[nScrollAreas - 1].skip = [](void* aux, int i) {
+      FieldView v;
+      reinterpret_cast<void (*)(int, FieldView&)>(aux)(i, v);
+      return v.type == FT_HEADER;  // como as setas: só os títulos se saltam
+    };
+  }
   FieldView fv, nb;
   char f[200];
-  for (int i = 0; i < visible && top + i < count; i++) {
-    const int idx = top + i;
+  for (int idx = sr.first; idx < sr.last; idx++) {
     fv = FieldView();
     get(idx, fv);
-    const int y = y0 + i * RH;
-    const bool s = idx == sel;
+    const int y = sr.y(idx);
+    const bool s = sr.selected(idx);
     if (fv.type == FT_NOTE) {  // texto corrido (o aviso no fim das definições)
       txt(12, y + RH / 2, fv.value, C_FAINT, F_SMALL, textdatum_t::middle_left);
       continue;
@@ -1375,7 +1629,7 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
       txt(vr, y + RH / 2, f, vc, F_BODY, textdatum_t::middle_right);
     }
   }
-  scrollbar(top, visible, count, y0, bottom);
+  scrollEnd(sr);
 }
 
 // ── barra de topo ───────────────────────────────────────────────────────────
@@ -1452,6 +1706,53 @@ static void drawTopBar(const TopBarInfo& tb) {
 }
 
 // ── animação de arranque ──────────────────────────────────────────────────
+// ── mostrar o quadro ────────────────────────────────────────────────────────
+// O ecrã não tem DMA (o SPI é partilhado com o LoRa e o cartão) e um quadro
+// inteiro são 150 KB, ~31 ms a 40 MHz. Guardamos uma cópia do que já está no
+// ecrã e só enviamos a faixa de linhas que mudou: o relógio de segundo a segundo,
+// o cursor ou uma linha da lista custam uma fracção disso.
+static uint16_t* shownFb = nullptr;  // o que o ecrã mostra (na PSRAM)
+static bool shownOk = false;
+static void present() {
+  const uint16_t* fb = static_cast<const uint16_t*>(cv.getBuffer());
+  const size_t rowB = size_t(W) * sizeof(uint16_t);
+  if (!shownFb) {
+#ifdef ESP_PLATFORM
+    shownFb = static_cast<uint16_t*>(heap_caps_malloc(rowB * H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+    shownFb = static_cast<uint16_t*>(malloc(rowB * H));
+#endif
+  }
+  if (!fb || !shownFb || !shownOk) {
+    cv.pushSprite(0, 0);
+    if (fb && shownFb) {
+      memcpy(shownFb, fb, rowB * H);
+      shownOk = true;
+    }
+    return;
+  }
+  int y0 = 0;
+  while (y0 < H && !memcmp(fb + y0 * W, shownFb + y0 * W, rowB)) y0++;
+  if (y0 == H) return;  // nada mudou
+  int y1 = H - 1;
+  while (y1 > y0 && !memcmp(fb + y1 * W, shownFb + y1 * W, rowB)) y1--;
+  tft.setClipRect(0, y0, W, y1 - y0 + 1);
+  cv.pushSprite(0, 0);
+  tft.clearClipRect();
+  memcpy(shownFb + y0 * W, fb + y0 * W, rowB * (y1 - y0 + 1));
+}
+
+// Quando desenhar: logo depois de mexer (teclas, toque) ou com uma animação a
+// correr, a ~30 fps; o resto (rádio, mensagens) até `idleMs`; sem nada, 1 vez
+// por segundo para os relógios e as idades.
+static uint32_t uiInputMs = 0;
+static void noteUiInput() { uiInputMs = millis(); }
+static bool frameDue(uint32_t now, uint32_t lastDraw, bool dirty, uint32_t idleMs = 120) {
+  const bool live = uiAnim || now - uiInputMs < 400;
+  if (!dirty && !uiAnim && now - lastDraw < 1000) return false;
+  return now - lastDraw >= (live ? 30u : idleMs);
+}
+
 #include "ui/bootanim.h"
 #include "ui/notifyanim.h"
 
@@ -2084,9 +2385,14 @@ struct TouchHooks {
 };
 
 static GestureDetector gestures;
-enum DragMode : uint8_t { DM_NONE, DM_PAN, DM_ADJ, DM_SCROLL, DM_HSWIPE };
+enum DragMode : uint8_t { DM_NONE, DM_PAN, DM_ADJ, DM_SCROLL, DM_HSWIPE, DM_PIXEL };
 static DragMode dragMode = DM_NONE;
 static int dragAcc = 0;
+static Scroll* dragScroll = nullptr;  // DM_PIXEL: a lista que segue o dedo
+static int dragMax = 0;
+static float dragVel = 0;             // px/s, para a inércia ao largar
+static uint32_t dragMs = 0;
+static bool swallowTap = false;       // o toque parou uma lista a deslizar
 static float pinchAcc = 1;
 
 static void sendKind(const TouchHooks& h, InputKind k) {
@@ -2102,6 +2408,7 @@ static void sendKey(const TouchHooks& h, char c) {
 }
 
 static void touchTap(const TouchHooks& h, const Gesture& g) {
+  if (swallowTap) { swallowTap = false; return; }  // só parou a lista
   const Hit* hit = hitAt(g.x, g.y);
   if (tabGrid) {
     tabGrid = false;
@@ -2121,6 +2428,13 @@ static void touchTap(const TouchHooks& h, const Gesture& g) {
       break;
     case HK_PIN: h.mapPin(hit->value); break;
     case HK_ROW:
+      if (const ScrollArea* a = scrollAreaOf(hit->sel); a && a->s->free) {
+        // lista solta: o toque escolhe a linha (e abre logo as que abrem ao toque)
+        scrollPin(*a, hit->value, true);
+        adjusting = false;
+        if (hit->flags & HF_DIRECT) sendKind(h, IN_CLICK);
+        break;
+      }
       if (*hit->sel != hit->value) {
         *hit->sel = hit->value;
         adjusting = false;
@@ -2159,11 +2473,35 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
         // No mapa o arrasto desloca-o; para mudar de separador desliza-se
         // a partir da barra de cima ou de uma das margens laterais.
         const bool edge = g.y < TOP || g.y >= BOTTOM || g.x < EDGE_PX || g.x >= W - EDGE_PX;
+        const ScrollArea* sa = horiz ? nullptr : scrollAreaAt(g.y);
         if (map && !(horiz && edge)) dragMode = DM_PAN;
         else if (horiz && hit && hit->kind == HK_ROW && (hit->flags & HF_ADJ) && *hit->sel == hit->value) dragMode = DM_ADJ;
-        else dragMode = horiz ? DM_HSWIPE : DM_SCROLL;
+        else if (sa && sa->maxPos > 0) {
+          dragMode = DM_PIXEL;  // a lista segue o dedo, sem escolher nada
+          dragScroll = sa->s;
+          dragMax = sa->maxPos;
+          dragScroll->free = true;
+          dragScroll->held = true;
+          dragScroll->vel = 0;
+          dragVel = 0;
+          dragMs = millis();
+          adjusting = false;
+        } else dragMode = horiz ? DM_HSWIPE : DM_SCROLL;
       }
-      if (dragMode == DM_PAN) {
+      if (dragMode == DM_PIXEL) {
+        Scroll& s = *dragScroll;
+        s.pos -= g.dy;
+        if (s.pos < 0) s.pos = 0;
+        if (s.pos > dragMax) s.pos = float(dragMax);
+        const uint32_t now = millis();
+        const float dt = float(now - dragMs);
+        if (dt > 0) {
+          const float v = -g.dy * 1000.0f / (dt < 8 ? 8 : dt);
+          dragVel = dt > 100 ? v : dragVel * 0.35f + v * 0.65f;
+        }
+        dragMs = now;
+        s.rest = false;
+      } else if (dragMode == DM_PAN) {
         h.mapPan(g.dx, g.dy);
       } else if (dragMode == DM_ADJ) {
         touchAdjust = true;  // arrastar sobre o valor ajusta-o
@@ -2177,6 +2515,16 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
       }
       break;
     case G_SWIPE:
+      if (dragMode == DM_PIXEL && dragScroll) {
+        // largou: continua com a velocidade do dedo (parado há pouco = sem inércia)
+        dragScroll->held = false;
+        float v = millis() - dragMs > 80 ? 0 : dragVel;
+        if (v > 4000) v = 4000;
+        if (v < -4000) v = -4000;
+        dragScroll->vel = fabsf(v) < 120 ? 0 : v;
+        dragScroll->rest = false;
+        dragScroll = nullptr;
+      }
       if (dragMode == DM_HSWIPE && abs(g.dx) > 50 && abs(g.dx) > 2 * abs(g.dy))
       {
         const int nt = topTab + (g.dx < 0 ? 1 : -1);  // sem dar a volta
@@ -2196,7 +2544,17 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
 // Leitura do ecrã tátil → gestos → acções. Devolve true se fez alguma coisa.
 static bool touchFeed(const TouchHooks& h, uint32_t now, uint8_t n, const int16_t* xs, const int16_t* ys) {
   bool any = false;
+  noteUiInput();
   if (n == 0) pinchAcc = 1;
+  if (n > 0 && !gestures.active()) {  // dedo pousado: pára qualquer lista a deslizar
+    swallowTap = false;
+    for (int i = 0; i < nScrollAreas; i++)
+      if (scrollAreas[i].s->vel != 0) {
+        scrollAreas[i].s->vel = 0;
+        swallowTap = true;
+        any = true;
+      }
+  }
   gestures.feed(now, n, xs, ys, [&](const Gesture& g) { touchGesture(h, g); any = true; });
   return any;
 }

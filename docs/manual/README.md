@@ -75,7 +75,7 @@ escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda 
 | tocar no título | grelha com todos os separadores |
 | `‹` antes do título | voltar atrás |
 | deslizar para o lado | separador seguinte ou anterior. No mapa, o dedo desloca o mapa: para mudar de separador, deslize a partir da barra de cima, da de baixo ou da beira do ecrã |
-| arrastar para cima ou para baixo | percorrer a lista |
+| arrastar para cima ou para baixo | a lista segue o dedo, sem escolher nada; um deslize rápido continua a andar e um toque pára-a |
 | tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
 | no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |
 
@@ -91,6 +91,12 @@ na tecla `?`.
 **Listas em cartões:** os *Nós* (M-Powered) e os *Contactos* (MeshCore)
 aparecem em cartões, dois por linha. ↑ ↓ percorre-os pela ordem de leitura (da
 esquerda para a direita, linha a linha) e ← → continua a mudar de separador.
+
+**Rolar as listas:** todas as listas deslizam suavemente. Com o trackball, a
+lista acompanha a linha escolhida. Com o dedo, a lista segue o dedo e nenhuma
+linha fica escolhida. Depois, tocar numa linha escolhe-a, e mexer no trackball
+escolhe a primeira linha à vista. Quando há mais linhas, a seguinte aparece
+cortada em baixo.
 
 ## Mapas offline
 
