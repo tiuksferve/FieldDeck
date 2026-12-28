@@ -27,6 +27,10 @@ Ver [FieldDeck para MeshCore](#fielddeck-para-meshcore), [FieldDeck Cobertura](#
 > **Ainda não correu no hardware.** A secção [Quando o T-Deck chegar](#quando-o-t-deck-chegar)
 > é a lista de verificação.
 
+**Versão 0.3.0:** nova navegação. Cada separador tem um ícone numa barra em
+baixo (tocável), as teclas de cada ecrã passaram para uma ajuda (ⓘ ao lado do
+título, ou `?`) e os Nós e Contactos aparecem em cartões de duas colunas.
+
 ---
 
 ![Ecrãs do FieldDeck (simulação)](docs/screenshots/galeria.jpg)
@@ -189,6 +193,7 @@ No T-Deck (ou pela consola série: `send Olá Pi`, `dm !id texto`, `trace !id`):
 | Enter | enviar / confirmar |
 | Backspace | apagar; com o campo vazio volta atrás |
 | clique a escrever | **acentos**: `a`→`á`→`à`→`â`→`ã`, `c`→`ç`, `e`→`é`→`ê`… |
+| `?` | ajuda: as teclas do ecrã actual (também no ⓘ ao lado do título); qualquer tecla fecha |
 
 Nos *Nós*: `s` ordenar, `f` favorito, `d` DM, `t` traceroute, `n` navegar, `m` mapa,
 `p` pedir posição, `i` pedir NodeInfo.
@@ -238,6 +243,8 @@ O teclado e o trackball continuam a fazer tudo; o toque é um atalho
 
 | Gesto | Acção |
 |---|---|
+| tocar num ícone da barra de baixo | ir para esse separador |
+| tocar no ⓘ | ajuda com as teclas do ecrã |
 | tocar no título | grelha com os separadores (seleção rápida) |
 | `‹` antes do título | voltar atrás (detalhe, conversa, edição) |
 | deslizar para o lado | separador seguinte / anterior (no mapa: a partir da barra de cima, da de baixo ou de uma margem lateral) |

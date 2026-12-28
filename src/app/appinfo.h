@@ -67,5 +67,5 @@
 #define MD_MAPS_DIR "/maps"
 
 #ifndef FIELDDECK_VERSION
-#define FIELDDECK_VERSION "0.2.0"
+#define FIELDDECK_VERSION "0.3.0"
 #endif

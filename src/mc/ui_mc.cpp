@@ -265,6 +265,8 @@ static void drawTopBar() {
   tb.title = tabName(tab);
   tb.tab = tab;
   tb.tabs = T_COUNT;
+  static const uint8_t ICONS[T_COUNT] = {TI_PEOPLE, TI_CHAT, TI_HASH, TI_MAP, TI_COMPASS, TI_TOWER, TI_CHART, TI_SNIFF, TI_WAVE, TI_GEAR};
+  navIcons = ICONS;
   tb.unread = unsigned(NODE.unreadTotal());
   if (!D.radioOk()) tb.alert = "LoRa!";
   else if (specRunning()) { tb.alert = "ESP"; tb.alertColor = C_GOLD; }
@@ -510,9 +512,9 @@ static void drawContacts() {
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
   int fw = txtW(filterName(), F_SMALL) + 12;
   pill(W - 8 - pw - 5 - fw, TOP + 3, filterName(), C_MC, C_BLUE_D);
-  const int y0 = TOP + 20, RH = 32;
-  const int visible = (BOTTOM - y0) / RH;
-  keepVisible(conSel, conTop, visible);
+  const int y0 = TOP + 20;
+  const CardGeo cg = cardGeo(y0, BOTTOM);
+  cardKeep(conSel, conTop, cg);
   if (!conN) {
     txt(W / 2, 96, L("Ainda n\xC3\xA3o ouvimos nenhum advert.", "No adverts heard yet."), C_DIM, F_BODY, textdatum_t::top_center);
     txt(W / 2, 116, L("A = anunciar-me \xC2\xB7 os outros respondem com o deles", "A = advertise \xC2\xB7 others answer with theirs"),
@@ -522,63 +524,49 @@ static void drawContacts() {
       txt(W / 2, 134, buf, C_GOLD, F_SMALL, textdatum_t::top_center);
     }
   }
-  for (int i = 0; i < visible && conTop + i < conN; i++) {
-    ContactInfo* cp = NODE.contactByKey(conOrder[conTop + i]);
-    if (!cp) continue;
-    const ContactInfo& ct = *cp;
-    const uint32_t key = conOrder[conTop + i];
-    const int y = y0 + i * RH;
-    const bool sel = conTop + i == conSel;
-    hitAdd(0, y, W, RH, HK_ROW, conTop + i, &conSel, HF_DIRECT);
-    const uint32_t age = ageOf(ct);
-    if (sel) {
-      selRow(3, y + 1, W - 9, RH - 2, 6);
+  {  // cartões em duas colunas
+    for (int i = 0; i < cg.cols * cg.rows && conTop + i < conN; i++) {
+      ContactInfo* cp = NODE.contactByKey(conOrder[conTop + i]);
+      if (!cp) continue;
+      const ContactInfo& ct = *cp;
+      const uint32_t key = conOrder[conTop + i];
+      const int x = cg.x(i), y = cg.y(i), cw = cg.cw, ch = cg.ch;
+      const bool sel = conTop + i == conSel;
+      hitAdd(x, y, cw, ch, HK_ROW, conTop + i, &conSel, HF_DIRECT);
+      cardBox(x, y, cw, ch, sel);
+      const uint32_t age = ageOf(ct);
+      const mc::ContactExtra* xe = NODE.extra(key);
+      // topo: emblema e idade
+      keyBadge(x + 6, y + 6, key, 40, 15);
+      fmtAgeSafe(age, buf, sizeof(buf));
+      txt(x + cw - 7, y + 13, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
+      int rx = x + cw - 7 - txtW(buf, F_SMALL) - 4;
+      if (ct.isFav()) icStar(rx - 4, y + 13, 5, C_GOLD);
+      // nome
+      fit(ct.name, cw - 12, f, sizeof(f), F_BOLD);
+      txt(x + 6, y + ch / 2 + 1, f, key == focusKey ? C_CYAN : C_TEXT, F_BOLD, textdatum_t::middle_left);
+      // base: tipo e saltos; à direita sinal ou repetidor
+      const int by = y + ch - 11;
+      int bx = x + 6;
+      if (ct.type != ADV_TYPE_CHAT)
+        bx += badge(bx, by - 6, ct.type == ADV_TYPE_REPEATER ? "RPT" : ct.type == ADV_TYPE_ROOM ? "ROOM" : "SNS",
+                    typeColorD(ct.type), 0, 11, typeColor(ct.type), F_SMALLB) + 4;
+      if (xe && xe->hops >= 0) hopsTextOf(xe->hops, a, sizeof(a));
+      else snprintf(a, sizeof(a), "%s", ct.out_path_len == OUT_PATH_UNKNOWN ? "?" : L("direto", "direct"));
+      txt(bx, by, a, C_DIM, F_SMALL, textdatum_t::middle_left);
+      bx += txtW(a, F_SMALL) + 6;
+      if (xe && xe->heardMs && xe->hops == 0) {
+        snprintf(buf, sizeof(buf), "%.1f dB", xe->snr);
+        const int tw = txtW(buf, F_SMALL);
+        txt(x + cw - 7, by, buf, snrColor(xe->snr), F_SMALL, textdatum_t::middle_right);
+        if (x + cw - 7 - tw - 18 > bx) icSignal(x + cw - 7 - tw - 18, by - 5, xe->snr);
+      } else if (hasPos(ct) && g.fix) {
+        fmtDist(haversineKm(g.lat, g.lon, latOf(ct), lonOf(ct)), buf, sizeof(buf));
+        if (x + cw - 7 - txtW(buf, F_SMALL) > bx) txt(x + cw - 7, by, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
+      }
     }
-    keyBadge(9, y + 8, key, 40, 17);
-    fit(ct.name, W - 186, f, sizeof(f), F_BOLD);
-    txt(56, y + 5, f, key == focusKey ? C_CYAN : C_TEXT, F_BOLD);
-    int nx = 56 + txtW(f, F_BOLD) + 6;
-    if (ct.isFav()) { icStar(nx + 2, y + 11, 5, C_GOLD); nx += 14; }
-    // linha secundária: tipo · caminho · distância
-    pathText(ct, a, sizeof(a), false);
-    snprintf(buf, sizeof(buf), "%s", a);
-    if (hasPos(ct) && g.fix) {
-      char d[16];
-      fmtDist(haversineKm(g.lat, g.lon, latOf(ct), lonOf(ct)), d, sizeof(d));
-      snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", d);
-    }
-    int tw = 0;
-    if (ct.type != ADV_TYPE_CHAT) {
-      tw = badge(56, y + 18, ct.type == ADV_TYPE_REPEATER ? "RPT" : ct.type == ADV_TYPE_ROOM ? "ROOM" : "SNS",
-                 typeColorD(ct.type), 0, 11, typeColor(ct.type), F_SMALLB) + 5;
-    }
-    fit(buf, W - 186 - tw, f, sizeof(f), F_SMALL);
-    txt(56 + tw, y + 18, f, ct.out_path_len == OUT_PATH_UNKNOWN ? C_FAINT : C_DIM, F_SMALL);
-    // direita: sinal e idade
-    // SNR só quando o ouvimos diretamente; por repetidor, mostra por qual.
-    const mc::ContactExtra* x = NODE.extra(key);
-    if (x && x->heardMs && x->hops == 0) {
-      icSignal(W - 126, y + 6, x->snr);
-      snprintf(buf, sizeof(buf), "%.1f dB", x->snr);
-      txt(W - 107, y + 10, buf, snrColor(x->snr), F_SMALL, textdatum_t::middle_left);
-    } else if (x && x->hops > 0 && x->advertHopsKept()) {
-      char s[12];
-      const char* rn = NODE.nameForHash(x->advertLastHop());
-      if (rn) shortOf(rn, s, sizeof(s));
-      else snprintf(s, sizeof(s), "%02x", x->advertLastHop());
-      txt(W - 126, y + 10, L("via", "via"), C_FAINT, F_SMALL, textdatum_t::middle_left);
-      badge(W - 126 + txtW("via ", F_SMALL), y + 4, s, C_LINE, 0, 12, C_TEXT, F_SMALLB);
-    }
-    fmtAgeSafe(age, buf, sizeof(buf));
-    txt(W - 12, y + 10, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
-    if (x && x->hops >= 0) {
-      hopsTextOf(x->hops, buf, sizeof(buf));
-      txt(W - 12, y + 22, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
-    }
-    const bool nextSel = conTop + i + 1 == conSel;
-    if (!sel && !nextSel && i + 1 < visible && conTop + i + 1 < conN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
   }
-  scrollbar(conTop, visible, conN, y0, BOTTOM);
+  scrollbar(conTop / cg.cols, cg.rows, (conN + cg.cols - 1) / cg.cols, y0, BOTTOM);
   if (conSearching) drawHint(L("escreva|nome ou chave;Enter|ver;Del|apagar", "type|name or key;Enter|done;Del|delete"));
   else drawHint(L("OK|a\xC3\xA7\xC3\xB5" "es;B|procurar;T|tipo;S|ordenar;D|DM", "OK|actions;B|search;T|type;S|sort;D|DM"));
 }
@@ -2509,6 +2497,8 @@ void handle(const InputEvent& ev) {
   }
   dirty = true;
   tabGrid = false;
+  if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
+  if (ev.kind == IN_KEY && ev.key == '?' && !textEntryActive()) { helpOpen = true; return; }
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !pwEditing &&
       !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;

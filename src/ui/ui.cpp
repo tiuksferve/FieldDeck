@@ -164,6 +164,8 @@ static void drawTopBar() {
   tb.title = tabName(tab);
   tb.tab = tab;
   tb.tabs = T_COUNT;
+  static const uint8_t ICONS[T_COUNT] = {TI_PEOPLE, TI_CHAT, TI_MAP, TI_COMPASS, TI_ROUTE, TI_CHART, TI_ROBOT, TI_SNIFF, TI_WAVE, TI_GEAR};
+  navIcons = ICONS;
   tb.unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
   if (!D.radioOk()) tb.alert = "LoRa!";
   else if (specRunning()) { tb.alert = "ESP"; tb.alertColor = C_GOLD; }
@@ -348,9 +350,9 @@ static void drawNodes() {
     txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
-  const int y0 = TOP + 20, RH = 32;
-  const int visible = (BOTTOM - y0) / RH;
-  keepVisible(nodeSel, nodeTop, visible);
+  const int y0 = TOP + 20;
+  const CardGeo cg = cardGeo(y0, BOTTOM);
+  cardKeep(nodeSel, nodeTop, cg);
   if (!nodeOrderN && (nodeSearch[0] || nodeSort == NodeDB::ONLY_RF || nodeSort == NodeDB::ONLY_MQTT)) {
     txt(W / 2, 100, L("Nenhum n\xC3\xB3 com este filtro.", "No node matches."), C_DIM, F_BODY, textdatum_t::top_center);
   } else if (!nodeOrderN) {
@@ -359,47 +361,36 @@ static void drawNodes() {
     txt(W / 2, 120, L("A NodeInfo sai 30 s depois de arrancar.", "Our NodeInfo goes out 30 s after boot."), C_FAINT,
         F_SMALL, textdatum_t::top_center);
   }
-  for (int i = 0; i < visible && nodeTop + i < int(nodeOrderN); i++) {
-    const Node& n = D.nodes->at(nodeOrder[nodeTop + i]);
-    const int y = y0 + i * RH;
-    const bool sel = nodeTop + i == nodeSel;
-    hitAdd(0, y, W, RH, HK_ROW, nodeTop + i, &nodeSel, HF_DIRECT);
-    const uint32_t age = now - n.lastHeardMs;
-    if (sel) {
-      selRow(3, y + 1, W - 9, RH - 2, 6);
+  {  // cartões em duas colunas
+    const int N = int(nodeOrderN);
+    for (int i = 0; i < cg.cols * cg.rows && nodeTop + i < N; i++) {
+      const Node& n = D.nodes->at(nodeOrder[nodeTop + i]);
+      const int x = cg.x(i), y = cg.y(i), cw = cg.cw, ch = cg.ch;
+      const bool sel = nodeTop + i == nodeSel;
+      hitAdd(x, y, cw, ch, HK_ROW, nodeTop + i, &nodeSel, HF_DIRECT);
+      cardBox(x, y, cw, ch, sel);
+      const uint32_t age = now - n.lastHeardMs;
+      nodeBadge(x + 6, y + 6, n.num, 44, 15);
+      fmtAge(age, buf, sizeof(buf));
+      txt(x + cw - 7, y + 13, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
+      if (isFav(n.num)) icStar(x + cw - 7 - txtW(buf, F_SMALL) - 8, y + 13, 5, C_GOLD);
+      fit(n.longName[0] ? n.longName : n.label(), cw - 12, f, sizeof(f), F_BOLD);
+      txt(x + 6, y + ch / 2 + 1, f, n.num == focusNode ? C_CYAN : C_TEXT, F_BOLD, textdatum_t::middle_left);
+      const int by = y + ch - 11;
+      icSignal(x + 6, by - 5, n.snr, n.viaMqtt);
+      snprintf(buf, sizeof(buf), "%.1f", n.snr);
+      txt(x + 24, by, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_SMALL, textdatum_t::middle_left);
+      int bx = x + 24 + txtW(buf, F_SMALL) + 6;
+      hopsText(n, a, sizeof(a));
+      fit(a, x + cw - 7 - bx - (n.hasMetrics && n.metrics.hasBattery ? 30 : 0), f, sizeof(f), F_SMALL);
+      txt(bx, by, f, C_DIM, F_SMALL, textdatum_t::middle_left);
+      if (n.hasMetrics && n.metrics.hasBattery) {  // bateria, ou USB quando alimentado
+        batteryText(n, buf, sizeof(buf));
+        txt(x + cw - 7, by, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      }
     }
-    nodeBadge(9, y + 8, n.num, 40, 17);
-    // nome e linha secundária
-    fit(n.longName[0] ? n.longName : n.label(), W - 186, f, sizeof(f), F_BOLD);
-    txt(56, y + 5, f, n.num == focusNode ? C_CYAN : C_TEXT, F_BOLD);
-    if (isFav(n.num)) icStar(56 + txtW(f, F_BOLD) + 8, y + 11, 5, C_GOLD);
-    hopsText(n, a, sizeof(a));
-    snprintf(buf, sizeof(buf), "%s", a);
-    if (n.hasPos && g.fix) {
-      char d[16];
-      fmtDist(haversineKm(g.lat, g.lon, n.lat(), n.lon()), d, sizeof(d));
-      snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", d);
-    }
-    const char* hw = hwName(n.hwModel);
-    if (hw) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", hw);
-    fit(buf, W - 186, f, sizeof(f), F_SMALL);
-    txt(56, y + 18, f, C_DIM, F_SMALL);
-    // direita: sinal e idade; bateria por baixo
-    icSignal(W - 126, y + 6, n.snr, n.viaMqtt);
-    snprintf(buf, sizeof(buf), "%.1f dB", n.snr);
-    txt(W - 107, y + 10, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_SMALL, textdatum_t::middle_left);
-    fmtAge(age, buf, sizeof(buf));
-    txt(W - 12, y + 10, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
-    if (n.hasMetrics && n.metrics.hasBattery) {
-      batteryText(n, buf, sizeof(buf));
-      txt(W - 12, y + 22, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
-      icBattery(W - 12 - txtW(buf, F_SMALL) - 25, y + 17, int(n.metrics.batteryLevel));
-    }
-    const bool nextSel = nodeTop + i + 1 == nodeSel;
-    if (!sel && !nextSel && i + 1 < visible && nodeTop + i + 1 < int(nodeOrderN))
-      cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
   }
-  scrollbar(nodeTop, visible, int(nodeOrderN), y0, BOTTOM);
+  scrollbar(nodeTop / cg.cols, cg.rows, (int(nodeOrderN) + cg.cols - 1) / cg.cols, y0, BOTTOM);
   if (nodeSearching)
     drawHint(L("escreva|nome ou ID;Enter|ver;Del|apagar", "type|name or ID;Enter|done;Del|delete"));
   else
@@ -2200,6 +2191,8 @@ void handle(const InputEvent& ev) {
   }
   dirty = true;
   tabGrid = false;
+  if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
+  if (ev.kind == IN_KEY && ev.key == '?' && !textEntryActive()) { helpOpen = true; return; }
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues() && !(tab == T_MSGS && inChat && compose[0])) {
     int d = ev.kind == IN_RIGHT ? 1 : -1;
     if (tab + d < 0 || tab + d >= T_COUNT) return;  // sem dar a volta: pára no primeiro e no último

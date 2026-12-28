@@ -61,6 +61,7 @@ a salta.
 | Backspace | apagar; com o campo vazio, volta atrás |
 | algarismos `1`…`9` e `0` | saltar para um separador (fora dos campos de texto); o `0` é o 10.º (a Configuração no M-Powered e no MeshCore), menos no mapa, onde é o zoom automático |
 | clique enquanto escreve | acentos: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
+| `?` | **ajuda**: as teclas do ecrã em que está (fora dos campos de texto). Qualquer tecla ou toque fecha |
 
 **Tema:** escuro por defeito. Para um ecrã claro, que se lê melhor ao sol,
 escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda logo).
@@ -69,6 +70,8 @@ escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda 
 
 | Gesto | O que faz |
 |---|---|
+| tocar num ícone da barra de baixo | ir para esse separador |
+| tocar no ⓘ ao lado do título | ajuda com as teclas do ecrã |
 | tocar no título | grelha com todos os separadores |
 | `‹` antes do título | voltar atrás |
 | deslizar para o lado | separador seguinte ou anterior. No mapa, o dedo desloca o mapa: para mudar de separador, deslize a partir da barra de cima, da de baixo ou da beira do ecrã |
@@ -76,9 +79,18 @@ escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda 
 | tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
 | no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |
 
-**Barra de cima:** o nome do separador e, no fundo da barra, uma régua com um traço por separador (o verde é o actual); depois hora, GPS (verde com posição, amarelo à procura), bateria,
-Bluetooth (cinzento à espera, amarelo a emparelhar, azul com a app ligada) e
-mensagens por ler.
+**Barra de cima:** o nome do separador com o ⓘ azul da ajuda; depois hora,
+GPS (verde com posição, amarelo à procura), bateria, Bluetooth (cinzento à
+espera, amarelo a emparelhar, azul com a app ligada) e mensagens por ler.
+
+**Barra de baixo:** um ícone por separador, sempre à vista. O separador atual
+fica numa pílula verde e as Mensagens têm um ponto vermelho quando há mensagens
+por ler. As teclas de cada ecrã já não ocupam o fundo: estão na ajuda, no ⓘ ou
+na tecla `?`.
+
+**Listas em cartões:** os *Nós* (M-Powered) e os *Contactos* (MeshCore)
+aparecem em cartões, dois por linha. ↑ ↓ percorre-os pela ordem de leitura (da
+esquerda para a direita, linha a linha) e ← → continua a mudar de separador.
 
 ## Mapas offline
 

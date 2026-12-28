@@ -89,6 +89,8 @@ static void drawTopBar() {
   tb.title = tabName(tab);
   tb.tab = tab;
   tb.tabs = T_COUNT;
+  static const uint8_t ICONS[T_COUNT] = {TI_MAP, TI_PULSE, TI_LIST, TI_WAVE, TI_GEAR};
+  navIcons = ICONS;
   const uint8_t a = D.eng->active();
   if (!D.radioOk()) tb.alert = "LoRa!";
   else if (specRunning()) {
@@ -697,6 +699,8 @@ void handle(const InputEvent& ev) {
   }
   dirty = true;
   tabGrid = false;
+  if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
+  if (ev.kind == IN_KEY && ev.key == '?') { helpOpen = true; return; }
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues()) {
     const int nt = tab + (ev.kind == IN_RIGHT ? 1 : -1);  // sem dar a volta: pára no primeiro e no último
     if (nt >= 0 && nt < T_COUNT) tab = Tab(nt);

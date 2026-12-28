@@ -473,6 +473,11 @@ int main() {
   engine.setPosition(false, 0, 0, 0);
   ui::tab = ui::T_MAP;
   shot("mapa-sem-gps");
+  // Ajuda de teclas: ? no primeiro separador abre-a, qualquer tecla fecha.
+  key('1');
+  key('?');
+  shot("ajuda-teclas");
+  key('?');
   printf("%s\n", g_checkFail ? "HOUVE FALHAS" : "tudo OK");
   return g_checkFail ? 1 : 0;
 }

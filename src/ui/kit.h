@@ -135,7 +135,11 @@ static void loadFonts() {
 }
 
 static constexpr int W = TFT_W, H = TFT_H;
-static constexpr int TOP = 23, BOTTOM = H - 18;  // área útil: TOP … BOTTOM
+// Barra de separadores em ícones no fundo do ecrã; as teclas de cada ecrã
+// ficam na ajuda (ⓘ ao lado do título, ou a tecla ?).
+static bool helpOpen = false;
+static constexpr int TOP = 23;
+static constexpr int BOTTOM = H - 28;  // área útil: TOP … BOTTOM (por baixo, a barra de separadores)
 static constexpr int ROW = 16;
 
 // Idioma da interface: cada app actualiza langEn a partir das suas definições.
@@ -153,6 +157,40 @@ static void selRow(int x, int y, int w, int h, int r) {
   cv.fillRoundRect(x, y, w, h, rr, C_SEL);
   cv.drawRoundRect(x, y, w, h, rr, C_ACCENT);
 }
+
+// Listas em cartões, duas colunas (Nós, Contactos).
+static constexpr int cardCols = 2;
+struct CardGeo {
+  int cols, rows, cw, ch, gap, y0;
+  int x(int i) const { return 5 + (i % cols) * (cw + gap); }
+  int y(int i) const { return y0 + (i / cols) * (ch + gap); }
+};
+static CardGeo cardGeo(int y0, int bottom) {
+  CardGeo g;
+  g.cols = cardCols;
+  g.gap = 5;
+  g.y0 = y0 + 1;
+  const int avail = bottom - g.y0 - 3;
+  g.rows = avail / 50 < 1 ? 1 : avail / 50;
+  g.ch = (avail - g.gap * (g.rows - 1)) / g.rows;
+  g.cw = (W - 10 - 4 - g.gap * (g.cols - 1)) / g.cols;  // 4: barra de deslocamento
+  return g;
+}
+// O primeiro cartão visível fica numa linha inteira; a escolha à vista.
+static void cardKeep(int sel, int& top, const CardGeo& g) {
+  int r = sel / g.cols, tr = top / g.cols;
+  if (r < tr) tr = r;
+  if (r >= tr + g.rows) tr = r - g.rows + 1;
+  top = (tr < 0 ? 0 : tr) * g.cols;
+}
+static void cardBox(int x, int y, int w, int h, bool sel) {
+  if (sel) {
+    selRow(x, y, w, h, 8);
+  } else {
+    cv.fillRoundRect(x, y, w, h, 10, C_PANEL);
+    cv.drawRoundRect(x, y, w, h, 10, C_LINE);
+  }
+}
 // ── estado comum ────────────────────────────────────────────────────────────
 static char toastText[64] = "";
 static uint32_t toastUntil = 0;
@@ -167,7 +205,7 @@ static bool touchAdjust = false;  // o evento vem de um gesto de ajuste no ecrã
 // ── zonas tocáveis ──────────────────────────────────────────────────────────
 // Cada ecrã regista, enquanto desenha, onde estão as coisas em que se pode
 // tocar; o toque procura a última zona registada debaixo do dedo.
-enum HitKind : uint8_t { HK_ROW, HK_TAB, HK_KEY, HK_BACK, HK_GRID, HK_PIN };
+enum HitKind : uint8_t { HK_ROW, HK_TAB, HK_KEY, HK_BACK, HK_GRID, HK_PIN, HK_HELP };
 enum : uint8_t { HF_DIRECT = 1, HF_ADJ = 2, HF_CYCLE = 4 };  // abrir logo; ←→ a arrastar; toque = →
 struct Hit {
   int16_t x, y, w, h;
@@ -177,10 +215,12 @@ struct Hit {
 };
 static Hit hits[72];
 static int nHits = 0;
+static int topTab = 0, topTabs = 1;  // para os deslizes entre separadores
+static char hintText[200];  // teclas do ecrã (vão para a ajuda ⓘ)
 static bool touchUi = false;  // há ecrã tátil: desenhar os botões do mapa
 static bool tabGrid = false;  // grelha dos separadores aberta
 
-static void hitReset() { nHits = 0; }
+static void hitReset() { nHits = 0; hintText[0] = 0; }
 static void hitAdd(int x, int y, int w, int h, uint8_t kind, int value = 0, int* sel = nullptr, uint8_t flags = 0) {
   if (nHits < int(sizeof(hits) / sizeof(hits[0])))
     hits[nHits++] = Hit{int16_t(x), int16_t(y), int16_t(w), int16_t(h), kind, flags, int16_t(value), sel};
@@ -738,40 +778,277 @@ static void sectionLabel(int x, int y, const char* s, int right = W - 8) {
   if (lx < right) cv.drawFastHLine(lx, y, right - lx, C_LINE);
 }
 
-// Barra de teclas: "Tecla|o que faz;Tecla|o que faz;texto solto".
-static void drawHint(const char* s) {
-  cv.fillRect(0, BOTTOM, W, H - BOTTOM, C_PANEL);
-  cv.drawFastHLine(0, BOTTOM, W, C_LINE);
-  int x = 6;
-  const int y = BOTTOM + 3;
-  char seg[96];
-  while (*s && x < W - 10) {
-    const char* e = strchr(s, ';');
-    size_t n = e ? size_t(e - s) : strlen(s);
-    if (n >= sizeof(seg)) n = sizeof(seg) - 1;
-    memcpy(seg, s, n);
-    seg[n] = 0;
-    s += n + (e ? 1 : 0);
-    char* bar = strchr(seg, '|');
-    const char* label = seg;
-    if (bar) {
-      *bar = 0;
-      label = bar + 1;
-      int kw = txtW(seg, F_SMALL) + 8;
-      if (kw < 14) kw = 14;
-      cv.fillRoundRect(x, y, kw, 13, 3, C_PANEL2);
-      cv.drawRoundRect(x, y, kw, 13, 3, C_LINE);
-      txt(x + kw / 2, y + 7, seg, C_TEXT, F_SMALL, textdatum_t::middle_center);
-      x += kw + 4;
+// Teclas do ecrã: "Tecla|o que faz;Tecla|o que faz;texto solto". Não se
+// desenham: vão para a ajuda (ⓘ no título).
+static void drawHint(const char* s) { snprintf(hintText, sizeof(hintText), "%s", s); }
+
+// ── ícones dos separadores (16×16, centro em cx, cy) ─────────────────────────
+enum TabIcon : uint8_t { TI_PEOPLE, TI_CHAT, TI_HASH, TI_MAP, TI_COMPASS, TI_TOWER, TI_CHART, TI_SNIFF, TI_WAVE,
+                         TI_GEAR, TI_ROUTE, TI_ROBOT, TI_SAT, TI_SUN, TI_BOOK, TI_GLOBE, TI_TOOLS, TI_TARGET,
+                         TI_PULSE, TI_LIST };
+static uint16_t mix565(uint16_t a, uint16_t b, int t256) {  // a→b, t em 0…256
+  int r = ((a >> 11) * (256 - t256) + (b >> 11) * t256) >> 8;
+  int g = (((a >> 5) & 63) * (256 - t256) + ((b >> 5) & 63) * t256) >> 8;
+  int bl = ((a & 31) * (256 - t256) + (b & 31) * t256) >> 8;
+  return uint16_t((r << 11) | (g << 5) | bl);
+}
+static void wl(float x0, float y0, float x1, float y1, float r, uint16_t c) { cv.drawWideLine(x0, y0, x1, y1, r, c); }
+// Ícones em dois tons: c (traço) e m (enchimento, c a meio caminho do fundo).
+static void tabIcon(uint8_t ic, int cx, int cy, uint16_t c, uint16_t bg) {
+  const uint16_t m = mix565(c, bg, 150);
+  switch (ic) {
+    case TI_PEOPLE:  // duas pessoas, a de trás em meio tom
+      cv.fillCircle(cx + 4, cy - 4, 3, m);
+      cv.fillArc(cx + 4, cy + 8, 7, 0, 180, 360, m);
+      cv.fillCircle(cx - 2, cy - 3, 5, bg);
+      cv.fillCircle(cx - 2, cy - 3, 4, c);
+      cv.fillArc(cx - 2, cy + 8, 8, 0, 180, 360, bg);
+      cv.fillArc(cx - 2, cy + 8, 7, 0, 180, 360, c);
+      break;
+    case TI_CHAT:  // balão com reticências e outro atrás
+      cv.fillRoundRect(cx - 2, cy - 8, 11, 9, 3, m);
+      cv.fillRoundRect(cx - 10, cy - 5, 15, 11, 4, bg);
+      cv.fillRoundRect(cx - 9, cy - 4, 13, 9, 3, c);
+      cv.fillTriangle(cx - 7, cy + 4, cx - 7, cy + 8, cx - 3, cy + 4, c);
+      for (int i = 0; i < 3; i++) cv.fillRect(cx - 6 + i * 3, cy, 2, 2, bg);
+      break;
+    case TI_HASH:
+      wl(cx - 1.5f, cy - 8, cx - 4.5f, cy + 8, 1.2f, c);
+      wl(cx + 4.5f, cy - 8, cx + 1.5f, cy + 8, 1.2f, c);
+      wl(cx - 8, cy - 3, cx + 8, cy - 3, 1.1f, c);
+      wl(cx - 8, cy + 3, cx + 8, cy + 3, 1.1f, c);
+      break;
+    case TI_MAP: {  // mapa dobrado em três painéis
+      const int xs[4] = {cx - 9, cx - 3, cx + 3, cx + 9}, tp[4] = {-6, -8, -6, -8};
+      for (int i = 0; i < 3; i++) {
+        const uint16_t f = i == 1 ? m : c;
+        cv.fillTriangle(xs[i], cy + tp[i], xs[i + 1], cy + tp[i + 1], xs[i], cy + tp[i] + 14, f);
+        cv.fillTriangle(xs[i + 1], cy + tp[i + 1], xs[i + 1], cy + tp[i + 1] + 14, xs[i], cy + tp[i] + 14, f);
+      }
+      break;
     }
-    char f[96];
-    fit(label, W - 6 - x, f, sizeof(f), F_SMALL);
-    txt(x, y + 7, f, C_DIM, F_SMALL, textdatum_t::middle_left);
-    x += txtW(f, F_SMALL) + 10;
+    case TI_COMPASS:
+      cv.fillCircle(cx, cy, 9, m);
+      cv.fillCircle(cx, cy, 7, bg);
+      cv.fillTriangle(cx, cy - 7, cx - 3, cy, cx + 3, cy, c);
+      cv.fillTriangle(cx, cy + 7, cx - 3, cy, cx + 3, cy, m);
+      cv.fillCircle(cx, cy, 1, bg);
+      break;
+    case TI_TOWER:  // mastro com ondas
+      wl(cx, cy - 2, cx - 5, cy + 8, 1.0f, c);
+      wl(cx, cy - 2, cx + 5, cy + 8, 1.0f, c);
+      wl(cx - 3, cy + 4, cx + 3, cy + 4, 0.8f, c);
+      cv.fillCircle(cx, cy - 3, 2, c);
+      cv.drawArc(cx, cy - 3, 6, 5, 140, 220, c);
+      cv.drawArc(cx, cy - 3, 6, 5, 320, 400, c);
+      cv.drawArc(cx, cy - 3, 9, 8, 150, 210, m);
+      cv.drawArc(cx, cy - 3, 9, 8, 330, 390, m);
+      break;
+    case TI_CHART:  // barras a subir
+      cv.fillRoundRect(cx - 9, cy + 1, 5, 7, 1, m);
+      cv.fillRoundRect(cx - 2, cy - 3, 5, 11, 1, m);
+      cv.fillRoundRect(cx + 5, cy - 8, 5, 16, 1, c);
+      break;
+    case TI_SNIFF:  // lupa sobre um pacote
+      cv.fillCircle(cx - 2, cy - 2, 6, c);
+      cv.fillCircle(cx - 2, cy - 2, 4, m);
+      cv.fillRect(cx - 4, cy - 4, 5, 1, bg);
+      cv.fillRect(cx - 4, cy - 2, 3, 1, bg);
+      wl(cx + 3, cy + 3, cx + 8, cy + 8, 1.7f, c);
+      break;
+    case TI_WAVE: {  // espectro: um pico com enchimento
+      int px = cx - 9, py = cy + 6;
+      for (int i = 0; i <= 18; i++) {
+        float t = (i - 9) / 3.0f;
+        int x = cx - 9 + i, y = cy + 6 - int(lroundf(13 * expf(-t * t) + 2 * sinf(i * 1.7f) * (i % 3 == 0)));
+        cv.drawFastVLine(x, y, cy + 7 - y, m);
+        if (i) wl(px, py, x, y, 0.8f, c);
+        px = x;
+        py = y;
+      }
+      break;
+    }
+    case TI_GEAR:
+      for (int i = 0; i < 8; i++) {
+        float a = i * 0.785f;
+        wl(cx + 5 * cosf(a), cy + 5 * sinf(a), cx + 8 * cosf(a), cy + 8 * sinf(a), 1.7f, c);
+      }
+      cv.fillCircle(cx, cy, 6, c);
+      cv.fillCircle(cx, cy, 3, m);
+      cv.fillCircle(cx, cy, 2, bg);
+      break;
+    case TI_ROUTE:  // percurso tracejado entre nós
+      for (int i = 0; i < 4; i++) wl(cx - 7 + i * 2, cy + 6 - i * 3, cx - 6 + i * 2, cy + 4.5f - i * 3, 0.7f, m);
+      for (int i = 0; i < 4; i++) wl(cx - 1 + i * 2, cy - 5 + i * 2, cx + i * 2, cy - 4 + i * 2, 0.7f, m);
+      cv.drawCircle(cx - 7, cy + 6, 2, c);
+      cv.fillCircle(cx - 1, cy - 5, 2, c);
+      cv.fillCircle(cx + 7, cy + 3, 3, c);
+      cv.fillCircle(cx + 7, cy + 3, 1, bg);
+      break;
+    case TI_ROBOT:
+      cv.fillRoundRect(cx - 8, cy - 4, 16, 12, 4, c);
+      cv.fillRect(cx - 10, cy - 1, 2, 5, m);
+      cv.fillRect(cx + 8, cy - 1, 2, 5, m);
+      cv.fillCircle(cx - 3, cy + 1, 2, bg);
+      cv.fillCircle(cx + 3, cy + 1, 2, bg);
+      cv.drawFastHLine(cx - 2, cy + 5, 5, bg);
+      cv.drawFastVLine(cx, cy - 8, 4, m);
+      cv.fillCircle(cx, cy - 8, 2, c);
+      break;
+    case TI_SAT: {  // satélite: corpo e dois painéis com grelha, inclinado
+      const float k = 0.7071f;
+      auto P = [&](float u, float v, float& x, float& y) { x = cx + (u - v) * k; y = cy + (u + v) * k; };
+      float x0, y0, x1, y1;
+      P(-2.5f, 0, x0, y0); P(2.5f, 0, x1, y1); wl(x0, y0, x1, y1, 2.6f, c);
+      for (int sd = -1; sd <= 1; sd += 2) {
+        P(0, sd * 5.0f, x0, y0); P(0, sd * 11.0f, x1, y1); wl(x0, y0, x1, y1, 3.0f, c);
+        P(0, sd * 8.0f, x0, y0);
+        cv.fillCircle(int(lroundf(x0)), int(lroundf(y0)), 1, bg);
+      }
+      P(-4.5f, 0, x0, y0);
+      cv.fillCircle(int(lroundf(x0)), int(lroundf(y0)), 2, m);
+      break;
+    }
+    case TI_SUN:  // sol e lua
+      for (int i = 0; i < 8; i++) {
+        float a = i * 0.785f;
+        wl(cx - 2 + 6 * cosf(a), cy + 2 + 6 * sinf(a), cx - 2 + 8 * cosf(a), cy + 2 + 8 * sinf(a), 0.8f, c);
+      }
+      cv.fillCircle(cx - 2, cy + 2, 4, c);
+      cv.fillCircle(cx + 5, cy - 5, 5, m);
+      cv.fillCircle(cx + 7, cy - 7, 4, bg);
+      break;
+    case TI_BOOK:  // caderno aberto
+      cv.fillRoundRect(cx - 9, cy - 7, 9, 14, 2, c);
+      cv.fillRoundRect(cx + 1, cy - 7, 9, 14, 2, m);
+      for (int i = 0; i < 3; i++) {
+        cv.drawFastHLine(cx - 7, cy - 3 + i * 3, 5, bg);
+        cv.drawFastHLine(cx + 3, cy - 3 + i * 3, 5, bg);
+      }
+      break;
+    case TI_GLOBE:
+      cv.fillCircle(cx, cy, 9, m);
+      cv.drawCircle(cx, cy, 9, c);
+      cv.drawEllipse(cx, cy, 4, 9, c);
+      cv.drawFastVLine(cx, cy - 9, 18, c);
+      cv.drawFastHLine(cx - 9, cy, 18, c);
+      cv.drawFastHLine(cx - 7, cy - 5, 14, c);
+      cv.drawFastHLine(cx - 7, cy + 5, 14, c);
+      break;
+    case TI_TOOLS:  // chave inglesa
+      wl(cx - 7, cy + 7, cx + 1, cy - 1, 1.9f, c);
+      cv.fillCircle(cx + 3, cy - 3, 5, c);
+      cv.fillCircle(cx + 5, cy - 5, 3, bg);
+      cv.fillCircle(cx - 6, cy + 6, 1, bg);
+      break;
+    case TI_TARGET:  // posição: mira
+      cv.fillCircle(cx, cy, 7, m);
+      cv.fillCircle(cx, cy, 5, bg);
+      cv.fillCircle(cx, cy, 3, c);
+      wl(cx, cy - 10, cx, cy - 6, 0.9f, c);
+      wl(cx, cy + 6, cx, cy + 10, 0.9f, c);
+      wl(cx - 10, cy, cx - 6, cy, 0.9f, c);
+      wl(cx + 6, cy, cx + 10, cy, 0.9f, c);
+      break;
+    case TI_PULSE: {  // medição ao vivo: batimento
+      const int xs[] = {-9, -5, -3, 0, 3, 5, 9}, ys[] = {1, 1, -7, 7, -3, 1, 1};
+      for (int i = 0; i < 6; i++) wl(cx + xs[i], cy + ys[i], cx + xs[i + 1], cy + ys[i + 1], 1.1f, c);
+      break;
+    }
+    case TI_LIST:
+      for (int i = 0; i < 3; i++) {
+        cv.fillRoundRect(cx - 9, cy - 7 + i * 5, 4, 4, 1, c);
+        cv.fillRoundRect(cx - 3, cy - 6 + i * 5, 12, 2, 1, m);
+      }
+      break;
   }
 }
 
+// Barra de separadores em ícones e ajuda de teclas.
+static const uint8_t* navIcons = nullptr;
+static unsigned navUnread = 0;
+static void drawNavBar() {
+  if (!navIcons || topTabs < 2) return;
+  cv.fillRect(0, BOTTOM, W, H - BOTTOM, C_PANEL);
+  cv.drawFastHLine(0, BOTTOM, W, C_LINE);
+  const int sw = W / topTabs, x0 = (W - sw * topTabs) / 2, cy = BOTTOM + (H - BOTTOM) / 2;
+  for (int i = 0; i < topTabs; i++) {
+    const int sx = x0 + i * sw, cx = sx + sw / 2;
+    const bool on = i == topTab;
+    if (on) {  // pílula à volta do ícone, no máximo 44 px
+      const int pw = sw - 4 < 44 ? sw - 4 : 44;
+      cv.fillRoundRect(cx - pw / 2, BOTTOM + 3, pw, H - BOTTOM - 5, 10, C_SEL);
+      cv.drawRoundRect(cx - pw / 2, BOTTOM + 3, pw, H - BOTTOM - 5, 10, C_ACCENT);
+    }
+    tabIcon(navIcons[i], cx, cy, on ? C_ACCENT : C_DIM, on ? C_SEL : C_PANEL);
+    if (navIcons[i] == TI_CHAT && navUnread) {
+      cv.fillCircle(cx + 7, cy - 6, 5, on ? C_SEL : C_PANEL);
+      cv.fillCircle(cx + 7, cy - 6, 3, C_RED);
+    }
+    hitAdd(sx, BOTTOM, sw, H - BOTTOM, HK_TAB, i);
+  }
+}
+
+static const char* helpTitle = "";
+static void drawHelp() {
+  if (!helpOpen || !hintText[0] || tabGrid) return;
+  // segmentos "Tecla|o que faz"
+  struct Seg { char key[24], label[64]; };
+  Seg segs[10];
+  int n = 0;
+  for (const char* s = hintText; *s && n < 10;) {
+    const char* e = strchr(s, ';');
+    size_t len = e ? size_t(e - s) : strlen(s);
+    char tmp[96];
+    if (len >= sizeof(tmp)) len = sizeof(tmp) - 1;
+    memcpy(tmp, s, len);
+    tmp[len] = 0;
+    s += len + (e ? 1 : 0);
+    char* bar = strchr(tmp, '|');
+    if (bar) {
+      *bar = 0;
+      snprintf(segs[n].key, sizeof(segs[n].key), "%s", tmp);
+      snprintf(segs[n].label, sizeof(segs[n].label), "%s", bar + 1);
+    } else {
+      segs[n].key[0] = 0;
+      snprintf(segs[n].label, sizeof(segs[n].label), "%s", tmp);
+    }
+    n++;
+  }
+  const int RH = 20, w = W - 48, h = 34 + n * RH + 22, x = (W - w) / 2, y = TOP + (BOTTOM - TOP - h) / 2;
+  cv.fillRoundRect(x + 3, y + 4, w, h, 10, C_BG);  // sombra
+  cv.fillRoundRect(x, y, w, h, 10, C_PANEL);
+  cv.drawRoundRect(x, y, w, h, 10, C_ACCENT);
+  txt(x + 12, y + 14, L("Teclas", "Keys"), C_DIM, F_SMALLB, textdatum_t::middle_left);
+  txt(x + 12 + txtW(L("Teclas", "Keys"), F_SMALLB) + 6, y + 14, helpTitle, C_TEXT, F_BOLD,
+      textdatum_t::middle_left);
+  cv.drawFastHLine(x + 10, y + 27, w - 20, C_LINE);
+  int kwMax = 0;
+  for (int i = 0; i < n; i++) {
+    int kw = txtW(segs[i].key, F_SMALL) + 12;
+    if (kw > kwMax) kwMax = kw;
+  }
+  for (int i = 0; i < n; i++) {
+    const int ry = y + 33 + i * RH;
+    if (segs[i].key[0]) {
+      int kw = txtW(segs[i].key, F_SMALL) + 12;
+      if (kw < 22) kw = 22;
+      const int kx = x + 12 + (kwMax - kw) / 2;
+      cv.fillRoundRect(kx, ry + 2, kw, 15, 4, C_PANEL2);
+      cv.drawRoundRect(kx, ry + 2, kw, 15, 4, C_LINE);
+      txt(kx + kw / 2, ry + 10, segs[i].key, C_TEXT, F_SMALL, textdatum_t::middle_center);
+    }
+    char f[80];
+    fit(segs[i].label, w - kwMax - 34, f, sizeof(f), F_BODY);
+    txt(x + 22 + kwMax, ry + 10, f, C_TEXT, F_BODY, textdatum_t::middle_left);
+  }
+  txt(x + w / 2, y + h - 11, L("? ou toque para fechar", "? or tap to close"), C_FAINT, F_SMALL,
+      textdatum_t::middle_center);
+}
+
 static void drawToast() {
+  drawNavBar();
+  drawHelp();
   if (!toastText[0] || millis() > toastUntil) return;
   int w = txtW(toastText, F_BODY) + 24;
   int x = (W - w) / 2, y = BOTTOM - 30;
@@ -1111,7 +1388,6 @@ struct TopBarInfo {
   uint8_t ble = 0;  // 0 desligado, 1 à espera da app, 2 a emparelhar, 3 app ligada
   bool back = false;  // num sub-ecrã: "‹" volta atrás ao toque
 };
-static int topTab = 0, topTabs = 1;  // para os deslizes entre separadores
 static constexpr int EDGE_PX = 24;   // margem lateral de onde um deslize muda de separador (no mapa)
 
 static void drawTopBar(const TopBarInfo& tb) {
@@ -1130,18 +1406,17 @@ static void drawTopBar(const TopBarInfo& tb) {
     tx = 26;
   }
   txt(tx, 11, tb.title, C_TEXT, F_BOLD, textdatum_t::middle_left);
-  const int x = tx + txtW(tb.title, F_BOLD) + 8;
+  int x = tx + txtW(tb.title, F_BOLD) + 8;
   hitAdd(tx - 4, 0, x + 10 - tx, TOP + 6, HK_GRID);
-  // Em que separador estamos: uma régua fixa ao longo do fundo da barra, um
-  // segmento por separador. Não depende do tamanho do título.
-  if (tb.tabs > 1) {
-    const int gap = 3, seg = (W - 12 - gap * (tb.tabs - 1)) / tb.tabs;
-    const int x0 = (W - (seg * tb.tabs + gap * (tb.tabs - 1))) / 2;
-    for (int i = 0; i < tb.tabs; i++) {
-      const int sx = x0 + i * (seg + gap);
-      if (i == tb.tab) cv.fillRoundRect(sx, TOP - 3, seg, 3, 1, C_ACCENT);
-      else cv.fillRect(sx, TOP - 2, seg, 1, C_FAINT);
-    }
+  helpTitle = tb.title;
+  navUnread = tb.unread;
+  if (hintText[0]) {  // ⓘ: as teclas deste ecrã
+    const int ix = x + 1;
+    cv.fillCircle(ix, 11, 7, C_BLUE);
+    cv.fillRect(ix - 1, 10, 2, 5, TFT_WHITE);  // o "i" desenhado: fica centrado ao píxel
+    cv.fillRect(ix - 1, 7, 2, 2, TFT_WHITE);
+    hitAdd(ix - 10, 0, 20, TOP + 6, HK_HELP);
+    x += 18;
   }
   int r = W - 6;
   // bateria
@@ -1782,7 +2057,7 @@ static void composeBox(int bottom, const char* compose, const char* replyLine, s
 static void drawTabGrid(int tabs, int cur, const char* (*name)(int)) {
   cv.fillRect(0, TOP, W, H - TOP, C_BG);
   const int cols = 3, rows = (tabs + cols - 1) / cols, gap = 6;
-  const int gw = (W - 12 - gap * (cols - 1)) / cols, gh = (H - TOP - 12 - gap * (rows - 1)) / rows;
+  const int gw = (W - 12 - gap * (cols - 1)) / cols, gh = (BOTTOM - TOP - 12 - gap * (rows - 1)) / rows;
   char n[4];
   for (int i = 0; i < tabs; i++) {
     const int x = 6 + (i % cols) * (gw + gap), y = TOP + 6 + (i / cols) * (gh + gap);
@@ -1837,6 +2112,7 @@ static void touchTap(const TouchHooks& h, const Gesture& g) {
   if (editing && hit->kind == HK_ROW && *hit->sel != hit->value) return;  // a escrever: só ‹ ou Enter
   switch (hit->kind) {
     case HK_GRID: tabGrid = true; break;
+    case HK_HELP: helpOpen = !helpOpen; break;
     case HK_BACK: h.back(); break;
     case HK_TAB: h.setTab(hit->value); break;
     case HK_KEY:

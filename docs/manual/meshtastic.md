@@ -31,7 +31,7 @@ aparecer em **Nós**.
 
 | | O que mostra |
 |---|---|
-| **Nós** | todos os nós ouvidos: nome, sinal (SNR), saltos, distância, bateria e há quanto tempo foram ouvidos |
+| **Nós** | todos os nós ouvidos, em cartões de dois por linha: nome, sinal (SNR), saltos, bateria e há quanto tempo foram ouvidos (a distância e o modelo estão no detalhe) |
 | **Mensagens** | os canais (0 a 7) e as conversas diretas |
 | **Mapa** | os nós no mapa (ou num radar), com as rotas do traceroute e as ligações entre vizinhos |
 | **Navegação** | bússola, distância e rumo até um nó escolhido, e o estado do GPS |

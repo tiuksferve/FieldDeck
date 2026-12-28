@@ -641,5 +641,10 @@ int main() {
   shot("tema-claro-espectro");
   key('8');
   mc::config().theme = 0;
+  // Ajuda de teclas: ? no primeiro separador abre-a, qualquer tecla fecha.
+  key('1');
+  key('?');
+  shot("ajuda-teclas");
+  key('?');
   return g_checkFail ? 1 : 0;
 }

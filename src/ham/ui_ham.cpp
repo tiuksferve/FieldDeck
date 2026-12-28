@@ -658,21 +658,21 @@ static void drawSun() {
     for (int i = 0; i < 5; i++) {
       const int x = 14 + i * kw;
       txt(x, py + 23, ks[i].k, C_FAINT, F_SMALL, textdatum_t::middle_left);
-      txt(x, py + 38, ks[i].v, ks[i].c, F_TITLE, textdatum_t::middle_left);
+      txt(x, py + 37, ks[i].v, ks[i].c, F_TITLE, textdatum_t::middle_left);
     }
     // bandas: uma linha de dia e outra de noite
     static const char* gl[] = {"80-40", "30-20", "17-15", "12-10"};
     auto col = [](solar::Cond c) {
       return c == solar::C_GOOD ? C_ACCENT : c == solar::C_FAIR ? C_GOLD : c == solar::C_POOR ? C_RED : C_FAINT;
     };
-    const int lx = 58, bw = (W - 14 - lx) / 4, by = py + 54;
-    txt(14, by + 13, L("dia", "day"), C_FAINT, F_SMALL, textdatum_t::middle_left);
-    txt(14, by + 26, L("noite", "night"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+    const int lx = 58, bw = (W - 14 - lx) / 4, by = py + 51;
+    txt(14, by + 11, L("dia", "day"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+    txt(14, by + 20, L("noite", "night"), C_FAINT, F_SMALL, textdatum_t::middle_left);
     for (int i = 0; i < 4; i++) {
       const int x = lx + i * bw;
       txt(x, by, gl[i], C_DIM, F_SMALLB, textdatum_t::middle_left);
-      cv.fillRoundRect(x, by + 9, bw - 12, 8, 4, col(s.day[i]));
-      cv.fillRoundRect(x, by + 22, bw - 12, 8, 4, col(s.night[i]));
+      cv.fillRoundRect(x, by + 8, bw - 12, 7, 3, col(s.day[i]));
+      cv.fillRoundRect(x, by + 17, bw - 12, 7, 3, col(s.night[i]));
     }
     if (s.esEurope || s.es6m || s.es4m || s.aurora) {
       snprintf(buf, sizeof(buf), "%s%s%s", s.esEurope || s.es6m || s.es4m ? "Es " : "", s.es6m ? "6m " : "",
@@ -916,6 +916,7 @@ static void drawLogForm() {
   for (int k = 0; k < 2 && k < n; k++) {
     const hamlog::Qso& q = D.log->at(n - 1 - k);
     const int y = sy + 18 + k * 13;
+    if (y + 13 > lb.y) break;  // só os que cabem por cima da entrada da lista
     char t[8];
     fmtUtc(q.epoch, t, sizeof(t), "%H:%M");
     const bands::Band* qb = bands::byFreq(q.freqMHz);
@@ -2261,6 +2262,8 @@ void handle(const InputEvent& ev) {
   }
   dirty = true;
   tabGrid = false;
+  if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
+  if (ev.kind == IN_KEY && ev.key == '?' && !textEntryActive()) { helpOpen = true; return; }
   if ((ev.kind == IN_LEFT || ev.kind == IN_RIGHT) && !arrowsChangeValues()) {
     const int nt = tab + (ev.kind == IN_RIGHT ? 1 : -1);  // sem dar a volta: pára no primeiro e no último
     if (nt >= 0 && nt < T_COUNT) setTab(nt);
@@ -2346,6 +2349,8 @@ void loop() {
   tb.title = tabName(tab);
   tb.tab = tab;
   tb.tabs = T_COUNT;
+  static const uint8_t ICONS[T_COUNT] = {TI_TARGET, TI_SAT, TI_SUN, TI_BOOK, TI_TOWER, TI_GLOBE, TI_TOOLS, TI_GEAR};
+  navIcons = ICONS;
   tb.back = (tab == T_SAT && satDetail) || (tab == T_RPT && rptDetail) || (tab == T_LOG && (logList || logDetail)) ||
             (tab == T_TOOLS && tool >= 0);
   if (D.wifiUp && D.wifiUp()) { tb.alert = "WiFi"; tb.alertColor = C_BLUE; }
