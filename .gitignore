@@ -8,6 +8,7 @@ tests/host/sim/out/
 tests/host/sim/screenshots
 tests/host/sim/lgfx_c.a
 tests/host/mc_tests
+tests/host/mc_config_tests
 tests/host/mc_c.a
 tests/host/sim/screenshots_mc
 tests/host/sim/out-mc/

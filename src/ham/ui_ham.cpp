@@ -281,12 +281,12 @@ static void drawSatList() {
     const int y = y0 + r * RH;
     const bool sel = idx == satSel;
     hitAdd(0, y, W, RH, HK_ROW, idx, &satSel);
-    if (sel) selRow(3, y, W - 8, RH - 1, 5);
+    if (sel) selRow(3, y, W - 8, RH, 5);
     const bool live = row.geo || (now >= row.p.aos && now <= row.p.los);
     if (row.geo) {
-      badge(8, y + 2, L("SEMPRE", "ALWAYS"), C_BLUE, 54, 15);
+      badge(9, y + 3, L("SEMPRE", "ALWAYS"), C_BLUE, 54, 14);
     } else if (live) {
-      badge(8, y + 2, L("AGORA", "NOW"), C_GOLD, 54, 15);
+      badge(9, y + 3, L("AGORA", "NOW"), C_GOLD, 54, 14);
     } else {
       fmtLocal(row.p.aos, buf, sizeof(buf));
       const bool today = (row.p.aos + platform::tzOffsetMin() * 60) / 86400 == (now + platform::tzOffsetMin() * 60) / 86400;
@@ -297,7 +297,7 @@ static void drawSatList() {
       sat::Look l;
       if (satLook(row.sat, now, l)) {
         snprintf(buf, sizeof(buf), "az %.0f\xC2\xB0 el %.0f\xC2\xB0", l.az, l.el);
-        txt(W - 10, y + RH / 2, buf, l.el > 0 ? C_ACCENT : C_RED, F_BODY, textdatum_t::middle_right);
+        txt(W - 13, y + RH / 2, buf, l.el > 0 ? C_ACCENT : C_RED, F_BODY, textdatum_t::middle_right);
       }
       continue;
     }
@@ -310,12 +310,12 @@ static void drawSatList() {
         char cd[12];
         fmtCountdown(int32_t(row.p.los - now), cd, sizeof(cd));
         snprintf(buf, sizeof(buf), "el %.0f\xC2\xB0 \xC2\xB7 LOS %s", l.el, cd);
-        txt(W - 10, y + RH / 2, buf, C_GOLD, F_SMALL, textdatum_t::middle_right);
+        txt(W - 13, y + RH / 2, buf, C_GOLD, F_SMALL, textdatum_t::middle_right);
       }
     } else {
       snprintf(buf, sizeof(buf), "%u min \xC2\xB7 %s\xE2\x86\x92%s", unsigned((row.p.los - row.p.aos + 30) / 60),
                compass8(row.p.azAos), compass8(row.p.azLos));
-      txt(W - 10, y + RH / 2, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(W - 13, y + RH / 2, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
     }
   }
   if (!n) txt(W / 2, TOP + 70, db.busy() ? L("A calcular passagens\xE2\x80\xA6", "Computing passes\xE2\x80\xA6")

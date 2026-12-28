@@ -348,7 +348,7 @@ static void drawNodes() {
     txt(sx, TOP + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
-  const int y0 = TOP + 20, RH = 29;
+  const int y0 = TOP + 20, RH = 32;
   const int visible = (BOTTOM - y0) / RH;
   keepVisible(nodeSel, nodeTop, visible);
   if (!nodeOrderN && (nodeSearch[0] || nodeSort == NodeDB::ONLY_RF || nodeSort == NodeDB::ONLY_MQTT)) {
@@ -367,13 +367,12 @@ static void drawNodes() {
     const uint32_t age = now - n.lastHeardMs;
     if (sel) {
       selRow(3, y + 1, W - 9, RH - 2, 6);
-      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
-    nodeBadge(9, y + 6, n.num, 40, 17);
+    nodeBadge(9, y + 8, n.num, 40, 17);
     // nome e linha secundária
     fit(n.longName[0] ? n.longName : n.label(), W - 186, f, sizeof(f), F_BOLD);
-    txt(56, y + 4, f, n.num == focusNode ? C_CYAN : C_TEXT, F_BOLD);
-    if (isFav(n.num)) icStar(56 + txtW(f, F_BOLD) + 8, y + 10, 5, C_GOLD);
+    txt(56, y + 5, f, n.num == focusNode ? C_CYAN : C_TEXT, F_BOLD);
+    if (isFav(n.num)) icStar(56 + txtW(f, F_BOLD) + 8, y + 11, 5, C_GOLD);
     hopsText(n, a, sizeof(a));
     snprintf(buf, sizeof(buf), "%s", a);
     if (n.hasPos && g.fix) {
@@ -384,17 +383,17 @@ static void drawNodes() {
     const char* hw = hwName(n.hwModel);
     if (hw) snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " \xC2\xB7 %s", hw);
     fit(buf, W - 186, f, sizeof(f), F_SMALL);
-    txt(56, y + 17, f, C_DIM, F_SMALL);
+    txt(56, y + 18, f, C_DIM, F_SMALL);
     // direita: sinal e idade; bateria por baixo
-    icSignal(W - 124, y + 5, n.snr, n.viaMqtt);
+    icSignal(W - 126, y + 6, n.snr, n.viaMqtt);
     snprintf(buf, sizeof(buf), "%.1f dB", n.snr);
-    txt(W - 105, y + 9, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_SMALL, textdatum_t::middle_left);
+    txt(W - 107, y + 10, buf, n.viaMqtt ? C_PURPLE : snrColor(n.snr), F_SMALL, textdatum_t::middle_left);
     fmtAge(age, buf, sizeof(buf));
-    txt(W - 10, y + 9, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
+    txt(W - 12, y + 10, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
     if (n.hasMetrics && n.metrics.hasBattery) {
       batteryText(n, buf, sizeof(buf));
-      txt(W - 10, y + 21, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
-      icBattery(W - 10 - txtW(buf, F_SMALL) - 25, y + 16, int(n.metrics.batteryLevel));
+      txt(W - 12, y + 22, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      icBattery(W - 12 - txtW(buf, F_SMALL) - 25, y + 17, int(n.metrics.batteryLevel));
     }
     const bool nextSel = nodeTop + i + 1 == nodeSel;
     if (!sel && !nextSel && i + 1 < visible && nodeTop + i + 1 < int(nodeOrderN))
@@ -585,48 +584,48 @@ static void drawConvList() {
     const ConvKey& k = list[i];
     const bool sel = int(i) == convSel;
     hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
-    if (sel) selRow(3, y, W - 9, RH - 2, 6);
+    if (sel) selRow(3, y + 1, W - 9, RH - 2, 6);
     // ícone: # do canal (dourado se privado) ou rótulo do nó
     if (!k.dm) {
       const ChannelCfg& ch = config::get().channel[k.channel];
       const bool priv = !(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0;
-      cv.fillRoundRect(9, y + 4, 40, 22, 6, priv ? C_GOLD_D : C_ACCENT_D);
-      txt(29, y + 15, "#", priv ? C_GOLD : C_ACCENT, F_TITLE, textdatum_t::middle_center);
+      cv.fillRoundRect(9, y + 5, 40, 22, 6, priv ? C_GOLD_D : C_ACCENT_D);
+      txt(29, y + 16, "#", priv ? C_GOLD : C_ACCENT, F_TITLE, textdatum_t::middle_center);
     } else {
-      nodeBadge(9, y + 7, k.peer, 40, 17);
+      nodeBadge(9, y + 8, k.peer, 40, 17);
     }
     // título
     if (k.dm) fit(nodeLong(k.peer), W - 120, f, sizeof(f), F_BOLD);
     else fit(D.mesh->channelName(k.channel), W - 120, f, sizeof(f), F_BOLD);
-    txt(56, y + 3, f, C_TEXT, F_BOLD);
+    txt(56, y + 4, f, C_TEXT, F_BOLD);
     int tEnd = 56 + txtW(f, F_BOLD) + 6;
     if (!k.dm) {
       const ChannelCfg& ch = config::get().channel[k.channel];
-      if (!(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0) { icLock(tEnd, y + 5, C_GOLD); tEnd += 14; }
+      if (!(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0) { icLock(tEnd, y + 6, C_GOLD); tEnd += 14; }
     }
-    if (!convSounds(k)) icBellOff(tEnd, y + 4, C_FAINT);
+    if (!convSounds(k)) icBellOff(tEnd, y + 5, C_FAINT);
     const Message* last = lastOf(k);
     if (last) {
       const char* who = last->from == local ? (last->bot ? "bot" : L("eu", "me")) : nodeLabel(last->from);
       if (k.dm && last->from != local) snprintf(buf, sizeof(buf), "%s", last->text);
       else snprintf(buf, sizeof(buf), "%s: %s", who, last->text);
       fit(buf, W - 100, f, sizeof(f), F_SMALL);
-      txt(56, y + 18, f, C_DIM, F_SMALL);
+      txt(56, y + 19, f, C_DIM, F_SMALL);
     } else {
-      txt(56, y + 18, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
+      txt(56, y + 19, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
     }
     size_t un = D.msgs->unread(k, local);
     if (last) {
       char clock[16];
       fmtClock(last->epoch ? last->epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
       if (!last->epoch) fmtAge(millis() - last->ms, clock, sizeof(clock));
-      txt(W - 12, y + 9, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(W - 13, y + 10, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
     }
     if (un) {
       snprintf(buf, sizeof(buf), "%u", unsigned(un));
       int w = max(15, txtW(buf, F_SMALLB) + 8);
-      cv.fillRoundRect(W - 12 - w, y + 16, w, 13, 6, C_ACCENT);
-      txt(W - 12 - w / 2, y + 23, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
+      cv.fillRoundRect(W - 13 - w, y + 16, w, 12, 6, C_ACCENT);
+      txt(W - 13 - w / 2, y + 22, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
     }
     const bool nextIsRow = i + 1 < n && !(list[i + 1].dm && int(i + 1) == firstDm);
     if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
@@ -2108,7 +2107,7 @@ static void drawSniffer() {
     txt(224, hy, L("Conte\xC3\xBA" "do", "Content"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
     cv.drawFastHLine(3, TOP + 18, W - 9, C_LINE);
   }
-  const int RH = 17, y0 = TOP + 20;
+  const int RH = 19, y0 = TOP + 20;
   const int visible = (BOTTOM - y0) / RH;
   int top = 0;
   keepVisible(snifSel, top, visible);
@@ -2120,21 +2119,21 @@ static void drawSniffer() {
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
-    txt(8, y + 9, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
-    badge(40, y + 2, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 22, 13, C_BG, F_SMALLB);
+    txt(9, y + 10, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
+    badge(40, y + 3, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 22, 13, C_BG, F_SMALLB);
     const uint32_t who = p.tx ? (p.to == mesh::BROADCAST ? D.mesh->localNum() : p.to) : p.from;
-    nodeBadge(66, y + 2, who, 38, 13);
+    nodeBadge(66, y + 3, who, 38, 13);
     const char* port = p.port == 0xFFFF ? L("cifrado", "crypt") : mesh::portName(p.port);
     fit(port, 70, f, sizeof(f), F_SMALL);
-    txt(110, y + 9, f, p.port == 0xFFFF || p.duplicate ? C_FAINT : C_TEXT, F_SMALL, textdatum_t::middle_left);
+    txt(110, y + 10, f, p.port == 0xFFFF || p.duplicate ? C_FAINT : C_TEXT, F_SMALL, textdatum_t::middle_left);
     if (!p.tx) {
       snprintf(buf, sizeof(buf), "%.1f", p.snr);
-      txt(206, y + 9, buf, snrColor(p.snr), F_SMALL, textdatum_t::middle_right);
+      txt(206, y + 10, buf, snrColor(p.snr), F_SMALL, textdatum_t::middle_right);
       snprintf(buf, sizeof(buf), "%d", p.hops);
-      txt(218, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(218, y + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
     }
     fit(p.summary, W - 232, f, sizeof(f), F_SMALL);
-    txt(224, y + 9, f, C_DIM, F_SMALL, textdatum_t::middle_left);
+    txt(224, y + 10, f, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
   scrollbar(top, visible, int(n), y0, BOTTOM);

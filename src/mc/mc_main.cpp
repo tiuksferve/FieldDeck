@@ -195,7 +195,7 @@ static void logMessages() {
 
 // ── acções da interface ─────────────────────────────────────────────────────
 static void applyConfig() {
-  mc::save();
+  if (!mc::save()) ui::toast(TR("Erro a guardar: mem\xC3\xB3ria de defini\xC3\xA7\xC3\xB5" "es cheia", "Save error: settings memory full"));
   g_node->applyConfig();
   gps::setEnabled(mc::config().gpsEnabled);
   if (!g_radio.reconfigure(loraParams())) ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
@@ -465,7 +465,7 @@ void setup() {
   mc::CompanionHooks ch;
   ch.applyConfig = [] {  // a app mudou definições: aplica e avisa no ecrã
     applyConfig();
-    ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app", "Settings changed by the app"));
+    if (mc::lastSaveOk()) ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app", "Settings changed by the app"));
   };
   ch.reboot = reboot;
   ch.batteryMv = batteryMv;

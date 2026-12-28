@@ -401,7 +401,7 @@ static void drawList() {
   static int idx[600];
   const int n = listIndex(idx, 600);
   if (listSel >= n) listSel = n ? n - 1 : 0;
-  const int RH = 18, y0 = TOP + 2;
+  const int RH = 20, y0 = TOP + 2;
   const int visible = (BOTTOM - y0) / RH;
   keepVisible(listSel, listTop, visible);
   char buf[48], f[48];
@@ -413,35 +413,35 @@ static void drawList() {
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(s.epoch ? s.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
-    txt(8, y + 9, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
-    badge(40, y + 2, cov::netShort(s.net), netColor(s.net), 24, 14, C_BG, F_SMALLB);
+    txt(9, y + 10, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
+    badge(40, y + 3, cov::netShort(s.net), netColor(s.net), 24, 14, C_BG, F_SMALLB);
     // tipo: ponto (ouvido), anel com ponto (sonda), cruz (sem resposta)
-    if (s.kind == cov::K_HEARD) cv.fillCircle(76, y + 9, 2, C_DIM);
+    if (s.kind == cov::K_HEARD) cv.fillCircle(76, y + 10, 2, C_DIM);
     else if (s.kind == cov::K_PROBE_OK) {
-      cv.drawCircle(76, y + 9, 5, C_TEXT);
-      cv.fillCircle(76, y + 9, 2, C_TEXT);
+      cv.drawCircle(76, y + 10, 5, C_TEXT);
+      cv.fillCircle(76, y + 10, 2, C_TEXT);
     } else {
-      cv.drawLine(72, y + 5, 80, y + 13, C_RED);
-      cv.drawLine(72, y + 13, 80, y + 5, C_RED);
+      cv.drawLine(72, y + 6, 80, y + 14, C_RED);
+      cv.drawLine(72, y + 14, 80, y + 6, C_RED);
     }
     fit(s.name, 120, f, sizeof(f), F_BODY);
-    txt(88, y + 9, f, C_TEXT, F_BODY, textdatum_t::middle_left);
+    txt(88, y + 10, f, C_TEXT, F_BODY, textdatum_t::middle_left);
     if (s.kind == cov::K_PROBE_FAIL) {
-      txt(W - 12, y + 9, L("sem resposta", "no reply"), C_RED, F_SMALL, textdatum_t::middle_right);
+      txt(W - 12, y + 10, L("sem resposta", "no reply"), C_RED, F_SMALL, textdatum_t::middle_right);
       continue;
     }
     int r = W - 12;
     if (s.hasUp) {
       snprintf(buf, sizeof(buf), "\xE2\x86\x91%.1f", s.snrUp);
-      txt(r, y + 9, buf, levelColor(s.snrUp), F_SMALL, textdatum_t::middle_right);
+      txt(r, y + 10, buf, levelColor(s.snrUp), F_SMALL, textdatum_t::middle_right);
       r -= 44;
     } else {
       snprintf(buf, sizeof(buf), "%d", s.rssi);
-      txt(r, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(r, y + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
       r -= 34;
     }
     snprintf(buf, sizeof(buf), "%s%.1f", s.kind == cov::K_PROBE_OK ? "\xE2\x86\x93" : "", s.snr);
-    txt(r, y + 9, buf, levelColor(s.snr), F_SMALLB, textdatum_t::middle_right);
+    txt(r, y + 10, buf, levelColor(s.snr), F_SMALLB, textdatum_t::middle_right);
   }
   if (!n)
     txt(W / 2, 100, L("Sem amostras: precisam de GPS.", "No samples: they need GPS."), C_DIM, F_BODY,

@@ -509,7 +509,7 @@ static void drawContacts() {
   pill(W - 8 - pw, TOP + 3, sortName(), C_ACCENT, C_ACCENT_D);
   int fw = txtW(filterName(), F_SMALL) + 12;
   pill(W - 8 - pw - 5 - fw, TOP + 3, filterName(), C_MC, C_BLUE_D);
-  const int y0 = TOP + 20, RH = 29;
+  const int y0 = TOP + 20, RH = 32;
   const int visible = (BOTTOM - y0) / RH;
   keepVisible(conSel, conTop, visible);
   if (!conN) {
@@ -532,13 +532,12 @@ static void drawContacts() {
     const uint32_t age = ageOf(ct);
     if (sel) {
       selRow(3, y + 1, W - 9, RH - 2, 6);
-      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
-    keyBadge(9, y + 6, key, 40, 17);
+    keyBadge(9, y + 8, key, 40, 17);
     fit(ct.name, W - 186, f, sizeof(f), F_BOLD);
-    txt(56, y + 4, f, key == focusKey ? C_CYAN : C_TEXT, F_BOLD);
+    txt(56, y + 5, f, key == focusKey ? C_CYAN : C_TEXT, F_BOLD);
     int nx = 56 + txtW(f, F_BOLD) + 6;
-    if (ct.isFav()) { icStar(nx + 2, y + 10, 5, C_GOLD); nx += 14; }
+    if (ct.isFav()) { icStar(nx + 2, y + 11, 5, C_GOLD); nx += 14; }
     // linha secundária: tipo · caminho · distância
     pathText(ct, a, sizeof(a), false);
     snprintf(buf, sizeof(buf), "%s", a);
@@ -553,27 +552,27 @@ static void drawContacts() {
                  typeColorD(ct.type), 0, 11, typeColor(ct.type), F_SMALLB) + 5;
     }
     fit(buf, W - 186 - tw, f, sizeof(f), F_SMALL);
-    txt(56 + tw, y + 17, f, ct.out_path_len == OUT_PATH_UNKNOWN ? C_FAINT : C_DIM, F_SMALL);
+    txt(56 + tw, y + 18, f, ct.out_path_len == OUT_PATH_UNKNOWN ? C_FAINT : C_DIM, F_SMALL);
     // direita: sinal e idade
     // SNR só quando o ouvimos diretamente; por repetidor, mostra por qual.
     const mc::ContactExtra* x = NODE.extra(key);
     if (x && x->heardMs && x->hops == 0) {
-      icSignal(W - 124, y + 5, x->snr);
+      icSignal(W - 126, y + 6, x->snr);
       snprintf(buf, sizeof(buf), "%.1f dB", x->snr);
-      txt(W - 105, y + 9, buf, snrColor(x->snr), F_SMALL, textdatum_t::middle_left);
+      txt(W - 107, y + 10, buf, snrColor(x->snr), F_SMALL, textdatum_t::middle_left);
     } else if (x && x->hops > 0 && x->advertHopsKept()) {
       char s[12];
       const char* rn = NODE.nameForHash(x->advertLastHop());
       if (rn) shortOf(rn, s, sizeof(s));
       else snprintf(s, sizeof(s), "%02x", x->advertLastHop());
-      txt(W - 124, y + 9, L("via", "via"), C_FAINT, F_SMALL, textdatum_t::middle_left);
-      badge(W - 124 + txtW("via ", F_SMALL), y + 3, s, C_LINE, 0, 12, C_TEXT, F_SMALLB);
+      txt(W - 126, y + 10, L("via", "via"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+      badge(W - 126 + txtW("via ", F_SMALL), y + 4, s, C_LINE, 0, 12, C_TEXT, F_SMALLB);
     }
     fmtAgeSafe(age, buf, sizeof(buf));
-    txt(W - 10, y + 9, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
+    txt(W - 12, y + 10, buf, age == 0xFFFFFFFF ? C_FAINT : freshColor(age), F_SMALL, textdatum_t::middle_right);
     if (x && x->hops >= 0) {
       hopsTextOf(x->hops, buf, sizeof(buf));
-      txt(W - 10, y + 21, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
+      txt(W - 12, y + 22, buf, C_FAINT, F_SMALL, textdatum_t::middle_right);
     }
     const bool nextSel = conTop + i + 1 == conSel;
     if (!sel && !nextSel && i + 1 < visible && conTop + i + 1 < conN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
@@ -722,17 +721,17 @@ static void drawConvList() {
     const ConvKey& k = list[i];
     const bool sel = int(i) == convSel;
     hitAdd(0, max(y, viewTop), W, min(y + RH, BOTTOM) - max(y, viewTop), HK_ROW, int(i), &convSel, HF_DIRECT);
-    if (sel) selRow(3, y, W - 9, RH - 2, 6);
-    if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 4, 40, 22, int(k.key), F_TITLE);
-    else keyBadge(9, y + 7, k.key, 40, 17);
+    if (sel) selRow(3, y + 1, W - 9, RH - 2, 6);
+    if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 5, 40, 22, int(k.key), F_TITLE);
+    else keyBadge(9, y + 8, k.key, 40, 17);
     fit(convName(k), W - 120, f, sizeof(f), F_BOLD);
-    txt(56, y + 3, f, C_TEXT, F_BOLD);
+    txt(56, y + 4, f, C_TEXT, F_BOLD);
     int ix = 56 + txtW(f, F_BOLD) + 6;
-    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) { icLock(ix, y + 5, C_GOLD); ix += 14; }
-    if (!convSounds(k)) { icBellOff(ix, y + 4, C_FAINT); ix += 16; }
+    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) { icLock(ix, y + 6, C_GOLD); ix += 14; }
+    if (!convSounds(k)) { icBellOff(ix, y + 5, C_FAINT); ix += 16; }
     if (k.kind == mc::CONV_ROOM) {
       const mc::Session* s = NODE.session(k.key);
-      if (s && s->state == mc::SS_OK) pill(ix, y + 2, L("ligado", "online"), C_ACCENT, C_ACCENT_D);
+      if (s && s->state == mc::SS_OK) pill(ix, y + 3, L("ligado", "online"), C_ACCENT, C_ACCENT_D);
     }
     const Message* last = NODE.lastOf(k);
     if (last) {
@@ -744,22 +743,22 @@ static void drawConvList() {
         snprintf(buf, sizeof(buf), "%s: %s", s, last->text);
       }
       fit(buf, W - 100, f, sizeof(f), F_SMALL);
-      txt(56, y + 18, f, C_DIM, F_SMALL);
+      txt(56, y + 19, f, C_DIM, F_SMALL);
     } else {
-      txt(56, y + 18, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
+      txt(56, y + 19, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
     }
     size_t un = NODE.unread(k);
     if (last) {
       char clock[16];
       if (last->epoch) fmtClock(last->epoch + platform::tzOffsetMin() * 60, clock, sizeof(clock));
       else fmtAge(millis() - last->ms, clock, sizeof(clock));
-      txt(W - 12, y + 9, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(W - 13, y + 10, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
     }
     if (un) {
       snprintf(buf, sizeof(buf), "%u", unsigned(un));
       int w = max(15, txtW(buf, F_SMALLB) + 8);
-      cv.fillRoundRect(W - 12 - w, y + 16, w, 13, 6, C_ACCENT);
-      txt(W - 12 - w / 2, y + 23, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
+      cv.fillRoundRect(W - 13 - w, y + 16, w, 12, 6, C_ACCENT);
+      txt(W - 13 - w / 2, y + 22, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
     }
     const bool nextIsRow = i + 1 < n && list[i + 1].kind == k.kind;
     if (!sel && nextIsRow && int(i + 1) != convSel) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
@@ -1084,7 +1083,6 @@ static void drawChannels() {
     hitAdd(0, y, W, RH, HK_ROW, chTop + i, &chSel, HF_DIRECT);
     if (sel) {
       selRow(3, y + 1, W - 9, RH - 2, 6);
-      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
     snprintf(a, sizeof(a), "%02X", h.hash);
     badge(9, y + 7, a, h.known ? C_BLUE_D : C_PANEL, 30, 17, h.known ? C_BLUE : C_DIM, F_SMALLB);
@@ -1103,12 +1101,12 @@ static void drawChannels() {
     fit(buf, W - 120, f, sizeof(f), F_SMALL);
     txt(46, y + 18, f, h.known ? C_DIM : C_FAINT, F_SMALL);
     snprintf(buf, sizeof(buf), "%u %s", unsigned(h.packets), h.packets == 1 ? L("pacote", "packet") : L("pacotes", "packets"));
-    txt(W - 10, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+    txt(W - 13, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
     const uint32_t age = millis() - h.lastMs;
     fmtAge(age, buf, sizeof(buf));
-    txt(W - 10, y + 23, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
+    txt(W - 13, y + 23, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
     snprintf(a, sizeof(a), "%.1f dB", h.snr);
-    txt(W - 10 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(h.snr), F_SMALL, textdatum_t::middle_right);
+    txt(W - 13 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(h.snr), F_SMALL, textdatum_t::middle_right);
     const bool nextSel = chTop + i + 1 == chSel;
     if (!sel && !nextSel && i + 1 < visible && chTop + i + 1 < chN) cv.drawFastHLine(46, y + RH, W - 56, C_LINE);
   }
@@ -1522,7 +1520,7 @@ static void drawRepeaters() {
     rptDetail = false;
   }
   char buf[96], f[96], a[48];
-  const int y0 = TOP + 2, RH = 31;
+  const int y0 = TOP + 2, RH = 32;
   const int visible = (BOTTOM - y0) / RH;
   keepVisible(rptSel, rptTop, visible);
   if (!rptN) {
@@ -1540,24 +1538,23 @@ static void drawRepeaters() {
     hitAdd(0, y, W, RH, HK_ROW, rptTop + i, &rptSel, HF_DIRECT);
     if (sel) {
       selRow(3, y + 1, W - 9, RH - 2, 6);
-      cv.fillRoundRect(3, y + 6, 3, RH - 12, 1, C_ACCENT);
     }
-    keyBadge(9, y + 7, key, 40, 17);
+    keyBadge(9, y + 8, key, 40, 17);
     fit(c->name, W - 200, f, sizeof(f), F_BOLD);
-    txt(56, y + 4, f, C_TEXT, F_BOLD);
-    int tw = badge(56, y + 19, c->type == ADV_TYPE_ROOM ? "ROOM" : "RPT", typeColorD(c->type), 0, 11, typeColor(c->type), F_SMALLB) + 5;
+    txt(56, y + 5, f, C_TEXT, F_BOLD);
+    int tw = badge(56, y + 18, c->type == ADV_TYPE_ROOM ? "ROOM" : "RPT", typeColorD(c->type), 0, 11, typeColor(c->type), F_SMALLB) + 5;
     pathText(*c, a, sizeof(a));
     if (s && s->hasStatus) snprintf(buf, sizeof(buf), "%.2f V \xC2\xB7 %s", s->st.batt_milli_volts / 1000.0f, a);
     else snprintf(buf, sizeof(buf), "%s", a);
     fit(buf, W - 190 - tw, f, sizeof(f), F_SMALL);
     txt(56 + tw, y + 18, f, C_DIM, F_SMALL);
-    sessionPill(W - 10, y + 3, s, true);
+    sessionPill(W - 13, y + 4, s, true);
     fmtAgeSafe(ageOf(*c), buf, sizeof(buf));
-    txt(W - 10, y + 23, buf, freshColor(ageOf(*c)), F_SMALL, textdatum_t::middle_right);
+    txt(W - 13, y + 23, buf, freshColor(ageOf(*c)), F_SMALL, textdatum_t::middle_right);
     const mc::ContactExtra* x = NODE.extra(key);
     if (x && x->heardMs) {
       snprintf(a, sizeof(a), "%.1f dB", x->snr);
-      txt(W - 10 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(x->snr), F_SMALL, textdatum_t::middle_right);
+      txt(W - 13 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(x->snr), F_SMALL, textdatum_t::middle_right);
     }
     const bool nextSel = rptTop + i + 1 == rptSel;
     if (!sel && !nextSel && i + 1 < visible && rptTop + i + 1 < rptN) cv.drawFastHLine(56, y + RH, W - 66, C_LINE);
@@ -1895,7 +1892,7 @@ static void drawSniffer() {
     txt(192, hy, L("Conte\xC3\xBA" "do", "Content"), C_FAINT, F_SMALLB, textdatum_t::middle_left);
     cv.drawFastHLine(3, TOP + 18, W - 9, C_LINE);
   }
-  const int RH = 17, y0 = TOP + 20;
+  const int RH = 19, y0 = TOP + 20;
   const int visible = (BOTTOM - y0) / RH;
   int top = 0;
   keepVisible(snifSel, top, visible);
@@ -1907,19 +1904,19 @@ static void drawSniffer() {
     else if (i % 2) cv.fillRect(3, y, W - 9, RH, C_PANEL);
     char clock[16];
     fmtClock(p.epoch ? p.epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
-    txt(8, y + 9, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
-    badge(40, y + 2, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 22, 13, C_BG, F_SMALLB);
+    txt(9, y + 10, clock, C_FAINT, F_SMALL, textdatum_t::middle_left);
+    badge(40, y + 3, p.tx ? "TX" : "RX", p.tx ? C_GOLD : C_BLUE, 22, 13, C_BG, F_SMALLB);
     fit(mc::Node::typeName(p.type), 64, f, sizeof(f), F_SMALL);
-    txt(67, y + 9, f, p.dup ? C_FAINT : typeCol(p.type), F_SMALL, textdatum_t::middle_left);
-    txt(134, y + 9, p.route == 1 || p.route == 0 ? "F" : "D", C_FAINT, F_SMALLB, textdatum_t::middle_center);
+    txt(67, y + 10, f, p.dup ? C_FAINT : typeCol(p.type), F_SMALL, textdatum_t::middle_left);
+    txt(134, y + 10, p.route == 1 || p.route == 0 ? "F" : "D", C_FAINT, F_SMALLB, textdatum_t::middle_center);
     if (!p.tx) {
       snprintf(buf, sizeof(buf), "%.1f", p.snr);
-      txt(170, y + 9, buf, snrColor(p.snr), F_SMALL, textdatum_t::middle_right);
+      txt(170, y + 10, buf, snrColor(p.snr), F_SMALL, textdatum_t::middle_right);
       snprintf(buf, sizeof(buf), "%u", p.hops);
-      txt(184, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(184, y + 10, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
     }
     fit(p.summary, W - 200, f, sizeof(f), F_SMALL);
-    txt(192, y + 9, f, C_DIM, F_SMALL, textdatum_t::middle_left);
+    txt(192, y + 10, f, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   if (!n) txt(W / 2, 100, L("\xC3\x80 escuta\xE2\x80\xA6", "Listening\xE2\x80\xA6"), C_DIM, F_BODY, textdatum_t::top_center);
   scrollbar(top, visible, int(n), y0, BOTTOM);
@@ -1947,7 +1944,7 @@ enum CfgField {
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_ROOM, CF_SND_CH_FIRST,
   CF_SND_CH_LAST = CF_SND_CH_FIRST + mc::CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
-  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG, CF_NVS,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -1971,7 +1968,11 @@ static void cfgGet(int i, FieldView& fv) {
   if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
   switch (i) {
     case CF_H_ID: fv.type = FT_HEADER; lab("Identidade", "Identity"); break;
-    case CF_NAME: fv.type = FT_TEXT; lab("Nome", "Name"); snprintf(fv.value, sizeof(fv.value), "%s", NODE.name()); break;
+    case CF_NAME:  // o que está nas definições (ainda por guardar), senão o nome em uso
+      fv.type = FT_TEXT;
+      lab("Nome", "Name");
+      snprintf(fv.value, sizeof(fv.value), "%s", c.name[0] ? c.name : NODE.name());
+      break;
     case CF_KEY: {
       fv.type = FT_ACTION;
       lab("Chave p\xC3\xBA" "blica", "Public key");
@@ -2053,6 +2054,14 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
     case CF_SCREEN: lab("Desligar ecr\xC3\xA3 (s, 0 = nunca)", "Screen off (s, 0 = never)"); num(c.screenOffS); break;
     case CF_SDLOG: lab("Registo CSV no cart\xC3\xA3o", "CSV log on SD"); yes(c.sdLog); break;
+    case CF_NVS: {
+      fv.type = FT_INFO;
+      lab("Mem\xC3\xB3ria de defini\xC3\xA7\xC3\xB5" "es", "Settings memory");
+      uint32_t u = 0, t = 0;
+      mc::nvsStats(u, t);
+      if (t) snprintf(fv.value, sizeof(fv.value), L("%u%% livre", "%u%% free"), unsigned((t - u) * 100 / t));
+      break;
+    }
     case CF_H_ACT: fv.type = FT_HEADER; lab("A\xC3\xA7\xC3\xB5" "es", "Actions"); break;
     case CF_SAVE: fv.type = FT_ACTION; lab("Guardar e aplicar", "Save & apply");
       snprintf(fv.value, sizeof(fv.value), "%s", cfgDirty ? L("altera\xC3\xA7\xC3\xB5" "es por guardar", "unsaved changes") : ""); break;
@@ -2188,7 +2197,7 @@ static void handleConfig(const InputEvent& ev) {
     case CF_NAME:
       if (!click) return;
       editing = true;
-      snprintf(editBuf, sizeof(editBuf), "%s", NODE.name());
+      snprintf(editBuf, sizeof(editBuf), "%s", c.name[0] ? c.name : NODE.name());
       changed = false;
       break;
     case CF_SCOPE:
@@ -2275,6 +2284,7 @@ static void handleConfig(const InputEvent& ev) {
       break;
     case CF_BLE_STATE:
     case CF_BLE_PIN:
+    case CF_NVS:
       changed = false;
       break;
     case CF_SND_ON:
@@ -2305,8 +2315,8 @@ static void handleConfig(const InputEvent& ev) {
     case CF_SAVE:
       if (!click) return;
       D.applyConfig();
-      cfgDirty = false;
-      toast(L("Guardado e aplicado", "Saved and applied"));
+      cfgDirty = !mc::lastSaveOk();
+      if (!cfgDirty) toast(L("Guardado e aplicado", "Saved and applied"));  // senão fica o aviso do erro
       changed = false;
       break;
     case CF_SAVE_CONTACTS:

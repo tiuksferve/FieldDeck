@@ -144,10 +144,14 @@ static bool langEn = false;
 
 static LGFX_TDeck tft;
 static LGFX_Sprite cv(&tft);
-// Destaque da linha escolhida nas listas: fundo e borda (bem visível no escuro).
+// Destaque da linha escolhida nas listas: fundo e borda verde, bem arredondada
+// (até meia altura nas linhas baixas). O conteúdo da linha deve ficar a ≥ 2 px
+// da borda: as listas desenham-no por cima.
 static void selRow(int x, int y, int w, int h, int r) {
-  cv.fillRoundRect(x, y, w, h, r, C_SEL);
-  cv.drawRoundRect(x, y, w, h, r, C_ACCENT);
+  const int half = h / 2 < 10 ? h / 2 : 10;
+  const int rr = r > half ? r : half;
+  cv.fillRoundRect(x, y, w, h, rr, C_SEL);
+  cv.drawRoundRect(x, y, w, h, rr, C_ACCENT);
 }
 // ── estado comum ────────────────────────────────────────────────────────────
 static char toastText[64] = "";

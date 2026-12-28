@@ -4,13 +4,17 @@
 #include <stdint.h>
 
 #ifndef MAX_GROUP_CHANNELS
-#define MAX_GROUP_CHANNELS 20  // vem do platformio.ini / Makefile dos testes
+#define MAX_GROUP_CHANNELS 8  // vem do platformio.ini / Makefile dos testes
 #endif
 
 namespace mc {
 
-constexpr int CHANNELS = MAX_GROUP_CHANNELS;  // 20 (até à versão 4 eram 8)
-constexpr uint16_t CONFIG_VERSION = 5;  // 2: + tema e bússola (a 1 lê-se como prefixo); 3: + hash de rota; 4: + região; 5: 20 canais
+constexpr int CHANNELS = MAX_GROUP_CHANNELS;  // 8 (a versão 5 teve 20)
+// 2: + tema e bússola (a 1 lê-se como prefixo); 3: + hash de rota; 4: + região;
+// 5: 20 canais; 6: grava-se em duas chaves, "cfgh" (tudo menos os canais) e
+// "cfgc" (só os canais em uso), para ocupar pouco do NVS partilhado;
+// 7: de volta a 8 canais (os que estavam do 9.º em diante passam para lugares livres).
+constexpr uint16_t CONFIG_VERSION = 7;
 
 // Canal de grupo: público (chave conhecida), #hashtag (chave = SHA-256 do nome)
 // ou privado (chave aleatória partilhada à parte).
@@ -67,7 +71,8 @@ struct ConfigT {
   uint8_t scopeKey[16] = {0};
 };
 using Config = ConfigT<CHANNELS>;
-using ConfigV4 = ConfigT<8>;
+using ConfigV4 = ConfigT<8>;   // versões 1 a 4
+using ConfigV5 = ConfigT<20>;  // versões 5 e 6
 
 Config& config();
 uint8_t pathHashSize();  // config().pathHashSize, sempre 1–3
@@ -77,6 +82,9 @@ void setRegion(Config& c, const char* name);  // nome normalizado (sem '#') e ch
 void defaults(Config& c);
 bool load();   // false = valores por defeito
 bool save();
+bool lastSaveOk();  // a última gravação no NVS correu bem
+// Ocupação do NVS (partilhado por todas as apps, Launcher e emparelhamentos BLE).
+void nvsStats(uint32_t& used, uint32_t& total);
 // Chave privada (64 bytes) + pública (32): a identidade do nó.
 bool loadIdentity(uint8_t* buf, size_t cap, size_t& len);
 bool saveIdentity(const uint8_t* buf, size_t len);

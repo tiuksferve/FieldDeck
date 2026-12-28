@@ -453,6 +453,10 @@ int main() {
   // Uma DM recente para haver não lidas.
   carla->node->sendDm(K(me), "Vi o teu advert, bem-vindo ao MeshCore!");
   step(8000);
+  // O aviso animado da DM (começa no ui::loop) ocupa o ecrã e o clique abriria
+  // a conversa: deixa-o arrancar e fecha-o.
+  draw();
+  ui::notify::stop();
 
   // ── capturas ──
   selectContact(K(rui->node));

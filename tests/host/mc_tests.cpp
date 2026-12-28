@@ -72,10 +72,10 @@ int main() {
   cfg.channel[1].enabled = true;
   strcpy(cfg.channel[1].name, "#teste");
   mc::hashtagKey("#teste", cfg.channel[1].secret);
-  static_assert(mc::CHANNELS == 20, "20 lugares de canal");
-  cfg.channel[19].enabled = true;  // o último lugar também funciona
-  strcpy(cfg.channel[19].name, "#oeiras");
-  mc::hashtagKey("#oeiras", cfg.channel[19].secret);
+  static_assert(mc::CHANNELS == 8, "8 lugares de canal");
+  cfg.channel[7].enabled = true;  // o último lugar também funciona
+  strcpy(cfg.channel[7].name, "#oeiras");
+  mc::hashtagKey("#oeiras", cfg.channel[7].secret);
 
   // ── utilidades ──
   {
@@ -185,16 +185,16 @@ int main() {
   got = lastIn(A, mc::CONV_CHANNEL);
   CHECK(got && got->conv.key == 1 && strcmp(got->authorName, "Rui Heltec") == 0);
   CHECK(got && got->author == key(B->node->self_id));
-  // canal #oeiras no 20.º lugar
-  CHECK(B->node->sendChannel(19, "ola oeiras"));
+  // canal #oeiras no 8.º lugar
+  CHECK(B->node->sendChannel(7, "ola oeiras"));
   run(5000);
   got = lastIn(A, mc::CONV_CHANNEL);
-  CHECK(got && got->conv.key == 19 && strcmp(got->text, "ola oeiras") == 0);
+  CHECK(got && got->conv.key == 7 && strcmp(got->text, "ola oeiras") == 0);
   // apagar conversas: o canal fica na lista (vazio); diretas e rooms saem
   {
     mc::ConvKey k;
     k.kind = mc::CONV_CHANNEL;
-    k.key = 19;
+    k.key = 7;
     const size_t before = A->messageCount();
     CHECK(A->deleteConversation(k) >= 1 && A->lastOf(k) == nullptr);
     CHECK(A->messageCount() < before && A->lastOf(mc::ConvKey{mc::CONV_CHANNEL, 1}) != nullptr);

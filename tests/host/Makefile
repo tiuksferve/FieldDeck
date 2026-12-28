@@ -8,7 +8,7 @@ PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
 MCPY ?= $(PY)
 
-all: meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests
+all: meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -26,6 +26,7 @@ test: all
 	ASAN_OPTIONS=detect_leaks=0 ./unit_tests
 	$(PY) -I test_interop.py
 	ASAN_OPTIONS=detect_leaks=0 ./mc_tests
+	ASAN_OPTIONS=detect_leaks=0 ./mc_config_tests
 	ASAN_OPTIONS=detect_leaks=0 ./mapper_tests
 	./ham_tests
 	$(PY) -I test_phoneapi.py ./phone_sim
@@ -33,7 +34,7 @@ test: all
 	 else echo "test_companion.py saltado: falta o pacote meshcore (MCPY=… com pip install meshcore)"; fi
 
 clean:
-	rm -f meshtool unit_tests mc_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/screenshots_radio sim/lgfx_c.a mc_c.a
+	rm -f meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/screenshots_radio sim/lgfx_c.a mc_c.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -59,7 +60,7 @@ CRYPTO = ../../.pio/libdeps/tdeck-meshcore/Crypto
 B64 = ../../.pio/libdeps/tdeck-meshcore/base64/src
 MC_SRC = $(wildcard $(MCLIB)/*.cpp) $(wildcard $(MCLIB)/helpers/*.cpp) ../../src/mc/mc_node.cpp ../../src/mc/mc_config.cpp \
          ../../src/app/persist.cpp $(filter-out $(CRYPTO)/RNG.cpp $(CRYPTO)/NoiseSource.cpp $(CRYPTO)/AESEsp32.cpp,$(wildcard $(CRYPTO)/*.cpp))
-MCDEFS = -include sim/stub/mc_compat.h -DMD_MESHCORE -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=20
+MCDEFS = -include sim/stub/mc_compat.h -DMD_MESHCORE -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
 MCINC = -Isim/stub -I../../src -I$(MCLIB) -I../../lib/ed25519/src -I$(CRYPTO) -I$(B64)
 
 mc_c.a: $(wildcard ../../lib/ed25519/src/*.c)
@@ -68,6 +69,10 @@ mc_c.a: $(wildcard ../../lib/ed25519/src/*.c)
 
 mc_tests: mc_tests.cpp mc_sim.h $(MC_SRC) $(wildcard ../../src/mc/*.h) mc_c.a sim/stub/rng_stub.cpp
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MCDEFS) $(MCINC) -o $@ mc_tests.cpp $(MC_SRC) sim/stub/rng_stub.cpp mc_c.a
+
+# Definições do MeshCore num NVS simulado (nvs_stub/): conversões e NVS cheio.
+mc_config_tests: mc_config_tests.cpp nvs_stub/Preferences.h ../../src/mc/mc_config.cpp ../../src/mc/mc_config.h mc_c.a
+	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MCDEFS) -DMC_NVS_TEST -Invs_stub $(MCINC) -o $@ mc_config_tests.cpp ../../src/mc/mc_config.cpp $(MCLIB)/Utils.cpp $(filter-out $(CRYPTO)/RNG.cpp $(CRYPTO)/NoiseSource.cpp $(CRYPTO)/AESEsp32.cpp,$(wildcard $(CRYPTO)/*.cpp)) sim/stub/rng_stub.cpp mc_c.a
 
 # Companion: o protocolo da app MeshCore por TCP, testado com a biblioteca Python oficial.
 mc_phone_sim: mc_phone_sim.cpp mc_sim.h $(MC_SRC) ../../src/mc/mc_companion.cpp $(wildcard ../../src/mc/*.h) mc_c.a
@@ -88,7 +93,7 @@ gesture_tests: gesture_tests.cpp ../../src/ui/gesture.h
 
 # Cobertura: as duas pilhas (Meshtastic e MeshCore) no mesmo programa, como no T-Deck.
 MAPPER_SRC = ../../src/mapper/cov.cpp ../../src/mapper/engine.cpp ../../src/app/spectrum.cpp ../../src/mapper/net_mt.cpp ../../src/mapper/net_mc.cpp
-MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=20
+MAPDEFS = -include sim/stub/mc_compat.h -DMD_MAPPER -DMAX_CONTACTS=200 -DMAX_GROUP_CHANNELS=8
 mapper_tests: mapper_tests.cpp mc_sim.h $(MAPPER_SRC) $(SRC) $(MC_SRC) $(wildcard ../../src/*/*.h) mc_c.a
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined $(MAPDEFS) $(MCINC) -o $@ mapper_tests.cpp \
 	  $(MAPPER_SRC) $(sort $(SRC) $(MC_SRC)) sim/stub/rng_stub.cpp mc_c.a -lmbedcrypto
