@@ -70,6 +70,7 @@ static int conN = 0;
 static bool inChat = false;
 static int convSel = 0;
 static ConvKey chatKey;
+static uint32_t replyTo = 0;  // canal: id da mensagem a que se responde (0 = nenhuma)
 static char compose[MAX_TEXT_LEN + 8] = "";
 static int msgSel = -1;
 
@@ -653,6 +654,7 @@ static void openChat(const ConvKey& k) {
   chatKey = k;
   inChat = true;
   msgSel = -1;
+  replyTo = 0;
   NODE.markRead(k);
   dirty = true;
 }
@@ -791,6 +793,38 @@ static void statusText(const Message& m, char* out, size_t cap) {
   }
 }
 
+// ── respostas nos canais ── O MeshCore não tem campo de resposta: a app
+// MeshCore põe "@[Nome] " no início do texto. Ao mostrar, o T-Deck procura a
+// mensagem anterior desse nome na mesma conversa e cita-a, como no M-Powered.
+
+static const Message* messageById(uint32_t id) {
+  for (size_t i = NODE.messageCount(); i-- > 0;)
+    if (NODE.messageAt(i).id == id) return &NODE.messageAt(i);
+  return nullptr;
+}
+static const char* authorOf(const Message& m) { return m.mine ? NODE.name() : m.authorName[0] ? m.authorName : "?"; }
+
+// "@[Nome] resto" → nome e o resto; false se não começa assim.
+static bool parseMention(const char* t, char* name, size_t cap, const char** rest) {
+  if (t[0] != '@' || t[1] != '[') return false;
+  const char* e = strchr(t + 2, ']');
+  if (!e || e == t + 2 || size_t(e - t - 2) >= cap) return false;
+  memcpy(name, t + 2, size_t(e - t - 2));
+  name[e - t - 2] = 0;
+  *rest = e[1] == ' ' ? e + 2 : e + 1;
+  return true;
+}
+
+// A mensagem citada: a última de "name" antes da mensagem i, na mesma conversa.
+static const Message* quotedBefore(size_t i, const char* name) {
+  const ConvKey& k = NODE.messageAt(i).conv;
+  for (size_t j = i; j-- > 0;) {
+    const Message& o = NODE.messageAt(j);
+    if (o.conv == k && !strcmp(authorOf(o), name)) return &o;
+  }
+  return nullptr;
+}
+
 static int chatIndex(uint16_t* idx, int cap) {
   int n = 0;
   for (size_t i = NODE.messageCount(); i-- > 0 && n < cap;)
@@ -835,10 +869,27 @@ static void drawChat() {
   static uint16_t idx[mc::MAX_MSGS];
   const int n = chatIndex(idx, mc::MAX_MSGS);
   if (msgSel >= n) msgSel = n - 1;
-  const int bottom = BOTTOM - 26;
+  const int bottom = BOTTOM - (replyTo ? 40 : 26);
   drawBubbles(n, msgSel, TOP + 23, bottom, [&](int k, Bubble& b) {
     const Message& m = NODE.messageAt(idx[k]);
     b.text = m.text;
+    char who[32];
+    const char* rest;
+    if (chatKey.kind == mc::CONV_CHANNEL && parseMention(m.text, who, sizeof(who), &rest)) {
+      b.text = rest;
+      b.hasQuote = true;
+      const Message* q = quotedBefore(idx[k], who);
+      if (q) {
+        const char* qt = q->text;
+        char qn[32];
+        const char* qr;
+        if (parseMention(qt, qn, sizeof(qn), &qr)) qt = qr;  // citação de uma resposta: sem o @
+        snprintf(b.quote, sizeof(b.quote), "%s: %s", who, qt);
+      } else {
+        snprintf(b.quote, sizeof(b.quote), "@%s", who);
+      }
+    }
+    b.highlight = replyTo && m.id == replyTo;
     b.mine = m.mine;
     b.epoch = m.epoch;
     char clock[16];
@@ -872,9 +923,23 @@ static void drawChat() {
     else if (b.checks) b.metaColor = C_ACCENT;
     else if (b.mine && m.attempt) b.metaColor = C_ORANGE;
   });
-  composeBox(bottom, compose, nullptr, MAX_TEXT_LEN - 30);
+  char rl[160];
+  if (const Message* q = replyTo ? messageById(replyTo) : nullptr) {
+    char qn[32];
+    const char* qt = q->text;
+    if (parseMention(qt, qn, sizeof(qn), &qt)) {}
+    snprintf(rl, sizeof(rl), "%s %s: %s", L("a responder a", "replying to"), authorOf(*q), qt);
+  } else {
+    replyTo = 0;  // a mensagem já saiu da memória
+  }
+  composeBox(bottom, compose, replyTo ? rl : nullptr, MAX_TEXT_LEN - 30);
   drawHint(chatKey.kind == mc::CONV_ROOM
                ? L("Enter|publicar;\xE2\x86\x91\xE2\x86\x93|ler;Del|voltar", "Enter|post;\xE2\x86\x91\xE2\x86\x93|scroll;Del|back")
+           : chatKey.kind == mc::CONV_CHANNEL
+               ? (compose[0] ? L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|acento;Del|apagar",
+                                 "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|accent;Del|delete")
+                              : L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|responder;Del|voltar",
+                                  "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|reply;Del|back"))
                : L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|ler;OK|acento;Del|voltar",
                    "Enter|send;\xE2\x86\x91\xE2\x86\x93|scroll;OK|accent;Del|back"));
 }
@@ -912,15 +977,34 @@ static void handleMsgs(const InputEvent& ev) {
   switch (ev.kind) {
     case IN_UP: if (msgSel + 1 < total) msgSel++; break;
     case IN_DOWN: if (msgSel >= 0) msgSel--; break;
-    case IN_CLICK: cycleAccent(compose, sizeof(compose)); break;
+    case IN_CLICK:
+      if (compose[0] && cycleAccent(compose, sizeof(compose))) break;
+      // num canal: responder à mensagem escolhida (outra vez = deixar de responder)
+      if (chatKey.kind == mc::CONV_CHANNEL && msgSel >= 0 && msgSel < total) {
+        const Message& m = NODE.messageAt(idx[msgSel]);
+        replyTo = replyTo == m.id ? 0 : m.id;
+      }
+      break;
     case IN_KEY:
       if (ev.key == '\r') {
         if (!compose[0]) break;
-        bool ok = chatKey.kind == mc::CONV_CHANNEL ? NODE.sendChannel(int(chatKey.key), compose) : NODE.sendDm(chatKey.key, compose);
-        if (ok) { compose[0] = 0; msgSel = -1; }
+        const Message* q = chatKey.kind == mc::CONV_CHANNEL && replyTo ? messageById(replyTo) : nullptr;
+        char out[MAX_TEXT_LEN + 1];
+        if (q) {
+          // como a app MeshCore: "@[Nome] texto"
+          if (snprintf(out, sizeof(out), "@[%s] %s", authorOf(*q), compose) > int(MAX_TEXT_LEN - 30)) {
+            toast(L("Demasiado comprida para responder", "Too long to reply"));
+            break;
+          }
+        } else {
+          snprintf(out, sizeof(out), "%s", compose);
+        }
+        bool ok = chatKey.kind == mc::CONV_CHANNEL ? NODE.sendChannel(int(chatKey.key), out) : NODE.sendDm(chatKey.key, out);
+        if (ok) { compose[0] = 0; msgSel = -1; replyTo = 0; }
         else toast(L("N\xC3\xA3o foi poss\xC3\xADvel enviar", "Could not send"));
       } else if (ev.key == 0x08) {
         if (compose[0]) backspaceUtf8(compose);
+        else if (replyTo) replyTo = 0;
         else if (msgSel >= 0) msgSel = -1;
         else inChat = false;
       } else if (!compose[0] && ev.key == 'L' && chatKey.kind == mc::CONV_ROOM) {
@@ -2471,7 +2555,7 @@ static void goBack() {
   else if (tab == T_CONTACTS && conSearching) conSearching = false;
   else if (tab == T_CHANNELS && chSearching) chSearching = false;
   else if (tab == T_CONTACTS) conDetail = false;
-  else if (tab == T_MSGS) { inChat = false; msgSel = -1; }
+  else if (tab == T_MSGS) { inChat = false; msgSel = -1; replyTo = 0; }
   else if (tab == T_REPEATERS) rptDetail = false;
   else if (tab == T_SNIFFER) snifDetail = false;
   dirty = true;

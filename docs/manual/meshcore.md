@@ -50,7 +50,7 @@ forma, por isso a interface também:
 | | O que mostra |
 |---|---|
 | **Contactos** | pessoas, repetidores, rooms e sensores ouvidos, com o caminho até cada um |
-| **Mensagens** | canais, conversas diretas e rooms. `Del` duas vezes apaga a conversa (num canal, só as mensagens) |
+| **Mensagens** | canais, conversas diretas e rooms. Num canal, ↑↓ escolhe uma mensagem e `OK` responde (sai como `@[Nome] texto`, como na app MeshCore; as respostas mostram a mensagem citada). `Del` duas vezes apaga a conversa (num canal, só as mensagens) |
 | **Canais** | os canais de grupo ouvidos no ar, mesmo os que ainda não tem, e a procura por `#nome` |
 | **Mapa** | os contactos com posição (os descobertos, ainda por adicionar, a cinzento) e o caminho até ao contacto escolhido, pelos repetidores: grosso pela rota direta, fino pelo caminho do último advert. Sem fix de GPS, a sua posição é a última conhecida |
 | **Navegação** | bússola, distância e rumo até um contacto (o cimo segue o rumo do GPS ou fica no norte, à escolha em *Configuração › Sistema*) |

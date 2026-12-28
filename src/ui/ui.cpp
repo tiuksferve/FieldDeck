@@ -738,8 +738,10 @@ static void drawChat() {
              orig ? orig->text : "");
   }
   composeBox(bottom, compose, replyTo ? buf : nullptr, 200);
-  drawHint(L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|responder/acento;Del|voltar",
-             "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|reply/accent;Del|back"));
+  drawHint(compose[0] ? L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|acento;Del|apagar",
+                         "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|accent;Del|delete")
+                       : L("Enter|enviar;\xE2\x86\x91\xE2\x86\x93|escolher;OK|responder;Del|voltar",
+                           "Enter|send;\xE2\x86\x91\xE2\x86\x93|select;OK|reply;Del|back"));
 }
 
 static void handleMsgs(const InputEvent& ev) {

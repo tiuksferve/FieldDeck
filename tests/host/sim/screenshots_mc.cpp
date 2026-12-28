@@ -478,6 +478,28 @@ int main() {
   shot("mensagens");
   openConv(mc::CONV_CHANNEL, 0);
   shot("canal-public");
+  // responder: escolher a mensagem mais recente e OK, como no M-Powered
+  press(IN_UP);
+  press(IN_CLICK);
+  check(ui::replyTo != 0, "canal: OK numa mensagem prepara a resposta");
+  {
+    const mc::Message* q = ui::messageById(ui::replyTo);
+    char who[32];
+    snprintf(who, sizeof(who), "%s", q ? ui::authorOf(*q) : "");
+    type("Combinado, vou a caminho");
+    shot("canal-a-responder");
+    key('\r');
+    step(3000);
+    const mc::Message& sent = me->messageAt(me->messageCount() - 1);
+    char expect[80];
+    snprintf(expect, sizeof(expect), "@[%s] Combinado, vou a caminho", who);
+    check(sent.mine && !strcmp(sent.text, expect), "canal: a resposta sai como @[Nome] texto");
+    check(ui::replyTo == 0, "canal: depois de enviar deixa de responder");
+    // e quem recebe vê a resposta com a citação
+    rui->node->sendChannel(0, (std::string("@[") + me->name() + "] Boa, at\xC3\xA9 j\xC3\xA1").c_str());
+    step(5000);
+  }
+  shot("canal-resposta");
   key(0x08);
   openConv(mc::CONV_CHANNEL, 1);
   type("Eu vou de bicicleta!");
