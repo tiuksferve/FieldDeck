@@ -552,7 +552,7 @@ static void toggleConvSound(const ConvKey& k) {
 static int convPos[40], convPosN = 0;
 static int convAt(int px) {
   for (int i = 0; i < convPosN; i++)
-    if (convPos[i] + 16 > px) return i;  // a primeira com mais de metade à vista
+    if (convPos[i] + 18 > px) return i;  // a primeira com mais de metade à vista
   return convPosN ? convPosN - 1 : 0;
 }
 
@@ -564,7 +564,7 @@ static void drawConvList() {
   const uint32_t local = D.mesh->localNum();
   char buf[160], f[160];
   // posições: títulos de secção (16 px) e linhas (32 px)
-  const int RH = 32, SH = 16, viewTop = TOP + 2, viewH = BOTTOM - viewTop;
+  const int RH = 36, SH = 16, viewTop = TOP + 2, viewH = BOTTOM - viewTop;
   int pos[40], yy = 0, firstDm = -1;
   for (size_t i = 0; i < n; i++) {
     if (i == 0) yy += SH;
@@ -592,43 +592,43 @@ static void drawConvList() {
     if (!k.dm) {
       const ChannelCfg& ch = config::get().channel[k.channel];
       const bool priv = !(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0;
-      cv.fillRoundRect(9, y + 5, 40, 22, 6, priv ? C_GOLD_D : C_ACCENT_D);
-      txt(29, y + 16, "#", priv ? C_GOLD : C_ACCENT, F_TITLE, textdatum_t::middle_center);
+      cv.fillRoundRect(9, y + 7, 40, 22, 6, priv ? C_GOLD_D : C_ACCENT_D);
+      txt(29, y + 18, "#", priv ? C_GOLD : C_ACCENT, F_TITLE, textdatum_t::middle_center);
     } else {
-      nodeBadge(9, y + 8, k.peer, 40, 17);
+      nodeBadge(9, y + 10, k.peer, 40, 17);
     }
     // título
     if (k.dm) fit(nodeLong(k.peer), W - 120, f, sizeof(f), F_BOLD);
     else fit(D.mesh->channelName(k.channel), W - 120, f, sizeof(f), F_BOLD);
-    txt(56, y + 4, f, C_TEXT, F_BOLD);
+    txt(56, y + 6, f, C_TEXT, F_BOLD);
     int tEnd = 56 + txtW(f, F_BOLD) + 6;
     if (!k.dm) {
       const ChannelCfg& ch = config::get().channel[k.channel];
-      if (!(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0) { icLock(tEnd, y + 6, C_GOLD); tEnd += 14; }
+      if (!(ch.pskLen == 1 && ch.psk[0] == 1) && ch.pskLen > 0) { icLock(tEnd, y + 8, C_GOLD); tEnd += 14; }
     }
-    if (!convSounds(k)) icBellOff(tEnd, y + 5, C_FAINT);
+    if (!convSounds(k)) icBellOff(tEnd, y + 7, C_FAINT);
     const Message* last = lastOf(k);
     if (last) {
       const char* who = last->from == local ? (last->bot ? "bot" : L("eu", "me")) : nodeLabel(last->from);
       if (k.dm && last->from != local) snprintf(buf, sizeof(buf), "%s", last->text);
       else snprintf(buf, sizeof(buf), "%s: %s", who, last->text);
       fit(buf, W - 100, f, sizeof(f), F_SMALL);
-      txt(56, y + 19, f, C_DIM, F_SMALL);
+      txt(56, y + 22, f, C_DIM, F_SMALL);
     } else {
-      txt(56, y + 19, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
+      txt(56, y + 22, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
     }
     size_t un = D.msgs->unread(k, local);
     if (last) {
       char clock[16];
       fmtClock(last->epoch ? last->epoch + platform::tzOffsetMin() * 60 : 0, clock, sizeof(clock));
       if (!last->epoch) fmtAge(millis() - last->ms, clock, sizeof(clock));
-      txt(W - 13, y + 10, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(W - 13, y + 12, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
     }
     if (un) {
       snprintf(buf, sizeof(buf), "%u", unsigned(un));
       int w = max(15, txtW(buf, F_SMALLB) + 8);
-      cv.fillRoundRect(W - 13 - w, y + 16, w, 12, 6, C_ACCENT);
-      txt(W - 13 - w / 2, y + 22, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
+      cv.fillRoundRect(W - 13 - w, y + 20, w, 12, 6, C_ACCENT);
+      txt(W - 13 - w / 2, y + 26, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
     }
     const bool nextIsRow = i + 1 < n && !(list[i + 1].dm && int(i + 1) == firstDm);
     if (!sel && nextIsRow && !sr.selected(int(i + 1))) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);

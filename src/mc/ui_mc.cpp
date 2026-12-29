@@ -688,7 +688,7 @@ static void toggleConvSound(const ConvKey& k) {
 static int convPos[48], convPosN = 0;
 static int convAt(int px) {
   for (int i = 0; i < convPosN; i++)
-    if (convPos[i] + 16 > px) return i;  // a primeira com mais de metade à vista
+    if (convPos[i] + 18 > px) return i;  // a primeira com mais de metade à vista
   return convPosN ? convPosN - 1 : 0;
 }
 
@@ -698,7 +698,7 @@ static void drawConvList() {
   if (convSel >= int(n)) convSel = int(n) - 1;
   if (convSel < 0) convSel = 0;
   char buf[200], f[200];
-  const int RH = 32, SH = 16, viewTop = TOP + 2, viewH = BOTTOM - viewTop;
+  const int RH = 36, SH = 16, viewTop = TOP + 2, viewH = BOTTOM - viewTop;
   int pos[48], yy = 0;
   int secStart[3] = {-1, -1, -1};
   for (size_t i = 0; i < n; i++) {
@@ -724,16 +724,16 @@ static void drawConvList() {
     const bool sel = sr.selected(int(i));
     hitAdd(0, y, W, RH, HK_ROW, int(i), &convSel, HF_DIRECT);
     if (sel) selRow(3, y + 1, W - 9, RH - 2, 6);
-    if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 5, 40, 22, int(k.key), F_TITLE);
-    else keyBadge(9, y + 8, k.key, 40, 17);
+    if (k.kind == mc::CONV_CHANNEL) channelIcon(9, y + 7, 40, 22, int(k.key), F_TITLE);
+    else keyBadge(9, y + 10, k.key, 40, 17);
     fit(convName(k), W - 120, f, sizeof(f), F_BOLD);
-    txt(56, y + 4, f, C_TEXT, F_BOLD);
+    txt(56, y + 6, f, C_TEXT, F_BOLD);
     int ix = 56 + txtW(f, F_BOLD) + 6;
-    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) { icLock(ix, y + 6, C_GOLD); ix += 14; }
-    if (!convSounds(k)) { icBellOff(ix, y + 5, C_FAINT); ix += 16; }
+    if (k.kind == mc::CONV_CHANNEL && !isPublic(int(k.key)) && !isHashtag(int(k.key))) { icLock(ix, y + 8, C_GOLD); ix += 14; }
+    if (!convSounds(k)) { icBellOff(ix, y + 7, C_FAINT); ix += 16; }
     if (k.kind == mc::CONV_ROOM) {
       const mc::Session* s = NODE.session(k.key);
-      if (s && s->state == mc::SS_OK) pill(ix, y + 3, L("ligado", "online"), C_ACCENT, C_ACCENT_D);
+      if (s && s->state == mc::SS_OK) pill(ix, y + 5, L("ligado", "online"), C_ACCENT, C_ACCENT_D);
     }
     const Message* last = NODE.lastOf(k);
     if (last) {
@@ -745,22 +745,22 @@ static void drawConvList() {
         snprintf(buf, sizeof(buf), "%s: %s", s, last->text);
       }
       fit(buf, W - 100, f, sizeof(f), F_SMALL);
-      txt(56, y + 19, f, C_DIM, F_SMALL);
+      txt(56, y + 22, f, C_DIM, F_SMALL);
     } else {
-      txt(56, y + 19, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
+      txt(56, y + 22, L("sem mensagens", "no messages"), C_FAINT, F_SMALL);
     }
     size_t un = NODE.unread(k);
     if (last) {
       char clock[16];
       if (last->epoch) fmtClock(last->epoch + platform::tzOffsetMin() * 60, clock, sizeof(clock));
       else fmtAge(millis() - last->ms, clock, sizeof(clock));
-      txt(W - 13, y + 10, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
+      txt(W - 13, y + 12, clock, un ? C_ACCENT : C_DIM, F_SMALL, textdatum_t::middle_right);
     }
     if (un) {
       snprintf(buf, sizeof(buf), "%u", unsigned(un));
       int w = max(15, txtW(buf, F_SMALLB) + 8);
-      cv.fillRoundRect(W - 13 - w, y + 16, w, 12, 6, C_ACCENT);
-      txt(W - 13 - w / 2, y + 22, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
+      cv.fillRoundRect(W - 13 - w, y + 20, w, 12, 6, C_ACCENT);
+      txt(W - 13 - w / 2, y + 26, buf, C_BG, F_SMALLB, textdatum_t::middle_center);
     }
     const bool nextIsRow = i + 1 < n && list[i + 1].kind == k.kind;
     if (!sel && nextIsRow && !sr.selected(int(i + 1))) cv.drawFastHLine(56, y + RH - 1, W - 66, C_LINE);
@@ -1150,7 +1150,7 @@ static void drawChannels() {
     const char* s = L("B procurar", "B find");
     pill(W - 8 - txtW(s, F_SMALL) - 12, TOP + 3, s, C_MC, C_BLUE_D);
   }
-  const int y0 = TOP + 20, RH = 31;
+  const int y0 = TOP + 20, RH = 36;
   const int visible = (BOTTOM - y0) / RH;
   if (!chN) {
     txt(W / 2, 92, L("Ainda n\xC3\xA3o se ouviu nenhum canal.", "No channel heard yet."), C_DIM, F_BODY, textdatum_t::top_center);
@@ -1169,28 +1169,33 @@ static void drawChannels() {
       selRow(3, y + 1, W - 9, RH - 2, 6);
     }
     snprintf(a, sizeof(a), "%02X", h.hash);
-    badge(9, y + 7, a, h.known ? C_BLUE_D : C_PANEL, 30, 17, h.known ? C_BLUE : C_DIM, F_SMALLB);
+    badge(9, y + 10, a, h.known ? C_BLUE_D : C_PANEL, 30, 17, h.known ? C_BLUE : C_DIM, F_SMALLB);
     const char* st;
     uint16_t stc, stbg;
     // já nas definições / OK junta-o / sem chave (letra pequena: o nome é o que importa)
     if (h.slot >= 0) { st = L("adicionado", "added"); stc = C_ACCENT; stbg = C_ACCENT_D; }
     else if (h.known) { st = L("adicionar", "add"); stc = C_GOLD; stbg = C_GOLD_D; }
     else { st = L("privado", "private"); stc = C_DIM; stbg = C_PANEL; }
-    const int sw = badge(46, y + 4, st, stbg, 0, 11, stc, F_SMALL) + 6;
+    const int sw = badge(46, y + 6, st, stbg, 0, 11, stc, F_SMALL) + 6;
     fit(h.known ? h.name : L("canal sem nome", "unnamed channel"), W - 150 - sw, f, sizeof(f), F_BOLD);
-    txt(46 + sw, y + 3, f, h.known ? C_TEXT : C_DIM, F_BOLD);
+    txt(46 + sw, y + 5, f, h.known ? C_TEXT : C_DIM, F_BOLD);
     if (h.known && h.text[0]) snprintf(buf, sizeof(buf), "%s", h.text);
     else if (h.known) snprintf(buf, sizeof(buf), "%s", L("sem texto", "no text"));
     else snprintf(buf, sizeof(buf), "%s", L("cifrado \xC2\xB7 precisa da chave ou do #nome", "encrypted \xC2\xB7 needs the key or #name"));
-    fit(buf, W - 120, f, sizeof(f), F_SMALL);
-    txt(46, y + 18, f, h.known ? C_DIM : C_FAINT, F_SMALL);
-    snprintf(buf, sizeof(buf), "%u %s", unsigned(h.packets), h.packets == 1 ? L("pacote", "packet") : L("pacotes", "packets"));
-    txt(W - 13, y + 9, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+    // à direita: pacotes em cima; sinal e idade em baixo. O texto acaba antes deles.
+    char ageS[16], snrS[16];
     const uint32_t age = millis() - h.lastMs;
-    fmtAge(age, buf, sizeof(buf));
-    txt(W - 13, y + 23, buf, freshColor(age), F_SMALL, textdatum_t::middle_right);
-    snprintf(a, sizeof(a), "%.1f dB", h.snr);
-    txt(W - 13 - txtW(buf, F_SMALL) - 8, y + 23, a, snrColor(h.snr), F_SMALL, textdatum_t::middle_right);
+    fmtAge(age, ageS, sizeof(ageS));
+    snprintf(snrS, sizeof(snrS), "%.1f dB", h.snr);
+    const int ageW = txtW(ageS, F_SMALL), rightW = ageW + 8 + txtW(snrS, F_SMALL);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "%s", buf);
+    fit(msg, W - 13 - rightW - 10 - 46, f, sizeof(f), F_SMALL);
+    txt(46, y + 21, f, h.known ? C_DIM : C_FAINT, F_SMALL);
+    snprintf(buf, sizeof(buf), "%u %s", unsigned(h.packets), h.packets == 1 ? L("pacote", "packet") : L("pacotes", "packets"));
+    txt(W - 13, y + 11, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
+    txt(W - 13, y + 27, ageS, freshColor(age), F_SMALL, textdatum_t::middle_right);
+    txt(W - 13 - ageW - 8, y + 27, snrS, snrColor(h.snr), F_SMALL, textdatum_t::middle_right);
     const bool nextSel = sr.selected(i + 1);
     if (!sel && !nextSel && i + 1 < chN) cv.drawFastHLine(46, y + RH, W - 56, C_LINE);
   }
