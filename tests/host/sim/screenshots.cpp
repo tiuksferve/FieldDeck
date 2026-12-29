@@ -885,6 +885,7 @@ int main() {
     check(ui::screenIsOn() && !ui::notifying(), "clique abre a conversa e destrava");
     shot("dm-emoji");
     key(0x08);
+    shot("mensagens-emoji");
   }
   // ── procurar um nó ──
   key('b');

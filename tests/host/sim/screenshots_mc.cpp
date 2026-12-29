@@ -673,5 +673,15 @@ int main() {
   shot("contactos-toque-trackball");
   drag(160, 190, 160, 110, 4);  // deslize rápido: a lista continua com inércia
   shot("contactos-toque-inercia");
+
+  // ── emoji na lista e na conversa: do tamanho da letra, sem sair da linha ──
+  rui->node->sendDm(K(me), "\xF0\x9F\xA4\x96 Bot: recebido \xF0\x9F\x93\xA1\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD \xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\x87\xB5\xF0\x9F\x87\xB9 ok");
+  step(1000);
+  g_simMs += 3000;
+  ui::loop();
+  press(IN_CLICK);  // abre a conversa
+  shot("conversa-emoji");
+  key(0x08);
+  shot("mensagens-emoji");
   return g_checkFail ? 1 : 0;
 }

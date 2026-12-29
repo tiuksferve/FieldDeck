@@ -689,10 +689,19 @@ static bool mayHaveEmoji(const char* s) {
   return false;
 }
 
-static int emojiScale() { return cv.fontHeight() >= 28 ? 2 : 1; }
+// Tamanho do emoji para a letra atual: acompanha a altura do texto, para não
+// sair da linha (no texto pequeno das listas fica mais pequeno do que a imagem).
+static int emojiPx() {
+  const int fh = cv.fontHeight();
+  if (fh >= 28) return EMOJI_SIZE * 2;
+  if (fh >= 16) return EMOJI_SIZE;
+  return fh >= 13 ? 12 : 11;
+}
 
-// Desenha a imagem idx com o canto em (x, y), misturada com o que está por baixo.
-static void drawEmoji(int idx, int x, int y, int sc) {
+// Desenha a imagem idx com T × T px e o canto em (x, y), misturada com o que
+// está por baixo. Para outros tamanhos que não 14 ou 28, cada píxel é a média
+// de 3 × 3 amostras (com o alfa a pesar a cor), para o desenho não ficar serrilhado.
+static void drawEmoji(int idx, int x, int y, int T) {
   uint16_t* buf = static_cast<uint16_t*>(cv.getBuffer());
   if (!buf) return;
   int32_t clx, cly, clw, clh;
@@ -700,20 +709,41 @@ static void drawEmoji(int idx, int x, int y, int sc) {
   const int S = EMOJI_SIZE, BW = cv.width();
   const uint16_t* rgb = EMOJI_RGB + size_t(idx) * S * S;
   const uint8_t* al = EMOJI_ALPHA + size_t(idx) * (S * S / 2);
-  for (int j = 0; j < S * sc; j++)
-    for (int i = 0; i < S * sc; i++) {
+  auto alphaAt = [&](int k) { return (al[k >> 1] >> ((k & 1) * 4)) & 15; };
+  const bool exact = T % S == 0;
+  const int sc = exact ? T / S : 1;
+  for (int j = 0; j < T; j++)
+    for (int i = 0; i < T; i++) {
       const int px = x + i, py = y + j;
       if (px < clx || py < cly || px >= clx + clw || py >= cly + clh) continue;
-      const int k = (j / sc) * S + i / sc;
-      const int a = (al[k >> 1] >> ((k & 1) * 4)) & 15;
-      if (!a) continue;
-      const uint16_t c = rgb[k];
+      int a, cr, cg, cb;
+      if (exact) {
+        const int k = (j / sc) * S + i / sc;
+        a = alphaAt(k);
+        if (!a) continue;
+        const uint16_t c = rgb[k];
+        cr = c >> 11; cg = (c >> 5) & 63; cb = c & 31;
+      } else {
+        int sa = 0, sr = 0, sg = 0, sb = 0;
+        for (int v = 0; v < 3; v++)
+          for (int u = 0; u < 3; u++) {
+            const int sx = ((i * 3 + u) * 2 + 1) * S / (T * 6), sy = ((j * 3 + v) * 2 + 1) * S / (T * 6);
+            const int k = sy * S + sx, ak = alphaAt(k);
+            if (!ak) continue;
+            const uint16_t c = rgb[k];
+            sa += ak; sr += (c >> 11) * ak; sg += ((c >> 5) & 63) * ak; sb += (c & 31) * ak;
+          }
+        if (!sa) continue;
+        cr = sr / sa; cg = sg / sa; cb = sb / sa;
+        a = (sa + 4) / 9;
+        if (!a) continue;
+      }
       uint16_t& d = buf[py * BW + px];
-      if (a == 15) { d = uint16_t((c >> 8) | (c << 8)); continue; }
+      if (a == 15) { const uint16_t m = uint16_t(cr << 11 | cg << 5 | cb); d = uint16_t((m >> 8) | (m << 8)); continue; }
       const uint16_t b = uint16_t((d >> 8) | (d << 8));
-      const int r = (((c >> 11) * a) + ((b >> 11) * (15 - a))) / 15;
-      const int g = ((((c >> 5) & 63) * a) + (((b >> 5) & 63) * (15 - a))) / 15;
-      const int bl = (((c & 31) * a) + ((b & 31) * (15 - a))) / 15;
+      const int r = ((cr * a) + ((b >> 11) * (15 - a))) / 15;
+      const int g = ((cg * a) + (((b >> 5) & 63) * (15 - a))) / 15;
+      const int bl = ((cb * a) + ((b & 31) * (15 - a))) / 15;
       const uint16_t m = uint16_t(r << 11 | g << 5 | bl);
       d = uint16_t((m >> 8) | (m << 8));
     }
@@ -778,7 +808,7 @@ static void emojiRuns(const char* s, TextFn run, EmoFn emo) {
 }
 
 static int richWidth(const char* s) {
-  const int adv = EMOJI_SIZE * emojiScale() + 2;
+  const int adv = emojiPx() + 2;
   int w = 0;
   emojiRuns(s, [&](const char* t) { w += cv.textWidth(t); }, [&](int) { w += adv; });
   return w;
@@ -794,11 +824,11 @@ static void txt(int x, int y, const char* s, uint16_t color, const lgfx::IFont* 
     return;
   }
   // com emoji: desenha-se pedaço a pedaço, alinhado como um texto só
-  const int w = richWidth(s), fh = cv.fontHeight(), sc = emojiScale();
+  const int w = richWidth(s), fh = cv.fontHeight(), ep = emojiPx();
   const int hz = datum & 3, vt = datum & ~3;
   int cx = hz == 1 ? x - w / 2 : hz == 2 ? x - w : x;
   int top = vt == 0 ? y : vt == 4 ? y - fh / 2 : vt == 8 ? y - fh : y - fh * 4 / 5;
-  const int ey = top + (fh - EMOJI_SIZE * sc) / 2;
+  const int ey = top + (fh - ep + 1) / 2;
   cv.setTextDatum(textdatum_t(vt));
   emojiRuns(
       s,
@@ -807,8 +837,8 @@ static void txt(int x, int y, const char* s, uint16_t color, const lgfx::IFont* 
         cx += cv.textWidth(t);
       },
       [&](int idx) {
-        drawEmoji(idx, cx + 1, ey, sc);
-        cx += EMOJI_SIZE * sc + 2;
+        drawEmoji(idx, cx + 1, ey, ep);
+        cx += ep + 2;
       });
 }
 
