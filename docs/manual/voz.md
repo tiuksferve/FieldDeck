@@ -51,7 +51,7 @@ para ouvir outra vez. Também há um modo **em direto**, como num walkie-talkie.
 4. No separador **Falar**, segure o trackball e fale. Ou carregue em `Espaço`
    para começar e outra vez para acabar.
 
-Os algarismos `1` a `4` mudam de separador fora dos campos de texto.
+Os algarismos `1` a `5` mudam de separador fora dos campos de texto.
 
 ## Separadores
 
@@ -100,7 +100,8 @@ com a idade (por exemplo "12m"). A seta precisa do seu GPS: sem fix aparece
 movimento).
 
 Um ponto dourado marca as falas que ainda não ouviu. `OK` ouve ou pára, `Del`
-duas vezes apaga e `R` volta ao Falar para responder.
+duas vezes apaga, `R` volta ao Falar para responder e `M` mostra no **Mapa**
+quem falou.
 
 **A seta e a bússola.** O T-Deck não tem bússola magnética: a direção vem do GPS
 e só se sabe quando se anda (acima de 3 km/h). Em *Configuração › Posição ›
@@ -111,13 +112,27 @@ Bússola na seta*, como na Navegação das outras apps:
 
 Com o norte em cima, um ponto vermelho no círculo da seta marca o norte.
 
-### 3. Tempo no ar
+### 3. Mapa
+Quem falou, cada pessoa na última posição que mandou, e a sua posição (o ponto
+azul). Usa os mesmos mapas do cartão SD que as outras apps (`/maps`, ver
+*Mapas offline* no manual do FieldDeck); sem eles, mostra um radar com
+distâncias. A cor fica azul-clara enquanto essa pessoa está a falar ou a tocar.
+
+O cartão em cima mostra a pessoa escolhida: distância, direção, a idade da
+posição e a hora da última fala. `OK` passa à pessoa seguinte, `Enter` ouve a
+última fala dela, `R` vai ao Falar para responder, ↑↓ mudam o zoom e `0` volta
+ao zoom automático. No ecrã tátil, arraste para mover o mapa, toque numa pessoa
+para a escolher e outra vez para ouvir.
+
+Só aparece quem tem *Enviar a posição* ligado.
+
+### 4. Tempo no ar
 Quanto tempo no ar gastou na última hora, quanto ainda pode falar e quanto
 ocupa cada segundo de voz. A tabela compara os SF 7 a 12 com o codec atual:
 alcance relativo (em espaço livre), percentagem do tempo no ar, minutos de voz
 por hora e se dá para falar em direto. `OK` passa a usar o SF escolhido.
 
-### 4. Configuração
+### 5. Configuração
 Nome e indicativo, perfil do canal, SF, codec, potência, envio (gravada ou em
 direto), confirmações, cifra e senha, posição, volume,
 ganho do microfone, bip no fim de cada fala, tocar logo o que chega, guardar no

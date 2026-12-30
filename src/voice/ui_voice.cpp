@@ -12,10 +12,10 @@ namespace ui {
 
 static VoiceDeps D;
 
-enum Tab : uint8_t { T_TALK, T_MSGS, T_AIR, T_CONFIG, T_COUNT };
+enum Tab : uint8_t { T_TALK, T_MSGS, T_MAP, T_AIR, T_CONFIG, T_COUNT };
 static const char* tabName(int t) {
-  static const char* pt[] = {"Falar", "Mensagens", "Tempo no ar", "Configura\xC3\xA7\xC3\xA3o"};
-  static const char* en[] = {"Talk", "Messages", "Airtime", "Settings"};
+  static const char* pt[] = {"Falar", "Mensagens", "Mapa", "Tempo no ar", "Configura\xC3\xA7\xC3\xA3o"};
+  static const char* en[] = {"Talk", "Messages", "Map", "Airtime", "Settings"};
   return (langEn ? en : pt)[t];
 }
 
@@ -537,11 +537,13 @@ static void drawMsgs() {
     }
   }
   scrollEnd(sr);
-  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;seta|aponta para quem falou (cima = o seu rumo)",
-                       "OK|play/stop;Del|delete;R|reply;arrow|points to the speaker (up = your course)")
-                     : L("OK|ouvir/parar;Del|apagar;R|responder;seta|aponta para quem falou (ponto vermelho = norte)",
-                         "OK|play/stop;Del|delete;R|reply;arrow|points to the speaker (red dot = north)"));
+  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;seta|aponta para quem falou (cima = o seu rumo)",
+                       "OK|play/stop;Del|delete;R|reply;M|on the map;arrow|points to the speaker (up = your course)")
+                     : L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;seta|aponta para quem falou (ponto vermelho = norte)",
+                         "OK|play/stop;Del|delete;R|reply;M|on the map;arrow|points to the speaker (red dot = north)"));
 }
+
+static void showOnMap(const voice::Message& m);
 
 static void handleMsgs(const InputEvent& ev) {
   voice::Store& st = E().store();
@@ -569,7 +571,129 @@ static void handleMsgs(const InputEvent& ev) {
     }
   } else if (ev.key == 'r' || ev.key == 'R') {
     tab = T_TALK;
+  } else if (ev.key == 'm' || ev.key == 'M') {
+    showOnMap(*m);
   }
+}
+
+// ── Mapa: quem falou, na última posição que mandou ──────────────────────────
+static MapPt mapPts[voice::MAX_MSGS];
+static uint32_t mapIds[voice::MAX_MSGS];  // a fala mais recente com posição de cada um
+static uint32_t mapFocus = 0;                 // emissor escolhido
+static int mapZoom = 0;
+static float mapKmPerPx = 0;
+
+static void shortName(const char* name, char* out, size_t cap) {
+  size_t n = 0;  // a 1.ª palavra, sem partir um carácter UTF-8
+  while (name[n] && name[n] != ' ' && n + 1 < cap) n++;
+  while (n && (uint8_t(name[n]) & 0xC0) == 0x80) n--;
+  memcpy(out, name, n);
+  out[n] = 0;
+}
+
+static MapScene buildScene() {
+  MapScene s;
+  const GpsState& g = gps::state();
+  s.haveMe = g.fix;
+  s.myLat = g.lat;
+  s.myLon = g.lon;
+  voice::Store& st = E().store();
+  const voice::Message* rx = E().rxActive();
+  int n = 0;
+  for (int i = 0; i < st.count(); i++) {  // da mais recente para a mais antiga: a 1.ª com posição de cada um
+    const voice::Message& m = *st.at(i);
+    if (m.mine || !m.hasPos) continue;
+    bool seen = false;
+    for (int k = 0; k < n && !seen; k++) seen = mapPts[k].id == m.sender;
+    if (seen) continue;
+    MapPt& p = mapPts[n];
+    p = MapPt();
+    p.lat = m.pos.lat();
+    p.lon = m.pos.lon();
+    p.id = m.sender;
+    char nb[48];
+    shortName(m.name[0] ? m.name : m.call[0] ? m.call : senderName(m, nb, sizeof(nb)), p.label, sizeof(p.label));
+    p.focus = m.sender == mapFocus;
+    if (p.focus) { p.color = C_ACCENT; s.focus = n; }
+    else if ((rx && rx->sender == m.sender) || E().playingId() == m.id) p.color = C_CYAN;  // a falar / a tocar
+    else p.color = nodeColor(m.sender);
+    mapIds[n] = m.id;
+    n++;
+  }
+  s.pts = mapPts;
+  s.n = n;
+  return s;
+}
+
+static const voice::Message* mapFocusMsg(const MapScene& s) {
+  return s.focus >= 0 ? E().store().byId(mapIds[s.focus]) : nullptr;
+}
+
+static void drawMap() {
+  MapScene s = buildScene();
+  if (!s.n && !s.haveMe) {
+    txt(W / 2, TOP + 70, L("Ainda ningu\xC3\xA9m mandou a posi\xC3\xA7\xC3\xA3o", "Nobody has sent a position yet"), C_DIM, F_BOLD,
+        textdatum_t::middle_center);
+    txt(W / 2, TOP + 90, L("Aparece quem falar com \"Enviar a posi\xC3\xA7\xC3\xA3o\" ligado", "Shows who talks with \"Send position\" on"),
+        C_FAINT, F_SMALL, textdatum_t::middle_center);
+    drawHint(L("1|falar", "1|talk"));
+    return;
+  }
+  if (!drawMapScene(s, mapZoom, mapKmPerPx)) {
+    drawHint(L("\xE2\x86\x91\xE2\x86\x93|zoom;OK|pr\xC3\xB3ximo", "\xE2\x86\x91\xE2\x86\x93|zoom;OK|next"));
+    return;
+  }
+  const voice::Message* m = mapFocusMsg(s);
+  if (m) {
+    const GpsState& g = gps::state();
+    char nb[48], sub[96], clk[16];
+    distBearingAge(g.fix, g.lat, g.lon, true, m->pos.lat(), m->pos.lon(), millis() - m->posMs, sub, sizeof(sub));
+    const uint32_t ep = m->epoch ? m->epoch + uint32_t(platform::tzOffsetMin()) * 60 : 0;
+    if (ep) {
+      fmtClock(ep, clk, sizeof(clk));
+      snprintf(sub + strlen(sub), sizeof(sub) - strlen(sub), L(" \xC2\xB7 falou \xC3\xA0s %s", " \xC2\xB7 spoke at %s"), clk);
+    }
+    mapCard(m->sender, s.pts[s.focus].label, senderName(*m, nb, sizeof(nb)), sub);
+  } else if (!s.n) {
+    pill(6, TOP + 6, L("ningu\xC3\xA9m com posi\xC3\xA7\xC3\xA3o", "nobody with a position"), C_DIM, C_PANEL);
+  }
+  drawHint(m ? L("\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|pr\xC3\xB3ximo;Enter|ouvir;R|responder",
+                 "\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|next;Enter|play;R|reply")
+             : L("\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|escolher quem falou", "\xE2\x86\x91\xE2\x86\x93|zoom;0|auto;OK|pick a speaker"));
+}
+
+static void mapNext(const MapScene& s) {
+  if (!s.n) return;
+  mapFocus = s.pts[s.focus < 0 ? 0 : (s.focus + 1) % s.n].id;
+  mapFree = false;  // centra no escolhido
+}
+
+static void mapPlay(const MapScene& s) {
+  const voice::Message* m = mapFocusMsg(s);
+  if (!m) return;
+  if (E().playingId() == m->id) D.stopPlay();
+  else D.play(m->id);
+}
+
+static void handleMap(const InputEvent& ev) {
+  MapScene s = buildScene();
+  if (handleMapZoom(s, ev, mapZoom, mapKmPerPx)) return;
+  if (ev.kind == IN_CLICK) mapNext(s);
+  else if (ev.kind == IN_KEY && ev.key == '\r') mapPlay(s);
+  else if (ev.kind == IN_KEY && (ev.key == 'r' || ev.key == 'R')) tab = T_TALK;
+}
+
+// Das Mensagens (M): o mapa, com quem falou escolhido.
+static void showOnMap(const voice::Message& m) {
+  if (!m.mine && !posOf(m)) {
+    toast(L("Esta pessoa ainda n\xC3\xA3o mandou a posi\xC3\xA7\xC3\xA3o", "This person has not sent a position yet"));
+    return;
+  }
+  mapFocus = m.mine ? 0 : m.sender;
+  mapFree = false;
+  mapZoom = 0;
+  mapKmPerPx = 0;
+  tab = T_MAP;
 }
 
 // ── Tempo no ar ─────────────────────────────────────────────────────────────
@@ -958,13 +1082,14 @@ void handle(const InputEvent& ev) {
     if (nt >= 0 && nt < T_COUNT) setTab(nt);
     return;
   }
-  if (ev.kind == IN_KEY && ev.key >= '1' && ev.key <= '4' && !textEntryActive()) {
+  if (ev.kind == IN_KEY && ev.key >= '1' && ev.key < '1' + T_COUNT && !textEntryActive()) {
     setTab(ev.key - '1');
     return;
   }
   switch (tab) {
     case T_TALK: handleTalk(ev); break;
     case T_MSGS: handleMsgs(ev); break;
+    case T_MAP: handleMap(ev); break;
     case T_AIR: handleAir(ev); break;
     case T_CONFIG: handleConfig(ev); break;
     default: break;
@@ -972,7 +1097,19 @@ void handle(const InputEvent& ev) {
 }
 
 static const TouchHooks touchHooks = {
-    handle, setTab, goBack, [] { return false; }, [](int) {}, [](int, int) {}, nullptr,
+    handle,
+    setTab,
+    goBack,
+    [] { return tab == T_MAP; },
+    [](int idx) {
+      MapScene s = buildScene();
+      if (idx < 0 || idx >= s.n) return;
+      if (mapFocus == s.pts[idx].id) mapPlay(s);  // segundo toque: ouve a última fala
+      else mapFocus = s.pts[idx].id;
+      dirty = true;
+    },
+    [](int dx, int dy) { mapPanBy(dx, dy, mapZoom, mapKmPerPx); dirty = true; },
+    nullptr,
 };
 
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {
@@ -1044,6 +1181,7 @@ void loop() {
   switch (tab) {
     case T_TALK: drawTalk(); break;
     case T_MSGS: drawMsgs(); break;
+    case T_MAP: drawMap(); break;
     case T_AIR: drawAir(); break;
     case T_CONFIG: drawConfig(); break;
     default: break;
@@ -1052,7 +1190,7 @@ void loop() {
   tb.title = tabName(tab);
   tb.tab = tab;
   tb.tabs = T_COUNT;
-  static const uint8_t ICONS[T_COUNT] = {TI_MIC, TI_LIST, TI_CHART, TI_GEAR};
+  static const uint8_t ICONS[T_COUNT] = {TI_MIC, TI_LIST, TI_MAP, TI_CHART, TI_GEAR};
   navIcons = ICONS;
   int unheard = 0;
   for (int i = 0; i < E().store().count(); i++) {

@@ -323,7 +323,7 @@ src/
     audio.*           ES7210 + Codec2 + MAX98357A, em duas tarefas
     voice_config.*    definições (NVS fd-voice) e perfis
     voice_main.cpp    arranque, rádio, cartão (.c2), consola
-    ui_voice.cpp      os 4 separadores da Voz
+    ui_voice.cpp      os 5 separadores da Voz
 lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
 tests/host/           testes no Linux (sem hardware)
 ```
@@ -608,7 +608,9 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
 - **Posição** (opcional, *Configuração › Posição*, desligada por defeito): com
   a bandeira b4, o 1.º pacote e um em cada 4 levam a posição do GPS, dentro da
   cifra: latitude e longitude (i32, 1e-7°), altitude (i16, m) e idade do fix
-  (u8, s), 11 bytes. Só vai se o fix tiver menos de 2 min. As *Mensagens*
+  (u8, s), 11 bytes. Só vai se o fix tiver menos de 2 min. O separador **Mapa**
+  mostra cada pessoa na última posição que mandou (mosaicos do SD ou radar),
+  com o cartão da escolhida; `Enter` ouve a fala dela. As *Mensagens*
   mostram-na num cartão de três linhas, com uma seta para quem falou e a
   distância. A seta segue o rumo do GPS ou fica com o norte em cima, como na
   Navegação. Na gravada vai em todos os pacotes (a mesma em todos). As versões

@@ -49,6 +49,21 @@ void input::noteActivity() {}
 LGFX_TDeck* LGFX_TDeck::instance = nullptr;
 bool vcfg::load() { return true; }
 bool vcfg::save() { return true; }
+// o cartão: só os mosaicos do mapa, de FIELDDECK_SD (sem ele, o mapa é o radar)
+static std::string g_sdRoot;
+bool storage::ok() { return true; }
+bool storage::exists(const char* path) {
+  struct stat st;
+  return !g_sdRoot.empty() && stat((g_sdRoot + path).c_str(), &st) == 0;
+}
+size_t storage::readFile(const char* path, uint8_t* out, size_t cap) {
+  if (g_sdRoot.empty()) return 0;
+  FILE* f = fopen((g_sdRoot + path).c_str(), "rb");
+  if (!f) return 0;
+  size_t n = fread(out, 1, cap, f);
+  fclose(f);
+  return n;
+}
 
 // ── dois T-Deck e o ar entre eles ───────────────────────────────────────────
 static voice::Store g_sa, g_sb;
@@ -260,6 +275,7 @@ static void applyA() {
 }
 
 int main() {
+  if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
   mkdir("out-voice", 0755);
   const bool en = getenv("FIELDDECK_LANG_EN") != nullptr;
   vcfg::Config& c = vcfg::get();
@@ -362,10 +378,20 @@ int main() {
   talk(A, 4.4, 150);
   settle(4000);  // o Rui confirma
   g_simMs += 56000;
-  asB("Ana \xF0\x9F\x8F\x95");
-  g_drop = 3;
-  talk(B, 8.6, 190, true, -116, -4.5f);
-  g_drop = 0;
+  {  // a Ana tem o seu T-Deck (outro emissor)
+    voice::Hooks hb;
+    hb.send = sendB;
+    hb.channelBusy = notBusy;
+    hb.nowMs = nowMs;
+    hb.epoch = epochNow;
+    hb.position = posB;
+    B.begin(hb, &g_sb, 0x414E4101, 8u << 16);
+    asB("Ana \xF0\x9F\x8F\x95");
+    g_drop = 3;
+    talk(B, 8.6, 190, true, -116, -4.5f);
+    g_drop = 0;
+    B.begin(hb, &g_sb, 0x52554901, 3u << 16);  // de volta ao T-Deck do Rui
+  }
   g_simMs += 15000;
   A.service();
   drain();
@@ -462,6 +488,21 @@ int main() {
   shot("mensagens-a-ouvir");
   A.stopPlay();
   g_play = 0;
+
+  // ── Mapa: o Rui e a Ana, com a nossa posição em Lisboa ───────────────────
+  ui::tab = ui::T_MAP;
+  ui::mapFocus = 0;
+  for (int i = 0; i < g_sa.count(); i++)
+    if (!strcmp(g_sa.at(i)->name, "Rui")) ui::mapFocus = g_sa.at(i)->sender;
+  {
+    ui::MapScene ms = ui::buildScene();
+    check(ms.n == 2 && ms.focus >= 0 && ms.haveMe, "o mapa tem o Rui e a Ana, e a nossa posi\xC3\xA7\xC3\xA3o");
+  }
+  shot("mapa");
+  ui::msgSel = 0;
+  ui::tab = ui::T_MSGS;
+  key('m');
+  check(ui::tab == ui::T_MAP, "M nas Mensagens abre o mapa");
 
   // ── Tempo no ar ───────────────────────────────────────────────────────────
   ui::tab = ui::T_AIR;
