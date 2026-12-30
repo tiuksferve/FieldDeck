@@ -190,6 +190,7 @@ bool Engine::talkStart() {
   if (!m) return false;
   stopPlay();
   m->mine = true;
+  m->sf = s_.radio.sf;
   rec_.active = false;  // os reenvios da fala anterior acabam aqui
   m->enc = s_.enc;
   m->sender = self_;
@@ -670,6 +671,7 @@ void Engine::onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
     m->epoch = h_.epoch ? h_.epoch() : 0;
     m->startMs = now();
     m->proto = p.version;
+    m->sf = s_.radio.sf;
   }
   if (m->done && m->mode != p.mode) return;
   const Codec* c = codecById(p.mode);

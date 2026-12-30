@@ -166,6 +166,16 @@ uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, 
 // com folga para esperar pelo canal livre).
 bool realtime(const Radio& r, const Codec& c, bool enc, size_t callLen);
 
+// ── SF sugerido a partir do SNR ──
+// O SNR mínimo que o SX1262 ainda descodifica em cada SF (−7,5 dB no SF7, menos
+// 2,5 dB por SF). A folga é o pior SNR ouvido acima desse mínimo.
+inline float sfSnrLimit(int sf) { return -7.5f - 2.5f * float(sf - 7); }
+constexpr float SF_GOOD_MARGIN = 8, SF_LOW_MARGIN = 3;  // dB
+// O SF a sugerir com o pior SNR `worstSnr` medido no SF `cur`: um mais baixo se
+// sobrar folga (>= 8 dB), um mais alto se estiver no limite (< 3 dB); `cur` se
+// estiver bem.
+int suggestSf(int cur, float worstSnr);
+
 // ── tempo no ar (duty cycle) ────────────────────────────────────────────────
 // Janela deslizante de uma hora, em 60 baldes de um minuto: a mesma do rádio
 // (app/airledger.h), que no T-Deck também guarda o que se emitiu antes de reiniciar.

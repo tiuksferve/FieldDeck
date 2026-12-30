@@ -62,6 +62,7 @@ struct Message {
   uint32_t posMs = 0;          // quando foi o fix (millis local: chegada − idade)
   uint8_t stride = 1;          // gravada intercalada: n.º de pacotes (o passo)
   uint8_t proto = VERSION;     // versão do protocolo de quem falou
+  uint8_t sf = 0;              // o SF do canal quando a fala saiu ou chegou (o SNR só vale para esse)
   bool closed = false;         // a receber: acabou de chegar (pode esperar reenvios)
   uint32_t waitUntil = 0;      // até quando espera pelos reenvios
   Heard heardBy[MAX_HEARD];    // as nossas: quem a ouviu

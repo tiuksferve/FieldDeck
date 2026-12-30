@@ -89,6 +89,17 @@ static void testBits() {
   }
 }
 
+static void testSuggestSf() {
+  CHECK(sfSnrLimit(7) == -7.5f && sfSnrLimit(12) == -20);
+  CHECK(suggestSf(7, 8) == 7);      // já no mais baixo
+  CHECK(suggestSf(10, -4.5f) == 9); // SF9: −4,5 − (−12,5) = 8 dB de folga
+  CHECK(suggestSf(10, 2) == 7);     // muita folga: o mais baixo
+  CHECK(suggestSf(9, -6) == 9);     // 6,5 dB: está bem
+  CHECK(suggestSf(9, -10) == 12);   // 2,5 dB: no limite; só o SF12 dá 8 dB (10)
+  CHECK(suggestSf(8, -8) == 11);    // 2 dB: o 1.º com 8 dB é o SF11 (9,5)
+  CHECK(suggestSf(12, -19) == 12);  // já no mais alto
+}
+
 static void testAirtime() {
   Radio r;
   r.sf = 7;
@@ -1259,6 +1270,7 @@ int main() {
   testVoiceTone();
   testCodecTable();
   testBits();
+  testSuggestSf();
   testAirtime();
   testAirtimeWindow();
   testAirLedgerRestore();

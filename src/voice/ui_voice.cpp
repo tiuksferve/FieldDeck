@@ -728,6 +728,38 @@ static void showOnMap(const voice::Message& m) {
 // ── Tempo no ar ─────────────────────────────────────────────────────────────
 static int airSel = 0;
 
+// SF sugerido: o pior SNR da última meia hora no SF atual, nas falas ouvidas e
+// nas confirmações das nossas (o SNR com que os outros nos ouviram).
+struct SfAdvice {
+  int sf = 0;      // 0 = sem sugestão (poucas amostras, ou o atual está bem)
+  float worst = 0;
+  int n = 0;
+};
+static SfAdvice sfAdvice() {
+  SfAdvice a;
+  const int cur = E().settings().radio.sf;
+  voice::Store& st = E().store();
+  bool any = false;
+  for (int i = 0; i < st.count(); i++) {
+    const voice::Message& m = *st.at(i);
+    if (m.sf != cur || millis() - m.startMs > 30 * 60000UL) continue;
+    auto take = [&](float snr) {
+      if (!any || snr < a.worst) a.worst = snr;
+      any = true;
+      a.n++;
+    };
+    if (m.mine)
+      for (int h = 0; h < m.nHeard; h++) take(m.heardBy[h].snr);
+    else if (m.packets)
+      take(m.snr);
+  }
+  if (a.n >= 2) {
+    const int s = voice::suggestSf(cur, a.worst);
+    if (s != cur) a.sf = s;
+  }
+  return a;
+}
+
 static void drawAir() {
   const vcfg::Config& c = vcfg::get();
   const voice::Settings& s = E().settings();
@@ -756,6 +788,7 @@ static void drawAir() {
   const float aps = E().airPerSecond();
   snprintf(b, sizeof(b), "%d ms", int(aps + 0.5f));
   kpi(14 + 2 * kw, ky, kw, kh, L("No ar por 1 s", "Air per 1 s"), b, L("de voz", "of speech"), C_BLUE);
+  const SfAdvice adv = sfAdvice();
   // tabela por spreading factor (com o codec e a largura atuais)
   const int ty = ky + kh + 7, RH = 15;
   txt(12, ty, "SF", C_FAINT, F_SMALL, textdatum_t::middle_left);
@@ -769,9 +802,10 @@ static void drawAir() {
     r.sf = uint8_t(sf);
     hitAdd(0, y, W, RH, HK_ROW, k, &airSel);
     if (k == airSel) selRow(3, y, W - 8, RH, 6);
-    const bool cur = sf == c.sf;
+    const bool cur = sf == c.sf, sug = sf == adv.sf;
     snprintf(b, sizeof(b), "SF%d", sf);
-    txt(12, y + RH / 2, b, cur ? C_ACCENT : C_TEXT, cur ? F_SMALLB : F_SMALL, textdatum_t::middle_left);
+    if (sug) cv.fillCircle(7, y + RH / 2, 2, C_GOLD);
+    txt(12, y + RH / 2, b, cur ? C_ACCENT : sug ? C_GOLD : C_TEXT, cur || sug ? F_SMALLB : F_SMALL, textdatum_t::middle_left);
     // alcance em espaço livre: +2,5 dB por SF → ×1,33 na distância
     fmtDec(a, sizeof(a), powf(10.0f, 2.5f * k / 20.0f), 1);
     snprintf(b, sizeof(b), "\xC3\x97%s", a);
@@ -802,13 +836,17 @@ static void drawAir() {
     snprintf(b, sizeof(b), L("liberta %s s daqui a %d min", "%s s frees up in %d min"), a, 60 - oldest);
   } else
     snprintf(b, sizeof(b), "%s", oldest < 0 ? L("nada emitido na \xC3\xBAltima hora", "nothing sent in the last hour") : "");
-  txt(cl, cy + 4, L("h\xC3\xA1 1 h", "1 h ago"), C_FAINT, F_SMALL, textdatum_t::middle_left);
-  txt(cl + cw, cy + 4, L("agora", "now"), C_FAINT, F_SMALL, textdatum_t::middle_right);
   if (stt.rxOtherKey) {  // há quem fale com outra senha (ou outro grupo no mesmo canal)
     snprintf(b, sizeof(b), L("outro grupo: %u", "other group: %u"), unsigned(stt.rxOtherKey));
-    txt(W / 2, cy + 4, b, C_ORANGE, F_SMALL, textdatum_t::middle_center);
+    txt(cl, cy + 4, b, C_ORANGE, F_SMALL, textdatum_t::middle_left);
   } else
-    txt(W / 2, cy + 4, b, C_DIM, F_SMALL, textdatum_t::middle_center);
+    txt(cl, cy + 4, b, C_DIM, F_SMALL, textdatum_t::middle_left);
+  if (adv.sf) {
+    char sn[12], sg[48];
+    fmtDec(sn, sizeof(sn), adv.worst, 1);
+    snprintf(sg, sizeof(sg), L("sugerido SF%d \xC2\xB7 pior SNR %s dB", "suggested SF%d \xC2\xB7 worst SNR %s dB"), adv.sf, sn);
+    txt(cl + cw, cy + 4, sg, C_GOLD, F_SMALL, textdatum_t::middle_right);
+  }
   const int by = cy + 11;
   cv.drawFastHLine(cl, by + ch, cw, C_LINE);
   // escala: o minuto mais cheio, ou o que caberia num minuto se o limite se gastasse por igual
@@ -820,8 +858,8 @@ static void drawAir() {
     if (h < 1) h = 1;
     cv.fillRect(x, by + ch - h, bw > 1 ? bw : 1, h, k == oldest && !unl ? C_GOLD : C_BLUE);
   }
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93|ver;OK|usar este SF;mais SF|mais alcance e menos tempo no ar;alcance|relativo, em espa\xC3\xA7o livre;barras|tempo no ar de cada minuto da \xC3\xBAltima hora (dourada: a pr\xC3\xB3xima a sair)",
-             "\xE2\x86\x91\xE2\x86\x93|browse;OK|use this SF;higher SF|more range, less airtime;range|relative, in free space;bars|airtime of each minute of the last hour (gold: the next to leave)"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|ver;OK|usar este SF (o grupo muda junto);mais SF|mais alcance, mais tempo no ar;alcance|relativo, em espa\xC3\xA7o livre;barras|cada minuto da \xC3\xBAltima hora (dourada: a pr\xC3\xB3xima a sair);ponto dourado|SF sugerido pelo pior SNR",
+             "\xE2\x86\x91\xE2\x86\x93|browse;OK|use this SF (the group changes together);higher SF|more range, more airtime;range|relative, in free space;bars|each minute of the last hour (gold: next to leave);gold dot|SF suggested by the worst SNR"));
 }
 
 static void handleAir(const InputEvent& ev) {

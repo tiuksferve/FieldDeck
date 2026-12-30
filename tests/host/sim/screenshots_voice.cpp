@@ -530,7 +530,14 @@ int main() {
   check(!A.realtimeLink(), "SF10 a 1 %: s\xC3\xB3 mensagens");
   ui::tab = ui::T_AIR;
   ui::airSel = 3;
-  shot("tempo-no-ar-lento");
+  {  // as falas da última meia hora a SF10 (pior SNR −4,5 dB): sobra folga, sugere SF9
+    uint8_t keep[voice::MAX_MSGS];
+    for (int i = 0; i < g_sa.count(); i++) keep[i] = g_sa.at(i)->sf, const_cast<voice::Message*>(g_sa.at(i))->sf = 10;
+    const ui::SfAdvice adv = ui::sfAdvice();
+    check(adv.sf == 9 && adv.worst < -4, "SF10 com SNR de -4,5 dB: sugere SF9");
+    shot("tempo-no-ar-lento");
+    for (int i = 0; i < g_sa.count(); i++) const_cast<voice::Message*>(g_sa.at(i))->sf = keep[i];
+  }
   ui::tab = ui::T_TALK;
   g_simMs += 1000;
   talk(A, 40, 150);

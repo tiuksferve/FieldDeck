@@ -638,6 +638,11 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   liberta a seguir; o *Falar* diz quanto ainda dá para falar, a contagem perto
   do limite e quando volta a dar para 30 s; cada fala sua mostra que parte do
   limite gastou.
+- **SF sugerido** (`voice::suggestSf`): o pior SNR da última meia hora no SF
+  atual (falas ouvidas e confirmações das nossas, pelo menos 2) contra o mínimo
+  que cada SF descodifica (−7,5 dB no SF7, −2,5 dB por SF). Com 8 dB de folga
+  sugere o SF mais baixo que os tem; com menos de 3 dB, um mais alto. Só sugere:
+  o grupo muda junto.
 
 | Perfil | Canal | Limite | 1 s de voz a 1200 bit/s, SF7 (gravada) |
 |---|---|---|---|

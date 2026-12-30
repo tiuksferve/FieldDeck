@@ -136,6 +136,17 @@ Em baixo, as barras mostram o tempo no ar de cada minuto da última hora, de
 todas as apps (à direita, agora). A barra dourada é a mais antiga, a próxima a
 sair da janela: o texto diz quanto se liberta e daqui a quanto tempo.
 
+**SF sugerido.** Um ponto dourado marca na tabela o SF que o sinal permite, e
+a linha de baixo diz "sugerido SF9 · pior SNR −4,5 dB". Conta o pior SNR da
+última meia hora no SF atual: o das falas que ouviu e o das confirmações das
+suas (o SNR com que os outros o ouviram). São precisas pelo menos 2 medidas. Se
+o sinal tiver folga (8 dB ou mais acima do mínimo que esse SF descodifica), sugere
+um SF mais baixo, que gasta menos tempo no ar. Se estiver no limite (menos de
+3 dB), sugere um mais alto, com mais alcance. Entre os dois, o SF atual está bem e
+não sugere nada. `OK` nessa linha muda o SF, mas **o grupo todo tem de mudar**:
+combine com os outros antes. O mínimo é −7,5 dB no SF7 e desce 2,5 dB por SF, até
+−20 dB no SF12.
+
 **Onde mais se vê o duty cycle:**
 - no *Falar*, a barra de baixo; e "até N s (tempo no ar)" quando já não dá
   para os 60 s;

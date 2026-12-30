@@ -373,6 +373,15 @@ uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, 
   return ms;
 }
 
+int suggestSf(int cur, float worstSnr) {
+  int best = 12;  // o SF mais baixo com boa folga (o SNR físico não depende do SF)
+  for (int sf = 7; sf <= 12; sf++)
+    if (worstSnr - sfSnrLimit(sf) >= SF_GOOD_MARGIN) { best = sf; break; }
+  if (best < cur) return best;
+  if (worstSnr - sfSnrLimit(cur) < SF_LOW_MARGIN) return best;  // > cur: o de folga 8 dB, ou o 12
+  return cur;
+}
+
 bool realtime(const Radio& r, const Codec& c, bool enc, size_t callLen) {
   // folga de 35 %: escuta antes de falar, nome no 1.º pacote, atrasos do ciclo
   return airPerSecondMs(r, c, enc, callLen) * 1.35f < 1000.0f;
