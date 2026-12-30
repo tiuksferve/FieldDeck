@@ -15,7 +15,7 @@
 // tecla salta). Incluído por kit.h dentro do namespace ui: usa cv, txt, W, H.
 #pragma once
 
-enum BootApp : uint8_t { BOOT_MESHTASTIC, BOOT_MESHCORE, BOOT_MAPPER, BOOT_RADIO };
+enum BootApp : uint8_t { BOOT_MESHTASTIC, BOOT_MESHCORE, BOOT_MAPPER, BOOT_RADIO, BOOT_VOICE };
 
 namespace boot {
 
@@ -365,6 +365,62 @@ static void mapperDraw(float t) {
 }
 
 // ── Rádio: satélite, Yagi e Morse ───────────────────────────────────────────
+// Voz: um micro, a fala em onda que vira pacotes (com cadeado) e voa até ao
+// outro T-Deck, que a devolve em ondas de som.
+static float speechEnv(float x) {  // sílabas: envolvente que se mexe com o tempo
+  const float a = 0.5f + 0.5f * sinf(x * 0.9f);
+  const float b = 0.5f + 0.5f * sinf(x * 2.3f + 1.1f);
+  return a * a * (0.35f + 0.65f * b);
+}
+static void voiceDraw(float t) {
+  for (int y = 150; y < BAND_Y1; y++)  // mesa ao fundo
+    for (int x = 0; x < W; x++) put(x, y, y > 151 ? 0x0A101C : 0x1A2338);
+  // micro (cápsula com grelha, garfo e pé)
+  const int mx = 46, my = 104;
+  rect(mx - 9, my - 22, 18, 30, 0x2A3550);
+  disc(mx, my - 22, 9, 0x2A3550);
+  disc(mx, my + 8, 9, 0x2A3550);
+  for (int k = 0; k < 5; k++) rect(mx - 6, my - 20 + k * 6, 12, 2, mix(0x2A3550, S.accent, 120));
+  const float talk = t > 0.25f ? speechEnv(t * 3.0f + 2.8f) : 0;
+  disc(mx, my - 22, 9, S.accent, int(60 * talk));
+  for (int a = 0; a <= 180; a += 3) {  // garfo em U
+    const float r = a * 3.14159f / 180;
+    disc(mx + 14 * cosf(r), my + 4 + 14 * sinf(r), 1.1f, 0x8090B0);
+  }
+  line(mx, my + 19, mx, 146, 0x8090B0);
+  rect(mx - 12, 146, 24, 4, 0x8090B0);
+  // onda da fala a sair do micro
+  for (int x = 66; x < 150; x++) {
+    const float u = x - 66;
+    const float e = speechEnv((t * 3.0f + 2.8f) - u * 0.035f) * clampf((t - 0.25f) * 2) * (1 - u / 120.0f);
+    const int a = int(26 * e * (0.6f + 0.4f * sinf(u * 0.9f + t * 20)));
+    for (int y = -a; y <= a; y++) blend(x, my - 6 + y, S.accent, 70 + 150 * (a - abs(y)) / (a + 1));
+  }
+  // pacotes cifrados a voar (a cada 0,6 s), com um arco por cima da mesa
+  for (int k = 0; k < 4; k++) {
+    const float f = fmodf((t - 0.6f) / 1.6f - k * 0.25f, 1.0f);
+    if (t < 0.6f + k * 0.4f || f < 0) continue;
+    const float px = 150 + f * 110, py = my - 6 - 16 * sinf(f * 3.14159f);
+    const int al = int(240 * sinf(f * 3.14159f) + 16);
+    rect(int(px) - 5, int(py) - 3, 10, 8, S.accent, al);
+    rect(int(px) - 3, int(py) - 7, 6, 4, S.accent, al / 2);  // asa do cadeado
+    rect(int(px) - 1, int(py) - 1, 2, 3, 0x0A101C, al);
+  }
+  // o outro T-Deck: ecrã, teclado e ondas a sair do altifalante
+  const int dx = 270, dy = 92;
+  rect(dx - 22, dy - 18, 44, 56, 0x2A3550);
+  rect(dx - 18, dy - 14, 36, 24, 0x101828);
+  for (int k = 0; k < 6; k++) rect(dx - 15 + k * 5, dy + 2 - int(8 * speechEnv(t * 3.0f - 0.2f + k * 0.3f)), 3,
+                                    1 + int(8 * speechEnv(t * 3.0f - 0.2f + k * 0.3f)), S.accent);
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 6; c++) rect(dx - 17 + c * 6, dy + 16 + r * 6, 4, 4, 0x3A4766);
+  if (t > 1.6f)
+    for (int k = 0; k < 3; k++) {
+      const float w = fmodf(t * 0.9f + k / 3.0f, 1.0f);
+      ring(dx, dy, 30 + w * 26, S.accent, int((1 - w) * 110));
+    }
+}
+
 static constexpr int HORIZON = 172, YAGI_X = 160, YAGI_Y = 162;
 
 static void radioDraw(float t) {
@@ -445,6 +501,7 @@ static void render(float t) {
     case BOOT_MESHCORE: meshcoreDraw(t); break;
     case BOOT_MAPPER: mapperDraw(t); break;
     case BOOT_RADIO: radioDraw(t); break;
+    case BOOT_VOICE: voiceDraw(t); break;
   }
   // FieldDeck: os pixels voam até ao lugar e fundem-se no texto nítido
   const float melt = clampf((t - 1.45f) / 0.45f);
@@ -502,6 +559,11 @@ static void start(BootApp app, const char* version) {
       S.label = "R\xC3\xA1" "dio";
       S.accent = 0xB89CFF;  // lilás
       S.libs = "SGP4 \xC2\xB7 CelesTrak \xC2\xB7 REP \xC2\xB7 HamQSL \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
+      break;
+    case BOOT_VOICE:
+      S.label = "Voz";
+      S.accent = 0xFF7AA2;  // rosa
+      S.libs = "Codec2 \xC2\xB7 RadioLib \xC2\xB7 AES-256-CCM \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
   }
   snprintf(S.ver, sizeof(S.ver), "%s", version);

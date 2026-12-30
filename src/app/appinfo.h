@@ -8,6 +8,7 @@
 //   FieldDeck MeshCore     NVS "fd-meshcore"     SD /fielddeck/meshcore/
 //   FieldDeck Cobertura    NVS "fd-mapper"       SD /fielddeck/mapper/
 //   FieldDeck Rádio        NVS "fd-radio"        SD /fielddeck/radio/
+//   FieldDeck Voz          NVS "fd-voice"        SD /fielddeck/voz/
 //
 // A Cobertura lê (sem alterar) as definições das outras duas: rádio, canais e
 // identidade MeshCore são os mesmos (MD_MT_NVS_NS e MD_MC_NVS_NS).
@@ -16,7 +17,13 @@
 // Uma build pode mudar estes valores com -DMD_NVS_NS=... e -DMD_SD_DIR=...
 #pragma once
 
-#if defined(MD_RADIO)
+#if defined(MD_VOICE)
+#define MD_PROTOCOL "Voz"
+#define MD_APP_DIR "/voz"
+#ifndef MD_NVS_NS
+#define MD_NVS_NS "fd-voice"
+#endif
+#elif defined(MD_RADIO)
 #define MD_PROTOCOL "R\xC3\xA1" "dio"
 #define MD_APP_DIR "/radio"
 #ifndef MD_NVS_NS

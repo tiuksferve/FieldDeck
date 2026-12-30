@@ -16,4 +16,9 @@ bool next(InputEvent& ev);  // um evento de cada vez
 uint32_t lastActivityMs();
 void noteActivity();  // o ecrã tátil também conta (não apagar o ecrã)
 void keyboardLight(bool on);  // luz do teclado (comando 0x01 do ESP32-C3)
+// Carregar para falar (FieldDeck Voz): o trackball carregado não trava o ecrã
+// e, se ficou carregado mais de HOLD_MS, o largar não é um clique.
+void setHoldToTalk(bool on);
+bool clickDown();             // o trackball está carregado agora (com debounce)
+uint32_t clickDownMs();       // há quanto tempo (0 = não está)
 }  // namespace input

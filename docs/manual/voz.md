@@ -1,0 +1,155 @@
+# FieldDeck Voz (protótipo)
+
+[← Manual](README.md)
+
+## O que é
+
+Mensagens de voz entre T-Decks, pelo rádio LoRa. Segura-se o trackball,
+fala-se para o microfone do T-Deck e larga-se. A voz é comprimida com o
+**Codec2** (700 a 3200 bit/s) e, ao largar, segue em pacotes LoRa **cifrados**.
+Toca no altifalante dos outros T-Decks do grupo e fica guardada numa lista,
+para ouvir outra vez. Também há um modo **em direto**, como num walkie-talkie.
+
+> É um **protótipo**: corre no simulador e nos testes do PC, com o Codec2
+> verdadeiro, mas ainda não foi experimentado no T-Deck. O microfone, o volume
+> e o ganho podem precisar de acerto.
+
+## Como funciona
+
+- **Ao falar**, o microfone grava a 16 kHz. O T-Deck converte o som para 8 kHz
+  e comprime-o com o Codec2. Nada sai enquanto fala.
+- **Ao largar**, a fala sai em pacotes cheios (até 255 bytes, ~1,5 s de voz
+  cada). Entre pacotes há uma **pausa** pelo menos tão longa como o pacote, e
+  antes de cada um o T-Deck **escuta o canal**: se outro nó estiver a emitir,
+  espera que acabe (até 4 s). Assim os pacotes da rede Meshtastic e de outros
+  nós continuam a passar.
+- **Uma fala de 5 s** ocupa só ~0,7 s no ar a SF7 (4 pacotes), e sai toda em
+  ~1,6 s com as pausas. Os outros ouvem-na quando chega toda.
+- **Em direto** (*Configuração › Envio*): um pacote a cada ~1 s de voz,
+  enquanto fala; os outros começam a ouvir passado ~1,5 s. Só dá em canais
+  rápidos (SF7–SF9 com 250 kHz) e ocupa o canal sem pausas enquanto fala. Num
+  canal lento, a fala vai gravada na mesma.
+- **Pacotes perdidos** ficam em silêncio; o resto ouve-se. Na lista aparece a
+  percentagem perdida.
+- **Meio-duplex**: enquanto alguém fala, os outros esperam (o botão diz *Canal
+  ocupado*).
+
+## Primeiros passos
+
+1. Em **Configuração › Identidade**, escreva o **nome** que os outros vão ver.
+2. Em **Configuração › Cifra**, escolha a **senha do grupo**: *Gerar senha
+   nova* cria uma forte (quatro grupos de quatro letras). Dite-a aos outros e
+   confirme que todos veem a mesma **impressão da chave** (ex.: `3FA1 C2D0`).
+3. Todos no grupo têm de usar o **mesmo perfil, SF, largura e codec**.
+4. No separador **Falar**, segure o trackball e fale. Ou carregue em `Espaço`
+   para começar e outra vez para acabar.
+
+Os algarismos `1` a `4` mudam de separador fora dos campos de texto.
+
+## Separadores
+
+### 1. Falar
+O botão grande no meio. Segure o **trackball** (ou o botão no ecrã tátil) para
+falar e largue para enviar. Enquanto grava, o ecrã diz quanto tempo no ar a
+fala vai ocupar e em quantos pacotes. A enviar, o botão conta os pacotes
+(`2/3`). As barras dos lados mostram o nível do microfone (vermelho) ou da voz
+que chega (azul). Por cima vêm a frequência, o SF, o codec
+e o cadeado com a impressão da chave. Em baixo, o **tempo no ar da última
+hora** e quanto ainda pode falar.
+
+| Cor | Estado |
+|---|---|
+| verde | pronto para falar |
+| vermelho | a gravar (ou a emitir, em direto) |
+| laranja | a enviar, depois de largar |
+| azul | a ouvir alguém |
+| cinzento | não dá para falar agora (o motivo aparece por baixo) |
+
+Cada fala dura até **60 s**. Se o tempo no ar da hora acabar, a fala pára
+sozinha e segue o que já disse.
+
+### 2. Mensagens
+As últimas 24 falas, suas e dos outros: quem, quanto durou, sinal (dBm e SNR) e
+o que se perdeu. Um ponto dourado marca as que ainda não ouviu. `OK` ouve ou
+pára, `Del` duas vezes apaga e `R` volta ao Falar para responder.
+
+### 3. Tempo no ar
+Quanto tempo no ar gastou na última hora, quanto ainda pode falar e quanto
+ocupa cada segundo de voz. A tabela compara os SF 7 a 12 com o codec atual:
+alcance relativo (em espaço livre), percentagem do tempo no ar, minutos de voz
+por hora e se dá para falar em direto. `OK` passa a usar o SF escolhido.
+
+### 4. Configuração
+Nome e indicativo, perfil do canal, SF, codec, potência, envio (gravada ou em
+direto), cifra e senha, volume,
+ganho do microfone, bip no fim de cada fala, tocar logo o que chega, guardar no
+cartão, idioma, tema, fuso e ecrã.
+
+## Que frequência? E o duty cycle?
+
+| Perfil | Frequência | Regras | Cifra |
+|---|---|---|---|
+| Europa 869,525 MHz · 10 % | 869,4–869,65 MHz, 250 kHz | 10 % por hora (360 s), até 500 mW | sim |
+| Europa 868,3 MHz · 1 % | 868,0–868,6 MHz, 250 kHz | 1 % por hora (36 s), até 25 mW | sim |
+| Radioamador 70 cm | 433,650 MHz, 125 kHz (ajustável) | sem duty cycle; indicativo em cada pacote | **não** (proibido em radioamador) |
+| Personalizado | à escolha | o limite europeu da frequência | sim |
+
+Com **1200 bit/s a SF7 e 250 kHz**, 1 s de voz ocupa ~0,13 s no ar. Com 10 %
+por hora dá para **~47 minutos de voz por hora**. Com 700 bit/s (700C) chega a
+~76 minutos, com menos qualidade. A SF11 (o alcance do LongFast), 1 s de voz
+ocupa ~1,4 s no ar: ~4 minutos de voz por hora.
+
+| Fala de 5 s, 1200 bit/s, 250 kHz | SF7 | SF9 | SF11 | SF12 |
+|---|---|---|---|---|
+| Gravada (4 pacotes) | 0,7 s | 2,2 s | 7,1 s | 15,6 s |
+| Em direto (5 pacotes) | 0,7 s | 2,3 s | 7,7 s | 16,6 s |
+| Gravada, codec 700C (2 pacotes) | 0,4 s | 1,2 s | 4,2 s | 9,0 s |
+
+A gravada gasta um pouco menos (menos pacotes, por isso menos cabeçalhos e
+preâmbulos). A grande diferença é deixar o canal livre entre pacotes.
+
+O perfil de 869,525 MHz partilha a banda com a rede Meshtastic europeia. A voz
+usa outro SF e outra palavra de sincronismo, por isso os nós da rede não a
+descodificam, mas ocupa o canal enquanto emite. Por isso o envio gravado é o
+de defeito: escuta antes de cada pacote e deixa pausas. Mesmo assim, fale pouco.
+O perfil de 868,3 MHz fica fora da rede, mas tem só 36 s por hora.
+
+O perfil de radioamador precisa de licença e de um **T-Deck de 433 MHz** (o de
+868 MHz tem a antena e o filtro afinados para 868). Escolha a frequência pelo
+plano de bandas IARU da Região 1.
+
+## A voz vai cifrada?
+
+Sim, nos perfis europeus. Cada pacote vai em **AES-256-CCM**, com 4 bytes de
+autenticação. A chave sai da senha do grupo (PBKDF2-HMAC-SHA256, 4096 voltas)
+e nunca vai pelo ar. Quem não tem a senha não ouve nada, e um pacote alterado
+ou forjado é deitado fora. O nome de quem fala também vai cifrado. Em claro vão
+só o id do T-Deck, o número da fala e a posição no fluxo (precisos para juntar
+os pacotes).
+
+Use uma senha forte: *Gerar senha nova* dá 80 bits. Uma palavra curta adivinha-se
+depressa a partir de um pacote gravado.
+
+Em radioamador a cifra fica desligada e cada pacote leva o indicativo, como a
+lei pede.
+
+## O que fica guardado
+
+**Cartão** (`/fielddeck/voz/`): cada fala num ficheiro `.c2`
+(`AAAAMMDD-HHMMSS-nome.c2`), no formato do Codec2. Ouve-se no PC com
+`c2dec 1200 fala.c2 - | aplay -f S16_LE -r 8000`.
+
+**Memória** do T-Deck: as definições, incluindo a senha (nunca no cartão).
+
+## Problemas
+
+- **"O microfone não responde"**: o ES7210 não respondeu no I2C (0x40). Dá
+  para ouvir, não para falar.
+- **"Defina a senha do grupo"**: sem senha não se emite (a não ser em
+  radioamador).
+- **"Sem tempo no ar"**: o duty cycle da hora acabou; o aviso diz quando volta.
+  Passe para um SF mais baixo ou para o codec 700C para gastar menos.
+- **Não se ouvem**: confirme a impressão da chave e que todos usam o mesmo
+  perfil, SF, largura e codec. *Tempo no ar* mostra, em laranja, quantos
+  pacotes chegaram de **outro grupo** (outra senha).
+- Consola série (115200): `info`, `beep`, `reboot`, `launcher`.

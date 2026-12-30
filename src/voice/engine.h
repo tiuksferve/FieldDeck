@@ -1,0 +1,176 @@
+// engine.h — o motor do FieldDeck Voz (portátil: corre no T-Deck e nos testes).
+//
+// Falar: talkStart() → talkFrame() a cada trama do codificador → talkStop().
+// Dois modos de envio:
+//  · gravada (por defeito): nada sai enquanto se fala. Ao largar, a fala vai em
+//    pacotes cheios (até 255 bytes), com uma pausa entre eles para os outros
+//    nós do canal emitirem, e a escutar o canal antes de cada um.
+//  · em direto: um pacote a cada ~1 s de voz, enquanto se fala (só se o canal
+//    der para tempo real; senão, vai gravada).
+// Sempre dentro do duty cycle da última hora.
+// Receber: onPacket() encaixa as tramas na mensagem do emissor; a reprodução
+// (pull()) começa logo, com uma pequena reserva, se a fala vem em direto, ou
+// quando chega toda, se vem gravada.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include "voice/vproto.h"
+
+namespace voice {
+
+constexpr int MAX_MSGS = 24;
+constexpr int MAX_SECONDS = 60;
+constexpr size_t SLOT_BYTES = 24000;        // 60 s no modo 3200 (8 B a cada 20 ms)
+constexpr size_t SLOT_MAP = 3000 / 8;       // um bit por trama (máx. 3000 tramas)
+constexpr size_t POOL_BYTES = MAX_MSGS * (SLOT_BYTES + SLOT_MAP);
+// Fala gravada: pausa entre pacotes (≥ o tempo do pacote) e espera máxima pelo canal livre.
+constexpr uint32_t REC_GAP_MIN_MS = 250, REC_GAP_MAX_MS = 2500, REC_WAIT_MS = 4000;
+
+struct Message {
+  uint32_t id = 0;  // local, cresce
+  uint32_t sender = 0, stream = 0;
+  char name[NAME_BYTES + 1] = "";
+  char call[CALL_MAX + 1] = "";
+  bool mine = false, enc = false, done = false, heard = false;
+  uint8_t mode = MODE_1200;
+  uint32_t epoch = 0;          // hora UTC do início (0 = sem hora)
+  uint32_t startMs = 0, lastMs = 0;
+  uint16_t frames = 0;         // tramas até à última recebida (inclui perdidas)
+  uint16_t got = 0;            // tramas que chegaram
+  uint16_t packets = 0;
+  int16_t rssi = 0;
+  float snr = 0;
+  uint32_t airMs = 0;          // tempo no ar (as nossas)
+  bool rec = false;            // gravada: enviada (ou a chegar) depois de acabar de falar
+  uint8_t* data = nullptr;     // tramas no formato do codec2 (bytes() cada)
+  uint8_t* have = nullptr;     // um bit por trama
+  uint16_t cap = 0;            // tramas que cabem
+  bool has(int i) const { return i >= 0 && i < cap && (have[i >> 3] >> (i & 7)) & 1; }
+  uint32_t durationMs() const;
+  float lossPct() const { return frames ? 100.0f * (frames - got) / frames : 0; }
+};
+
+class Store {
+ public:
+  void begin(uint8_t* pool);  // POOL_BYTES
+  Message* create(uint8_t mode, uint32_t keepId = 0);  // a mais antiga sai (menos keepId)
+  int count() const { return n_; }
+  Message* at(int i);  // 0 = a mais recente
+  const Message* at(int i) const;
+  Message* byId(uint32_t id);
+  Message* find(uint32_t sender, uint32_t stream);
+  void remove(uint32_t id);
+  uint32_t version() const { return ver_; }
+  void touch() { ver_++; }
+
+ private:
+  Message msg_[MAX_MSGS];
+  int order_[MAX_MSGS] = {};  // order_[0] = índice da mais recente
+  int n_ = 0;
+  uint32_t nextId_ = 1, ver_ = 1;
+  uint8_t* pool_ = nullptr;
+};
+
+struct Settings {
+  Radio radio;
+  uint8_t mode = MODE_1200;
+  bool enc = true;
+  Key key;
+  char name[NAME_BYTES + 1] = "";
+  char call[CALL_MAX + 1] = "";
+  bool ham = false;        // radioamador: sem cifra e com o indicativo em cada pacote
+  float dutyPct = 10;      // limite por hora (100 = sem limite)
+  bool autoPlay = true;
+  bool live = false;       // em direto (se o canal der); senão, gravada
+};
+
+struct Hooks {
+  bool (*send)(const uint8_t* buf, size_t len) = nullptr;  // bloqueia até sair
+  bool (*channelBusy)() = nullptr;
+  uint32_t (*nowMs)() = nullptr;
+  uint32_t (*epoch)() = nullptr;
+  void (*finished)(const Message& m) = nullptr;  // mensagem completa (gravar no cartão)
+};
+
+enum TalkBlock : uint8_t { TB_OK, TB_NO_CALL, TB_NO_KEY, TB_DUTY, TB_BUSY_RX, TB_TALKING };
+enum Pull : uint8_t { PULL_FRAME, PULL_GAP, PULL_WAIT, PULL_END };
+
+struct Stats {
+  uint32_t txPackets = 0, rxPackets = 0, rxOtherKey = 0, rxAuth = 0, rxBad = 0, rxClear = 0;
+};
+
+class Engine {
+ public:
+  void begin(const Hooks& h, Store* store, uint32_t selfId);
+  void configure(const Settings& s);
+  const Settings& settings() const { return s_; }
+  const Codec& codec() const { return *codec_; }
+  uint32_t selfId() const { return self_; }
+
+  // ── falar ──
+  TalkBlock canTalk(uint32_t* waitMs = nullptr) const;
+  bool talkStart();
+  void talkFrame(const uint8_t* frame);  // codec().bytes() bytes
+  void talkStop();
+  bool talking() const { return talking_; }
+  bool sending() const { return tx_ != 0; }  // a falar ou ainda a mandar o resto
+  bool autoStopped() const { return autoStop_; }  // a última fala parou no limite
+  const Message* txMessage() const;
+  uint16_t txSentFrames() const { return sent_; }
+  int txPlanned() const { return txPlan_; }  // pacotes da fala gravada a sair
+  int txSent() const { return txPkt_; }
+  bool liveTx() const;  // a fala sai enquanto se fala
+  // Tempo no ar de uma fala com `frames` tramas, no modo atual (e quantos pacotes).
+  uint32_t airForFrames(int frames, int* packets = nullptr) const;
+  float talkSecondsLeft() const;  // quanto ainda se pode falar nesta hora
+
+  // ── receber ──
+  void onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi);
+  const Message* rxActive() const;  // a chegar agora (a mais recente)
+
+  void service();
+
+  // ── ouvir ──
+  bool play(uint32_t id);
+  void stopPlay();
+  uint32_t playingId() const { return playId_; }
+  uint16_t playFrame() const { return playAt_; }
+  Pull pull(uint8_t* frame);
+
+  // ── estado ──
+  uint32_t airLastHourMs() const;
+  uint32_t airLimitMs() const;
+  bool realtimeLink() const;
+  int framesPerPacket(bool withName) const;
+  float airPerSecond() const;  // ms no ar por segundo de voz, no modo atual
+  const Stats& stats() const { return st_; }
+  Store& store() { return *store_; }
+
+ private:
+  Hooks h_;
+  Store* store_ = nullptr;
+  Settings s_;
+  const Codec* codec_ = nullptr;
+  uint32_t self_ = 0, nextStream_ = 0;
+  Airtime air_;
+  Stats st_;
+  // falar
+  bool talking_ = false, autoStop_ = false;
+  uint32_t tx_ = 0;            // mensagem a sair
+  uint16_t sent_ = 0, maxFrames_ = 0, txPkt_ = 0;
+  int txPlan_ = 0;
+  bool txLive_ = false;        // esta fala sai em direto
+  uint32_t busySince_ = 0, nextAt_ = 0, rnd_ = 1;
+  // ouvir
+  uint32_t playId_ = 0;
+  uint16_t playAt_ = 0;
+  bool primed_ = false;
+  uint32_t now() const { return h_.nowMs ? h_.nowMs() : 0; }
+  void sendNext();
+  void finish(Message& m);
+  uint32_t stallMs(const Message& m) const;
+  bool channelBusy() const;
+};
+
+}  // namespace voice

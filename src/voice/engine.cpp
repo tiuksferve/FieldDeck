@@ -1,0 +1,454 @@
+#include "voice/engine.h"
+
+#include <stdio.h>
+#include <string.h>
+
+namespace voice {
+
+// ── mensagens ───────────────────────────────────────────────────────────────
+uint32_t Message::durationMs() const {
+  const Codec* c = codecById(mode);
+  return c ? uint32_t(frames) * c->ms : 0;
+}
+
+void Store::begin(uint8_t* pool) {
+  pool_ = pool;
+  n_ = 0;
+  for (int i = 0; i < MAX_MSGS; i++) {
+    msg_[i] = Message();
+    msg_[i].data = pool + size_t(i) * (SLOT_BYTES + SLOT_MAP);
+    msg_[i].have = msg_[i].data + SLOT_BYTES;
+  }
+  ver_++;
+}
+
+Message* Store::create(uint8_t mode, uint32_t keepId) {
+  const Codec* c = codecById(mode);
+  if (!c || !pool_) return nullptr;
+  int slot = -1;
+  if (n_ < MAX_MSGS) {
+    // um lugar livre: o primeiro que não está na ordem
+    for (int i = 0; i < MAX_MSGS && slot < 0; i++) {
+      bool used = false;
+      for (int k = 0; k < n_; k++) used |= order_[k] == i;
+      if (!used) slot = i;
+    }
+    for (int k = n_; k > 0; k--) order_[k] = order_[k - 1];
+    n_++;
+  } else {
+    // cheia: sai a mais antiga (que não seja a que está a tocar)
+    int k = n_ - 1;
+    if (msg_[order_[k]].id == keepId && k > 0) k--;
+    slot = order_[k];
+    for (; k > 0; k--) order_[k] = order_[k - 1];
+  }
+  order_[0] = slot;
+  Message& m = msg_[slot];
+  uint8_t* data = m.data;
+  uint8_t* have = m.have;
+  m = Message();
+  m.data = data;
+  m.have = have;
+  m.id = nextId_++;
+  m.mode = mode;
+  uint32_t capF = uint32_t(SLOT_BYTES / c->bytes());
+  const uint32_t secF = uint32_t(MAX_SECONDS) * 1000 / c->ms;
+  if (capF > secF) capF = secF;
+  m.cap = uint16_t(capF);
+  memset(m.have, 0, SLOT_MAP);
+  ver_++;
+  return &m;
+}
+
+Message* Store::at(int i) { return i >= 0 && i < n_ ? &msg_[order_[i]] : nullptr; }
+const Message* Store::at(int i) const { return i >= 0 && i < n_ ? &msg_[order_[i]] : nullptr; }
+
+Message* Store::byId(uint32_t id) {
+  for (int k = 0; k < n_; k++)
+    if (msg_[order_[k]].id == id) return &msg_[order_[k]];
+  return nullptr;
+}
+
+Message* Store::find(uint32_t sender, uint32_t stream) {
+  for (int k = 0; k < n_; k++) {
+    Message& m = msg_[order_[k]];
+    if (!m.mine && m.sender == sender && m.stream == stream) return &m;
+  }
+  return nullptr;
+}
+
+void Store::remove(uint32_t id) {
+  for (int k = 0; k < n_; k++)
+    if (msg_[order_[k]].id == id) {
+      for (int j = k; j < n_ - 1; j++) order_[j] = order_[j + 1];
+      n_--;
+      ver_++;
+      return;
+    }
+}
+
+// ── motor ───────────────────────────────────────────────────────────────────
+void Engine::begin(const Hooks& h, Store* store, uint32_t selfId) {
+  h_ = h;
+  store_ = store;
+  self_ = selfId;
+  // o fluxo começa num valor ao acaso a cada arranque (o nonce nunca se repete)
+  nextStream_ = selfId * 2654435761u ^ (h_.nowMs ? h_.nowMs() : 0);
+  rnd_ = selfId | 1;
+  codec_ = codecById(s_.mode);
+}
+
+void Engine::configure(const Settings& s) {
+  s_ = s;
+  if (s_.ham) s_.enc = false;  // radioamador: sem cifra
+  codec_ = codecById(s_.mode);
+  if (!codec_) {
+    s_.mode = MODE_1200;
+    codec_ = codecById(MODE_1200);
+  }
+}
+
+static size_t callLenOf(const Settings& s) { return s.enc ? 0 : strlen(s.call); }
+
+bool Engine::liveTx() const { return s_.live && realtimeLink(); }
+
+int Engine::framesPerPacket(bool withName) const {
+  const bool live = tx_ ? txLive_ : liveTx();
+  return voice::framesPerPacket(*codec_, s_.enc, withName, callLenOf(s_), !live);
+}
+
+float Engine::airPerSecond() const { return airPerSecondMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !liveTx()); }
+
+uint32_t Engine::airForFrames(int frames, int* packets) const {
+  const bool live = tx_ ? txLive_ : liveTx();
+  return messageAirMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !live, frames, packets);
+}
+
+bool Engine::realtimeLink() const { return realtime(s_.radio, *codec_, s_.enc, callLenOf(s_)); }
+
+uint32_t Engine::airLimitMs() const { return s_.dutyPct >= 100 ? UINT32_MAX : uint32_t(s_.dutyPct * 36000.0f); }
+uint32_t Engine::airLastHourMs() const { return air_.lastHourMs(now()); }
+
+float Engine::talkSecondsLeft() const {
+  const uint32_t lim = airLimitMs();
+  if (lim == UINT32_MAX) return MAX_SECONDS;
+  const uint32_t used = airLastHourMs();
+  if (used >= lim) return 0;
+  return (lim - used) / airPerSecond();
+}
+
+const Message* Engine::txMessage() const { return tx_ ? store_->byId(tx_) : nullptr; }
+
+const Message* Engine::rxActive() const {
+  for (int i = 0; i < store_->count(); i++) {
+    const Message* m = store_->at(i);
+    if (!m->mine && !m->done) return m;
+  }
+  return nullptr;
+}
+
+TalkBlock Engine::canTalk(uint32_t* waitMs) const {
+  if (waitMs) *waitMs = 0;
+  if (talking_ || tx_) return TB_TALKING;
+  if (s_.ham && !s_.call[0]) return TB_NO_CALL;
+  if (s_.enc && !s_.key.set) return TB_NO_KEY;
+  // outra fala a chegar (gravada: até acabar; tem pausas entre os pacotes)
+  if (const Message* r = rxActive(); r && (now() - r->lastMs < 2500 || r->rec)) return TB_BUSY_RX;
+  const uint32_t lim = airLimitMs();
+  if (lim != UINT32_MAX) {
+    // pelo menos 2 s de voz
+    const uint32_t need = airForFrames(2000 / codec_->ms);
+    const uint32_t w = air_.waitForMs(now(), lim, need);
+    if (w) {
+      if (waitMs) *waitMs = w;
+      return TB_DUTY;
+    }
+  }
+  return TB_OK;
+}
+
+bool Engine::talkStart() {
+  if (canTalk() != TB_OK) return false;
+  Message* m = store_->create(s_.mode, playId_);
+  if (!m) return false;
+  stopPlay();
+  m->mine = true;
+  m->enc = s_.enc;
+  m->sender = self_;
+  m->stream = ++nextStream_;
+  snprintf(m->name, sizeof(m->name), "%s", s_.name);
+  snprintf(m->call, sizeof(m->call), "%s", s_.call);
+  m->epoch = h_.epoch ? h_.epoch() : 0;
+  m->startMs = m->lastMs = now();
+  m->rec = !liveTx();
+  txLive_ = liveTx();
+  tx_ = m->id;
+  sent_ = 0;
+  txPkt_ = 0;
+  txPlan_ = 0;
+  nextAt_ = 0;
+  talking_ = true;
+  autoStop_ = false;
+  // até onde chega o tempo no ar que falta (contado pacote a pacote, com 5 % de margem)
+  uint32_t maxF = m->cap;
+  const uint32_t lim = airLimitMs();
+  if (lim != UINT32_MAX) {
+    const uint32_t used = airLastHourMs();
+    const uint32_t room = used < lim ? uint32_t((lim - used) * 0.95f) : 0;
+    uint32_t lo = 0, hi = maxF;  // maior n.º de tramas que cabe em `room`
+    while (lo < hi) {
+      const uint32_t mid = (lo + hi + 1) / 2;
+      if (airForFrames(int(mid)) <= room) lo = mid;
+      else hi = mid - 1;
+    }
+    maxF = lo;
+  }
+  maxFrames_ = uint16_t(maxF);
+  return true;
+}
+
+void Engine::talkFrame(const uint8_t* frame) {
+  if (!talking_) return;
+  Message* m = store_->byId(tx_);
+  if (!m) {
+    talking_ = false;
+    tx_ = 0;
+    return;
+  }
+  if (m->frames >= maxFrames_) {
+    autoStop_ = true;
+    talkStop();
+    return;
+  }
+  const int i = m->frames;
+  memcpy(m->data + size_t(i) * codec_->bytes(), frame, codec_->bytes());
+  m->have[i >> 3] |= uint8_t(1 << (i & 7));
+  m->frames++;
+  m->got++;
+  m->lastMs = now();
+}
+
+void Engine::talkStop() {
+  if (!talking_) return;
+  talking_ = false;
+  Message* m = store_->byId(tx_);
+  // um toque sem voz (< 0,2 s): não manda nada
+  if (m && m->frames * codec_->ms < 200 && sent_ == 0) {
+    store_->remove(tx_);
+    tx_ = 0;
+  } else if (m && !txLive_) {
+    airForFrames(m->frames, &txPlan_);  // quantos pacotes vão sair
+    m->lastMs = now();
+  }
+  store_->touch();
+}
+
+uint32_t Engine::stallMs(const Message& m) const {
+  // sem pacotes há 2 pacotes cheios e meio (mais 1,5 s): a fala acabou (o último perdeu-se).
+  // Gravada: entre pacotes há a pausa e a espera pelo canal livre (até REC_WAIT_MS).
+  const uint32_t pkt = airtimeMs(s_.radio, MAX_PACKET);
+  if (m.rec) return pkt * 4 + REC_WAIT_MS + 2000;
+  return pkt * 5 / 2 + (realtimeLink() ? 2000 : 1500);
+}
+
+bool Engine::channelBusy() const {
+  if (h_.channelBusy && h_.channelBusy()) return true;
+  // gravada: também cede a vez a outra fala que esteja a chegar (meio-duplex)
+  if (!txLive_)
+    if (const Message* r = rxActive(); r && now() - r->lastMs < 1500) return true;
+  return false;
+}
+
+void Engine::sendNext() {
+  Message* m = store_->byId(tx_);
+  if (!m) {
+    tx_ = 0;
+    return;
+  }
+  const bool withName = txPkt_ % 4 == 0;  // o nome no 1.º e a cada 4 pacotes
+  const int fpp = framesPerPacket(withName);
+  const int avail = m->frames - sent_;
+  // gravada: nada sai enquanto se fala
+  if (talking_ && !txLive_) return;
+  // a falar, guarda sempre uma trama: o último pacote (o do largar) nunca vai vazio
+  if (talking_ && avail <= fpp) return;
+  // gravada: a pausa entre pacotes (o canal fica livre para os outros)
+  if (!txLive_ && nextAt_ && int32_t(now() - nextAt_) < 0) return;
+  if (!talking_ && avail <= 0 && txPkt_ > 0) {
+    // tudo enviado
+    tx_ = 0;
+    finish(*m);
+    return;
+  }
+  if (!talking_ && avail <= 0) {  // nada para mandar
+    tx_ = 0;
+    store_->remove(m->id);
+    return;
+  }
+  // escuta antes de falar: espera pelo canal livre (em direto até 0,8 s; gravada,
+  // sem pressa, até REC_WAIT_MS: um pacote LongFast demora ~1,5 s)
+  if (channelBusy()) {
+    if (!busySince_) busySince_ = now() ? now() : 1;
+    if (now() - busySince_ < (txLive_ ? 800u : REC_WAIT_MS)) return;
+  }
+  busySince_ = 0;
+  const int n = avail < fpp ? avail : fpp;
+  Packet p;
+  p.enc = s_.enc;
+  p.mode = s_.mode;
+  p.sender = self_;
+  p.stream = m->stream;
+  p.first = sent_;
+  p.nFrames = uint8_t(n);
+  p.last = !talking_ && sent_ + n >= m->frames;
+  p.rec = !txLive_;
+  p.hasName = withName && s_.name[0];
+  if (p.hasName) snprintf(p.name, sizeof(p.name), "%s", s_.name);
+  if (!p.enc) snprintf(p.call, sizeof(p.call), "%s", s_.call);
+  uint8_t buf[MAX_PACKET];
+  const size_t len = buildPacket(p, m->data + size_t(sent_) * codec_->bytes(), &s_.key, buf, sizeof(buf));
+  if (!len) {  // não devia acontecer: desiste desta fala
+    tx_ = 0;
+    talking_ = false;
+    return;
+  }
+  const uint32_t at = airtimeMs(s_.radio, len);
+  if (h_.send) h_.send(buf, len);
+  air_.add(now(), at);
+  m->airMs += at;
+  m->packets++;
+  st_.txPackets++;
+  txPkt_++;
+  sent_ = uint16_t(sent_ + n);
+  if (!txLive_) {
+    // pausa: pelo menos o tempo do pacote (o canal fica ≤ 50 % ocupado), mais um
+    // bocado ao acaso para não sincronizar com outro emissor
+    rnd_ = rnd_ * 1103515245u + 12345u;
+    uint32_t gap = at < REC_GAP_MIN_MS ? REC_GAP_MIN_MS : at;
+    if (gap > REC_GAP_MAX_MS) gap = REC_GAP_MAX_MS;
+    nextAt_ = now() + gap + (rnd_ >> 16) % 200;
+    if (!nextAt_) nextAt_ = 1;
+  }
+  if (p.last) {
+    tx_ = 0;
+    finish(*m);
+  }
+}
+
+void Engine::finish(Message& m) {
+  m.done = true;
+  store_->touch();
+  if (h_.finished) h_.finished(m);
+}
+
+void Engine::service() {
+  if (tx_) sendNext();
+  // receções paradas: acabou (o último pacote perdeu-se)
+  const uint32_t t = now();
+  for (int i = 0; i < store_->count(); i++) {
+    Message* m = store_->at(i);
+    if (!m->mine && !m->done && t - m->lastMs > stallMs(*m)) {
+      finish(*m);
+      if (s_.autoPlay && !playId_ && !talking_ && !tx_ && (m->rec || !realtimeLink())) play(m->id);
+    }
+  }
+}
+
+void Engine::onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
+  Packet p;
+  static uint8_t frames[MAX_PACKET * 8];
+  const ParseResult r = parsePacket(buf, len, s_.key.set ? &s_.key : nullptr, p, frames, sizeof(frames));
+  if (r == PR_NOT_VOICE) return;
+  if (r == PR_OTHER_KEY || r == PR_NO_KEY) { st_.rxOtherKey++; return; }
+  if (r == PR_AUTH) { st_.rxAuth++; return; }
+  if (r != PR_OK) { st_.rxBad++; return; }
+  if (p.sender == self_) return;
+  st_.rxPackets++;
+  if (!p.enc) st_.rxClear++;
+  Message* m = store_->find(p.sender, p.stream);
+  if (!m) {
+    m = store_->create(p.mode, playId_);
+    if (!m) return;
+    m->sender = p.sender;
+    m->stream = p.stream;
+    m->enc = p.enc;
+    m->rec = p.rec;
+    m->epoch = h_.epoch ? h_.epoch() : 0;
+    m->startMs = now();
+  }
+  if (m->done && m->mode != p.mode) return;
+  const Codec* c = codecById(p.mode);
+  if (p.hasName) snprintf(m->name, sizeof(m->name), "%s", p.name);
+  if (p.call[0]) snprintf(m->call, sizeof(m->call), "%s", p.call);
+  for (int k = 0; k < p.nFrames; k++) {
+    const int i = p.first + k;
+    if (i >= m->cap) break;
+    if (!m->has(i)) {
+      memcpy(m->data + size_t(i) * c->bytes(), frames + size_t(k) * c->bytes(), c->bytes());
+      m->have[i >> 3] |= uint8_t(1 << (i & 7));
+      m->got++;
+    }
+    if (i + 1 > m->frames) m->frames = uint16_t(i + 1);
+  }
+  m->packets++;
+  m->lastMs = now();
+  m->rssi = rssi;
+  m->snr = snr;
+  store_->touch();
+  if (p.last && !m->done) {
+    finish(*m);
+    if (s_.autoPlay && !playId_ && !talking_ && !tx_ && (m->rec || !realtimeLink())) play(m->id);
+  }
+  // em direto: começa a tocar logo (a reserva fica no pull)
+  if (s_.autoPlay && !playId_ && !talking_ && !tx_ && !m->rec && realtimeLink() && !m->heard) play(m->id);
+}
+
+// ── ouvir ───────────────────────────────────────────────────────────────────
+bool Engine::play(uint32_t id) {
+  Message* m = store_->byId(id);
+  if (!m || !m->frames) return false;
+  playId_ = id;
+  playAt_ = 0;
+  primed_ = m->done;
+  return true;
+}
+
+void Engine::stopPlay() { playId_ = 0; }
+
+Pull Engine::pull(uint8_t* frame) {
+  if (!playId_) return PULL_END;
+  Message* m = store_->byId(playId_);
+  if (!m) {
+    playId_ = 0;
+    return PULL_END;
+  }
+  const Codec* c = codecById(m->mode);
+  if (!primed_) {
+    // reserva de 0,4 s (ou a mensagem toda, se acabou antes)
+    if (!m->done && (m->frames - playAt_) * c->ms < 400) return PULL_WAIT;
+    primed_ = true;
+  }
+  if (playAt_ >= m->frames) {
+    if (m->done) {
+      m->heard = true;
+      playId_ = 0;
+      store_->touch();
+      return PULL_END;
+    }
+    return PULL_WAIT;
+  }
+  const int i = playAt_;
+  if (m->has(i)) {
+    memcpy(frame, m->data + size_t(i) * c->bytes(), c->bytes());
+    playAt_++;
+    return PULL_FRAME;
+  }
+  // em falta: perdeu-se (já há tramas depois, ou acabou) ou ainda vem a caminho
+  if (m->done || i + 1 < m->frames) {
+    playAt_++;
+    return PULL_GAP;
+  }
+  return PULL_WAIT;
+}
+
+}  // namespace voice

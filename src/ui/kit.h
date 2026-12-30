@@ -1063,7 +1063,7 @@ static void drawHint(const char* s) { snprintf(hintText, sizeof(hintText), "%s",
 // ── ícones dos separadores (16×16, centro em cx, cy) ─────────────────────────
 enum TabIcon : uint8_t { TI_PEOPLE, TI_CHAT, TI_HASH, TI_MAP, TI_COMPASS, TI_TOWER, TI_CHART, TI_SNIFF, TI_WAVE,
                          TI_GEAR, TI_ROUTE, TI_ROBOT, TI_SAT, TI_SUN, TI_BOOK, TI_GLOBE, TI_TOOLS, TI_TARGET,
-                         TI_PULSE, TI_LIST };
+                         TI_PULSE, TI_LIST, TI_MIC };
 static uint16_t mix565(uint16_t a, uint16_t b, int t256) {  // a→b, t em 0…256
   int r = ((a >> 11) * (256 - t256) + (b >> 11) * t256) >> 8;
   int g = (((a >> 5) & 63) * (256 - t256) + ((b >> 5) & 63) * t256) >> 8;
@@ -1238,6 +1238,14 @@ static void tabIcon(uint8_t ic, int cx, int cy, uint16_t c, uint16_t bg) {
         cv.fillRoundRect(cx - 9, cy - 7 + i * 5, 4, 4, 1, c);
         cv.fillRoundRect(cx - 3, cy - 6 + i * 5, 12, 2, 1, m);
       }
+      break;
+    case TI_MIC:  // micro: cápsula, garfo e pé
+      cv.fillRoundRect(cx - 4, cy - 10, 9, 14, 4, c);
+      cv.drawFastHLine(cx - 2, cy - 6, 5, bg);
+      cv.drawFastHLine(cx - 2, cy - 3, 5, bg);
+      cv.drawArc(cx, cy - 2, 8, 7, 0, 180, m);
+      cv.fillRect(cx, cy + 6, 1, 3, m);
+      cv.fillRoundRect(cx - 4, cy + 8, 9, 2, 1, m);
       break;
   }
 }

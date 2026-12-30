@@ -8,7 +8,7 @@ PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
 MCPY ?= $(PY)
 
-all: meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests
+all: meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests voice_tests
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -29,12 +29,13 @@ test: all
 	ASAN_OPTIONS=detect_leaks=0 ./mc_config_tests
 	ASAN_OPTIONS=detect_leaks=0 ./mapper_tests
 	./ham_tests
+	ASAN_OPTIONS=detect_leaks=0 ./voice_tests
 	$(PY) -I test_phoneapi.py ./phone_sim
 	@if $(MCPY) -I -c "import meshcore" 2>/dev/null; then $(MCPY) -I test_companion.py ./mc_phone_sim; \
 	 else echo "test_companion.py saltado: falta o pacote meshcore (MCPY=… com pip install meshcore)"; fi
 
 clean:
-	rm -f meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/screenshots_radio sim/lgfx_c.a mc_c.a
+	rm -f meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests voice_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/screenshots_radio sim/screenshots_voice sim/lgfx_c.a mc_c.a c2.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -122,3 +123,26 @@ sim/screenshots_radio: sim/screenshots_radio.cpp ../../src/ham/ui_ham.cpp ../../
 
 screenshots-radio: sim/screenshots_radio
 	cd sim && rm -rf out-radio && ASAN_OPTIONS=detect_leaks=0 ./screenshots_radio
+
+# Voz: o Codec2 (sh123/esp32_codec2, descarregado pelo pio) só com o codec de voz.
+# (pio pkg install -e tdeck-voice uma vez antes, para haver a biblioteca em .pio/libdeps)
+C2 = ../../.pio/libdeps/tdeck-voice/esp32_codec2/src
+C2_FILES = codebook codebookd codebookge codebookjmv codebookjvm codebooklspmelvq codebookmel codebooknewamp1 \
+           codebooknewamp1_energy codebooknewamp2 codebooknewamp2_energy codec2 codec2_fft kiss_fft kiss_fftr lpc lsp \
+           mbest newamp1 newamp2 nlp pack phase postfilter quantise sine interp phi0 lpcnet_freq codec2_fifo memtools
+c2.a: $(addprefix $(C2)/,$(addsuffix .c,$(C2_FILES)))
+	mkdir -p obj_c2 && cd obj_c2 && $(CC) -O2 -w -c -I../$(C2) $(addprefix ../$(C2)/,$(addsuffix .c,$(C2_FILES)))
+	ar rcs $@ obj_c2/*.o && rm -rf obj_c2
+
+VOICE_SRC = ../../src/voice/vproto.cpp ../../src/voice/engine.cpp
+voice_tests: voice_tests.cpp $(VOICE_SRC) $(wildcard ../../src/voice/*.h) c2.a
+	$(CXX) $(CXXFLAGS) -I$(C2) -o $@ voice_tests.cpp $(VOICE_SRC) c2.a -lmbedcrypto -lm
+
+# Capturas da Voz: dois T-Deck simulados com o motor e o Codec2 verdadeiros.
+sim/screenshots_voice: sim/screenshots_voice.cpp ../../src/voice/ui_voice.cpp ../../src/voice/voice_config.cpp ../../src/ui/kit.h \
+                       ../../src/ui/bootanim.h $(VOICE_SRC) $(wildcard ../../src/voice/*.h) sim/lgfx_c.a c2.a
+	$(CXX) $(SIMFLAGS) -I$(C2) -fsanitize=address -o $@ sim/screenshots_voice.cpp ../../src/voice/voice_config.cpp $(VOICE_SRC) \
+	  $(LGFX_SRC) sim/lgfx_c.a c2.a -lz -lpthread -lmbedcrypto
+
+screenshots-voice: sim/screenshots_voice
+	cd sim && rm -rf out-voice && ASAN_OPTIONS=detect_leaks=0 ./screenshots_voice

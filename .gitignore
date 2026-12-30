@@ -21,3 +21,7 @@ tests/host/sim/out-map/
 tests/host/ham_tests
 tests/host/sim/screenshots_radio
 tests/host/sim/out-radio/
+tests/host/voice_tests
+tests/host/c2.a
+tests/host/sim/screenshots_voice
+tests/host/sim/out-voice/

@@ -1,6 +1,6 @@
 # Manual do FieldDeck
 
-O FieldDeck é um conjunto de quatro aplicações para o **LILYGO T-Deck Plus**.
+O FieldDeck é um conjunto de cinco aplicações para o **LILYGO T-Deck Plus**.
 Cada uma transforma o T-Deck num aparelho completo, sem telemóvel nem
 computador:
 
@@ -10,6 +10,7 @@ computador:
 | **MeshCore** | conversar numa rede MeshCore, com contactos, repetidores e rooms | [meshcore.md](meshcore.md) |
 | **Cobertura** | medir até onde chegam as redes Meshtastic e MeshCore, e analisar o espectro | [cobertura.md](cobertura.md) |
 | **Rádio** | ferramentas de radioamador: satélites, registo de QSOs, repetidores, DX cluster, CW | [radio.md](radio.md) |
+| **Voz** (protótipo) | mensagens de voz cifradas entre T-Decks pelo LoRa, enviadas ao largar o botão (ou em direto) | [voz.md](voz.md) |
 
 > As apps ainda não foram testadas no T-Deck: este manual descreve o que o
 > firmware faz no simulador. Algum pormenor pode mudar depois dos primeiros
@@ -18,8 +19,8 @@ computador:
 ## Antes de ligar
 
 - **Ligue a antena LoRa antes de ligar o T-Deck.** Transmitir sem antena pode
-  danificar o rádio. Isto vale para a Meshtastic, a MeshCore e a Cobertura. A
-  Rádio não usa o LoRa.
+  danificar o rádio. Isto vale para a Meshtastic, a MeshCore, a Cobertura e a
+  Voz. A Rádio não usa o LoRa.
 - Use um cartão microSD **até 32 GB, formatado em FAT32**. Cada app guarda os
   seus dados numa pasta própria, em `/fielddeck/`.
 
@@ -52,7 +53,7 @@ a salta.
 
 | Tecla | O que faz |
 |---|---|
-| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Só uma **mensagem direta** nova acorda o ecrã (Meshtastic e MeshCore), com um aviso animado: o envelope forma-se e aparece o nome de quem escreveu. Fica 8 s, ainda travado; o clique no trackball destrava e abre a conversa. As mensagens de canal só tocam o som (se estiver ligado) |
+| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Só uma **mensagem direta** nova acorda o ecrã (Meshtastic e MeshCore), com um aviso animado: o envelope forma-se e aparece o nome de quem escreveu. Fica 8 s, ainda travado; o clique no trackball destrava e abre a conversa. As mensagens de canal só tocam o som (se estiver ligado). Na **Voz**, no separador *Falar*, segurar o trackball é para falar e não trava; uma fala que chega acende o ecrã |
 | trackball ← → | separador anterior ou seguinte (pára no primeiro e no último). Enquanto rola para cima ou para baixo, os pequenos toques para o lado são ignorados |
 | clique num valor das definições | entra no **ajuste**: o campo fica azul, ← → mudam o valor e outro clique confirma (↑ ↓ ou Backspace também saem). Assim um toque sem querer no trackball nunca muda nada |
 | trackball ↑ ↓ | escolher na lista ou deslocar |

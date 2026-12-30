@@ -8,7 +8,7 @@ não precisa de telemóvel, de PC nem do firmware Meshtastic.
 Fala o protocolo Meshtastic pelo ar e é compatível com os nós da rede: canais
 com PSK, NodeInfo, posição, telemetria, ACKs, traceroute e mensagens directas.
 
-Há quatro firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
+Há cinco firmwares, com o mesmo hardware, a mesma interface e o mesmo cartão SD.
 O ecrã inicial diz qual está a correr:
 
 | Firmware | Ambiente | Ficheiro para o Launcher |
@@ -17,11 +17,13 @@ O ecrã inicial diz qual está a correr:
 | **FieldDeck para MeshCore** | `pio run -e tdeck-meshcore` | `dist/FieldDeck-MeshCore-TDeck.bin` |
 | **FieldDeck Cobertura** | `pio run -e tdeck-mapper` | `dist/FieldDeck-Cobertura-TDeck.bin` |
 | **FieldDeck Rádio** | `pio run -e tdeck-radio` | `dist/FieldDeck-Radio-TDeck.bin` |
+| **FieldDeck Voz** (protótipo) | `pio run -e tdeck-voice` | `dist/FieldDeck-Voz-TDeck.bin` |
 
 Manual de utilização de cada app: [docs/manual](docs/manual/README.md).
 
 Ver [FieldDeck para MeshCore](#fielddeck-para-meshcore), [FieldDeck Cobertura](#fielddeck-cobertura) e
-[FieldDeck Rádio](#fielddeck-rádio) (ferramentas de radioamador, sem LoRa).
+[FieldDeck Rádio](#fielddeck-rádio) (ferramentas de radioamador, sem LoRa) e
+[FieldDeck Voz](#fielddeck-voz-protótipo) (voz Codec2 cifrada por LoRa, protótipo).
 
 > Estado: compilado e testado no Linux (protocolo, rede simulada, automações).
 > **Ainda não correu no hardware.** A secção [Quando o T-Deck chegar](#quando-o-t-deck-chegar)
@@ -315,6 +317,13 @@ src/
     engine.*          escolhe a rede, junta o GPS, sonda, alterna, pausa
     map_main.cpp      arranque com as duas pilhas e um rádio só
     ui_map.cpp        os 4 separadores da Cobertura
+  voice/              FieldDeck Voz (só no ambiente tdeck-voice):
+    vproto.*          pacotes, bits do Codec2, AES-256-CCM, PBKDF2, tempo no ar (portátil)
+    engine.*          falar, receber, juntar, tocar, duty cycle (portátil)
+    audio.*           ES7210 + Codec2 + MAX98357A, em duas tarefas
+    voice_config.*    definições (NVS fd-voice) e perfis
+    voice_main.cpp    arranque, rádio, cartão (.c2), consola
+    ui_voice.cpp      os 4 separadores da Voz
 lib/MeshCore, lib/ed25519   cópia da biblioteca oficial (ver lib/README.md)
 tests/host/           testes no Linux (sem hardware)
 ```
@@ -375,6 +384,16 @@ make -C tests/host test
   contas e o plano de bandas. Precisa de `pio run -e tdeck-radio` uma vez antes
   (para haver a biblioteca SGP4). Com `REP_JSON=ficheiro` lê também uma resposta
   verdadeira do repetidores.rep.pt.
+- **`voice_tests`** (app Voz) usa o Codec2 verdadeiro: a tabela dos modos,
+  bits empacotados (ida e volta), tempo no ar (calculadora da Semtech), a janela
+  de uma hora, chaves da senha, pacotes cifrados (outra chave, um bit mudado,
+  cabeçalho mudado), radioamador com o indicativo, e dois motores ligados: 5 s
+  de voz sintética sem perdas (tramas iguais dos dois lados), um pacote perdido
+  em cada três, canal ocupado, duty cycle a 1 % e a lista cheia. Na fala
+  gravada: nada sai enquanto se fala, pacotes cheios, a pausa entre pacotes,
+  a espera pelo canal livre (e o limite de 4 s), quem recebe só toca no fim, e
+  ninguém fala por cima de uma fala gravada a chegar. Precisa de
+  `pio pkg install -e tdeck-voice` uma vez antes (para haver o Codec2).
 
 ### Capturas de ecrã
 
@@ -385,6 +404,8 @@ make -C tests/host test
 `make -C tests/host screenshots-map` faz o mesmo para a Cobertura (`tests/host/sim/out-map/`): as duas redes simuladas, sondas verdadeiras e um percurso inventado.
 
 `make -C tests/host screenshots-radio` faz o mesmo para a app Rádio (`tests/host/sim/out-radio/`): TLE verdadeiros da Celestrak, e um registo, repetidores e spots inventados.
+
+`make -C tests/host screenshots-voice` faz o mesmo para a Voz (`tests/host/sim/out-voice/`): dois T-Decks simulados com o motor e o Codec2 verdadeiros, voz sintética e uma senha gerada na hora.
 
 ### Várias apps no mesmo T-Deck (Launcher)
 
@@ -538,6 +559,65 @@ Limitações: a tabela de frequências dos satélites é a do arranque desta ver
 `satelites.csv`). O plano de bandas é um resumo. As frequências não controlam
 nenhum rádio (sem CAT). O cluster precisa do indicativo. A hora vem do GPS ou do
 NTP; sem ela não há passagens nem registo.
+
+## FieldDeck Voz (protótipo)
+
+Mensagens de voz entre T-Decks pelo LoRa: segura-se o trackball, fala-se e
+larga-se. A fala sai ao largar, em pacotes cheios e com pausas entre eles; há
+também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/manual/voz.md).
+
+![Ecrãs do FieldDeck Voz (simulação)](docs/screenshots/galeria-voz.jpg)
+
+- **Áudio:** microfone ES7210 (I2C 0x40, I2S1 a 16 kHz; controlador da Espressif
+  em `lib/es7210`, MIT) → filtro de meia banda e 8 kHz → **Codec2** numa tarefa
+  no núcleo 0. A reprodução descodifica noutra tarefa, interpola para 16 kHz e
+  sai pelo MAX98357A (I2S0). Codec2 de [sh123/esp32_codec2](https://github.com/sh123/esp32_codec2_arduino):
+  3200, 2400, 1600, 1300, 1200 (por defeito) e 700C bit/s.
+- **Pacotes** (`src/voice/vproto.*`): cabeçalho de 14 bytes (emissor, fluxo,
+  primeira trama, hash da chave) e as tramas empacotadas bit a bit (no 700C, 28
+  bits por trama em vez de 4 bytes). Gravada: pacotes cheios (255 bytes, ~1,5 s
+  de voz a 1200 bit/s) com a bandeira b3; em direto, ~1 s por pacote. Palavra de
+  sincronismo 0x56 (nem Meshtastic, nem MeshCore, nem LoRaWAN).
+- **Cifra:** AES-256-CCM com 4 bytes de etiqueta; o cabeçalho vai autenticado.
+  Chave = PBKDF2-HMAC-SHA256 (4096 voltas) da senha do grupo; o nonce é
+  emissor · fluxo · trama (nunca se repete). Impressão da chave para comparar de
+  boca. Em radioamador não há cifra e o indicativo vai em cada pacote.
+- **Envio** (`src/voice/engine.*`): por defeito a fala é **gravada** e só sai
+  ao largar. Entre pacotes há uma pausa de pelo menos o tempo do pacote
+  (250 ms a 2,5 s, mais até 200 ms ao acaso), e antes de cada um escuta o canal
+  até 4 s; também cede a vez a outra fala que esteja a chegar. Assim o canal
+  fica no máximo ~50 % ocupado durante o envio. Quem recebe toca quando a fala
+  chega toda. **Em direto** (opção) sai um pacote por segundo enquanto se fala,
+  se o pacote demorar menos no ar do que a voz que leva (com 35 % de folga);
+  quem recebe toca logo, com 0,4 s de reserva. Pacotes perdidos ficam em
+  silêncio; o fim de uma fala sem o último pacote detecta-se por tempo.
+- **Duty cycle:** janela de uma hora em baldes de um minuto. Só se começa a
+  falar com tempo para 2 s; a fala pára sozinha quando o que falta (contado
+  pacote a pacote, com 5 % de margem) acabar.
+
+| Perfil | Canal | Limite | 1 s de voz a 1200 bit/s, SF7 (gravada) |
+|---|---|---|---|
+| Europa 869,525 MHz | 869,4–869,65 MHz, 250 kHz, até 500 mW | 10 %/h (360 s) | 128 ms no ar → ~47 min de voz por hora |
+| Europa 868,3 MHz | 868,0–868,6 MHz, 250 kHz, 25 mW | 1 %/h (36 s) | ~4 min de voz por hora |
+| Radioamador 70 cm | 433,650 MHz, 125 kHz (T-Deck de 433 MHz) | sem limite, sem cifra | indicativo em cada pacote |
+| Personalizado | à escolha | o da sub-banda ETSI (`app/etsi.h`) | |
+
+Uma fala de 5 s ocupa 0,7 s no ar a SF7 (4 pacotes; 0,4 s com o 700C) e 7,1 s
+a SF11/250 kHz (o alcance do LongFast), ~4 min de voz por hora a 10 %. O separador *Tempo no ar* mostra esta conta
+para os SF 7 a 12 com o codec escolhido.
+
+**Cartão** (`/fielddeck/voz/`): cada fala em `AAAAMMDD-HHMMSS-nome.c2`
+(formato do `c2enc`/`c2dec`; os pacotes perdidos repetem a trama anterior).
+
+Consola série: `info`, `beep`, `reboot`, `launcher`.
+
+Limitações: não testado no T-Deck (ganho do ES7210, volume, carga do CPU com o
+700C). Meio-duplex, sem retransmissões nem confirmação de entrega (um pacote
+perdido fica em silêncio). Sem
+encaminhamento: só chega a quem ouve diretamente. No perfil de 869,525 MHz a voz
+partilha o canal com a rede Meshtastic europeia (outro SF e outra palavra de
+sincronismo: não a descodificam, mas fica ocupado). As falas não se recarregam
+do cartão ao arrancar.
 
 ## FieldDeck para MeshCore
 
@@ -712,6 +792,11 @@ que usa (OpenStreetMap, CelesTrak, REP, HamQSL, QRZ).
   O nome MeshCore aparece só para indicar a rede compatível. As apps não usam o
   logótipo do MeshCore: não há regras públicas de uso por terceiros e a marca
   está em disputa.
+- O FieldDeck Voz usa o Codec2 (© David Rowe e colaboradores, LGPL 2.1),
+  através do pacote Arduino sh123/esp32_codec2 (que traz um ficheiro de licença
+  GPL 3). O firmware da Voz deve ser distribuído com o código-fonte, ou de forma
+  a poder voltar a ligar-se com outra versão do Codec2. O controlador do ES7210
+  (`lib/es7210`) é da Espressif (MIT), tal como vem no repositório da LILYGO.
 - Sem garantia: use por sua conta e risco.
 
 **Duty cycle.** O utilizador é responsável por cumprir as regras de rádio do
@@ -729,3 +814,8 @@ seu país. Na Europa (ETSI EN 300 220), as apps limitam o tempo de emissão:
   parte das restantes. Fora das bandas europeias valem as regras locais.
 - **Cobertura**: usa os mesmos limites que as apps acima para cada rede.
 - **Rádio**: não emite em LoRa.
+- **Voz**: o limite é o da sub-banda ETSI do perfil (10 % nos 869,4–869,65 MHz,
+  1 % nos 868,0–868,6 MHz), numa janela de uma hora. A app escuta o canal antes
+  de cada pacote, deixa pausas entre pacotes, só deixa começar a falar com
+  tempo para 2 s e pára a fala no limite. Em radioamador (licença precisa) não há limite de tempo, a voz não vai
+  cifrada e cada pacote leva o indicativo.

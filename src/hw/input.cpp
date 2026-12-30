@@ -14,6 +14,8 @@ static bool g_clickDown = false;
 static uint32_t g_clickChangedMs = 0;
 static bool g_lockSent = false;  // o carregar longo já deu IN_LOCK: o largar não é clique
 static constexpr uint32_t LOCK_HOLD_MS = 900;
+static constexpr uint32_t TALK_HOLD_MS = 250;  // carregar para falar: a partir daqui não é clique
+static bool g_holdToTalk = false;
 static TrackballFilter g_tb;  // passos e eixo dominante (hw/trackball.h)
 
 static void IRAM_ATTR isrUp() { g_up++; }
@@ -70,11 +72,13 @@ bool input::next(InputEvent& ev) {
   bool down = digitalRead(PIN_TB_CLICK) == LOW;
   if (down != g_clickDown && now - g_clickChangedMs > 30) {
     g_clickDown = down;
+    const uint32_t held = now - g_clickChangedMs;
     g_clickChangedMs = now;
     if (down) g_lockSent = false;
-    else if (!g_lockSent) { ev.kind = IN_CLICK; g_lastActivity = now; return true; }
+    else if (!g_lockSent && !(g_holdToTalk && held >= TALK_HOLD_MS)) { ev.kind = IN_CLICK; g_lastActivity = now; return true; }
+    g_lastActivity = now;
   }
-  if (g_clickDown && !g_lockSent && now - g_clickChangedMs >= LOCK_HOLD_MS) {
+  if (g_clickDown && !g_lockSent && !g_holdToTalk && now - g_clickChangedMs >= LOCK_HOLD_MS) {
     g_lockSent = true;
     ev.kind = IN_LOCK;
     return true;
@@ -97,3 +101,7 @@ bool input::next(InputEvent& ev) {
   }
   return false;
 }
+
+void input::setHoldToTalk(bool on) { g_holdToTalk = on; }
+bool input::clickDown() { return g_clickDown; }
+uint32_t input::clickDownMs() { return g_clickDown ? millis() - g_clickChangedMs : 0; }

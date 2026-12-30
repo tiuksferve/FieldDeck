@@ -1,0 +1,682 @@
+// voice_tests.cpp — o protocolo e o motor do FieldDeck Voz no Linux, com o
+// Codec2 verdadeiro (a mesma biblioteca do T-Deck, sh123/esp32_codec2).
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <deque>
+#include <vector>
+
+extern "C" {
+#include "codec2.h"
+}
+#include "voice/engine.h"
+#include "voice/vproto.h"
+
+using namespace voice;
+
+static int g_fail = 0, g_pass = 0;
+#define CHECK(c)                                                    \
+  do {                                                              \
+    if (c) g_pass++;                                                \
+    else {                                                          \
+      g_fail++;                                                     \
+      printf("FALHOU %s:%d  %s\n", __FILE__, __LINE__, #c);         \
+    }                                                               \
+  } while (0)
+
+static uint32_t g_now = 1000;
+static uint32_t nowMs() { return g_now; }
+static uint32_t epochNow() { return 1767225600 + g_now / 1000; }
+static uint32_t g_rnd = 12345;
+static uint32_t rnd() { return g_rnd = g_rnd * 1103515245u + 12345u; }
+
+// Voz sintética: vogais com tom a variar (100–180 Hz), formantes simples e pausas.
+static void speech(int16_t* out, int n, int t0) {
+  for (int i = 0; i < n; i++) {
+    const double t = (t0 + i) / 8000.0;
+    const double f0 = 140 + 40 * sin(2 * M_PI * 0.7 * t);
+    const double env = 0.5 + 0.5 * sin(2 * M_PI * 1.3 * t);
+    double s = 0;
+    for (int h = 1; h <= 20; h++) {
+      const double fh = f0 * h;
+      if (fh > 3600) break;
+      const double formant = exp(-pow((fh - 700) / 300, 2)) + 0.6 * exp(-pow((fh - 1200) / 350, 2)) + 0.3 * exp(-pow((fh - 2500) / 500, 2));
+      s += formant * sin(2 * M_PI * fh * t + h);
+    }
+    out[i] = int16_t(6000 * env * s);
+  }
+}
+
+static double rms(const int16_t* s, int n) {
+  double a = 0;
+  for (int i = 0; i < n; i++) a += double(s[i]) * s[i];
+  return sqrt(a / n);
+}
+
+static void testCodecTable() {
+  for (int i = 0; i < codecCount(); i++) {
+    const Codec* c = codecAt(i);
+    CODEC2* c2 = codec2_create(c->id);
+    CHECK(c2 != nullptr);
+    if (!c2) continue;
+    CHECK(codec2_bits_per_frame(c2) == c->bits);
+    CHECK(codec2_samples_per_frame(c2) == c->ms * 8);
+    CHECK(codec2_bytes_per_frame(c2) == c->bytes());
+    CHECK(c->bps == c->bits * 1000 / c->ms);
+    codec2_destroy(c2);
+  }
+  CHECK(codecById(MODE_700C)->bits == 28);
+  CHECK(codecById(99) == nullptr);
+}
+
+static void testBits() {
+  for (int i = 0; i < codecCount(); i++) {
+    const Codec& c = *codecAt(i);
+    uint8_t in[40 * 8], packed[40 * 8], out[40 * 8];
+    // tramas ao acaso com os bits de enchimento a zero (como o codec2 as dá)
+    for (int f = 0; f < 40; f++)
+      for (int b = 0; b < c.bytes(); b++) {
+        uint8_t v = uint8_t(rnd() >> 8);
+        if (b == c.bytes() - 1 && c.bits % 8) v &= uint8_t(0xFF << (8 - c.bits % 8));
+        in[f * c.bytes() + b] = v;
+      }
+    packBits(in, 40, c, packed);
+    unpackBits(packed, 40, c, out);
+    CHECK(memcmp(in, out, 40 * c.bytes()) == 0);
+  }
+}
+
+static void testAirtime() {
+  Radio r;
+  r.sf = 7;
+  r.bwKHz = 125;
+  r.preamble = 8;
+  // calculadora da Semtech: SF7/125, CR 4/5, preâmbulo 8, 10 bytes → 41,2 ms
+  CHECK(airtimeMs(r, 10) == 42);
+  r.sf = 11;
+  r.bwKHz = 250;
+  r.preamble = 16;
+  const uint32_t lf = airtimeMs(r, 50);
+  CHECK(lf > 600 && lf < 720);  // LongFast, 50 bytes ≈ 0,66 s
+  // tempo real com SF7/250 a 1200 bps; não com SF11/250
+  Radio fast;
+  CHECK(realtime(fast, *codecById(MODE_1200), true, 0));
+  CHECK(!realtime(r, *codecById(MODE_1200), true, 0));
+  CHECK(realtime(r, *codecById(MODE_700C), true, 0) == false);
+  const float a = airPerSecondMs(fast, *codecById(MODE_1200), true, 0);
+  CHECK(a > 100 && a < 180);  // ~14 % do tempo de voz
+  printf("  SF7/250 a 1200 bps: %.0f ms no ar por segundo de voz (10 %%/h: %.0f min de voz)\n", a, 360000 / a / 60);
+  CHECK(snrFloor(7) == -7.5f && snrFloor(12) == -20.0f);
+}
+
+static void testAirtimeWindow() {
+  Airtime w;
+  CHECK(w.lastHourMs(0) == 0);
+  w.add(10 * 60000, 1000);
+  w.add(10 * 60000 + 5000, 500);
+  w.add(30 * 60000, 2000);
+  CHECK(w.lastHourMs(31 * 60000) == 3500);
+  CHECK(w.lastHourMs(69 * 60000 + 59000) == 3500);
+  CHECK(w.lastHourMs(70 * 60000) == 2000);  // o minuto 10 saiu
+  CHECK(w.lastHourMs(90 * 60000) == 0);
+  // com limite de 3 s e 3,5 s usados: 1 s livre só quando sair o minuto 10
+  CHECK(w.waitForMs(31 * 60000, 3000, 1000) == 39 * 60000);
+  CHECK(w.waitForMs(31 * 60000, 5000, 1000) == 0);
+  CHECK(w.waitForMs(31 * 60000, 3000, 4000) == UINT32_MAX);
+  // dá a volta ao balde: o mesmo índice uma hora depois começa do zero
+  w.add(70 * 60000, 100);
+  CHECK(w.lastHourMs(70 * 60000) == 2100);
+}
+
+static void testKeys() {
+  Key a, b, c, none;
+  keyFromPassphrase("pato-bravo-azul", a);
+  keyFromPassphrase("pato-bravo-azul", b);
+  keyFromPassphrase("pato-bravo-azuL", c);
+  keyFromPassphrase("", none);
+  CHECK(a.set && b.set && c.set && !none.set);
+  CHECK(memcmp(a.k, b.k, 32) == 0 && a.hash == b.hash);
+  CHECK(memcmp(a.k, c.k, 32) != 0);
+  CHECK(a.hash != 0);
+  char fa[16], fc[16];
+  keyFingerprint(a, fa, sizeof(fa));
+  keyFingerprint(c, fc, sizeof(fc));
+  CHECK(strlen(fa) == 9 && fa[4] == ' ' && strcmp(fa, fc) != 0);
+  char p1[24], p2[24];
+  randomPassphrase(p1, sizeof(p1), rnd);
+  randomPassphrase(p2, sizeof(p2), rnd);
+  CHECK(strlen(p1) == 19 && p1[4] == '-' && p1[9] == '-' && strcmp(p1, p2) != 0);
+  for (const char* s = p1; *s; s++) CHECK(*s != '0' && *s != 'o' && *s != '1' && *s != 'l');
+}
+
+static void testPackets() {
+  Key k, other;
+  // chaves ao acaso nos testes (nunca chaves de canais verdadeiros)
+  char pass[24];
+  randomPassphrase(pass, sizeof(pass), rnd);
+  keyFromPassphrase(pass, k);
+  randomPassphrase(pass, sizeof(pass), rnd);
+  keyFromPassphrase(pass, other);
+  const Codec& c = *codecById(MODE_1200);
+  uint8_t frames[25 * 6], back[25 * 8];
+  for (auto& b : frames) b = uint8_t(rnd() >> 7);
+  Packet p;
+  p.enc = true;
+  p.mode = MODE_1200;
+  p.sender = 0xA1B2C3D4;
+  p.stream = 77;
+  p.first = 300;
+  p.nFrames = 25;
+  p.hasName = true;
+  snprintf(p.name, sizeof(p.name), "Rui \xF0\x9F\x93\xA1");
+  uint8_t buf[MAX_PACKET];
+  const size_t n = buildPacket(p, frames, &k, buf, sizeof(buf));
+  CHECK(n == packetSize(p, c) && n == HEADER + 1 + 1 + strlen(p.name) + 150 + TAG);
+  // o nome e a voz não aparecem em claro
+  CHECK(!memmem(buf, n, "Rui", 3));
+  Packet q;
+  CHECK(parsePacket(buf, n, &k, q, back, sizeof(back)) == PR_OK);
+  CHECK(q.enc && !q.last && q.hasName && q.sender == p.sender && q.stream == 77 && q.first == 300 && q.nFrames == 25);
+  CHECK(!strcmp(q.name, p.name));
+  CHECK(memcmp(frames, back, sizeof(frames)) == 0);
+  CHECK(parsePacket(buf, n, &other, q, back, sizeof(back)) == PR_OTHER_KEY);
+  CHECK(parsePacket(buf, n, nullptr, q, back, sizeof(back)) == PR_NO_KEY);
+  uint8_t bad[MAX_PACKET];
+  memcpy(bad, buf, n);
+  bad[30] ^= 1;  // um bit da voz
+  CHECK(parsePacket(bad, n, &k, q, back, sizeof(back)) == PR_AUTH);
+  memcpy(bad, buf, n);
+  bad[11] ^= 1;  // o cabeçalho também está autenticado (não se muda a posição)
+  CHECK(parsePacket(bad, n, &k, q, back, sizeof(back)) == PR_AUTH);
+  CHECK(parsePacket(buf, 5, &k, q, back, sizeof(back)) == PR_NOT_VOICE);
+  buf[0] = 0x94;  // um pacote Meshtastic qualquer
+  CHECK(parsePacket(buf, n, &k, q, back, sizeof(back)) == PR_NOT_VOICE);
+  // sem chave, sem cifra: radioamador, com o indicativo
+  Packet h;
+  h.enc = false;
+  h.mode = MODE_700C;
+  h.sender = 5;
+  h.stream = 6;
+  h.nFrames = 25;
+  h.last = true;
+  snprintf(h.call, sizeof(h.call), "CT7BRA");
+  const Codec& c7 = *codecById(MODE_700C);
+  uint8_t f7[25 * 4];
+  for (int i = 0; i < 25; i++) {
+    for (int b = 0; b < 4; b++) f7[i * 4 + b] = uint8_t(rnd() >> 9);
+    f7[i * 4 + 3] &= 0xF0;  // 28 bits
+  }
+  const size_t hn = buildPacket(h, f7, nullptr, buf, sizeof(buf));
+  CHECK(hn == HEADER + 1 + 6 + 1 + (25 * 28 + 7) / 8);
+  CHECK(memmem(buf, hn, "CT7BRA", 6) != nullptr);  // identificação em claro
+  CHECK(parsePacket(buf, hn, &k, q, back, sizeof(back)) == PR_OK);  // quem tem chave também ouve
+  CHECK(!q.enc && q.last && !strcmp(q.call, "CT7BRA") && memcmp(back, f7, sizeof(f7)) == 0);
+  (void)c7;
+  // tramas por pacote: ~1 s, sem passar dos 255 bytes
+  for (int i = 0; i < codecCount(); i++) {
+    const Codec& ci = *codecAt(i);
+    Packet x;
+    x.enc = true;
+    x.mode = ci.id;
+    x.hasName = true;
+    memset(x.name, 'n', NAME_BYTES);
+    x.nFrames = uint8_t(framesPerPacket(ci, true, true, 0));
+    if (packetSize(x, ci) > MAX_PACKET || x.nFrames * ci.ms > 1000) printf("  %s: %d tramas, %zu B\n", ci.name, x.nFrames, packetSize(x, ci));
+    CHECK(packetSize(x, ci) <= MAX_PACKET);
+    CHECK(x.nFrames * ci.ms <= 1000);
+  }
+  CHECK(framesPerPacket(c, true, false, 0) == 25);
+  CHECK(framesPerPacket(*codecById(MODE_3200), true, false, 0) < 50);  // 3200: não cabe 1 s
+}
+
+// ── dois T-Deck ligados por um "ar" simulado ────────────────────────────────
+struct Air {
+  struct Pkt {
+    std::vector<uint8_t> b;
+    int from;
+  };
+  std::deque<Pkt> q;
+  double loss = 0;
+  int dropEvery = 0, n = 0;
+  bool busy = false;
+};
+static Air g_air;
+static Engine* g_eng[2];
+static bool sendA(const uint8_t* b, size_t n) {
+  g_air.q.push_back({std::vector<uint8_t>(b, b + n), 0});
+  g_now += airtimeMs(g_eng[0]->settings().radio, n);
+  return true;
+}
+static bool sendB(const uint8_t* b, size_t n) {
+  g_air.q.push_back({std::vector<uint8_t>(b, b + n), 1});
+  g_now += airtimeMs(g_eng[1]->settings().radio, n);
+  return true;
+}
+static bool busyFn() { return g_air.busy; }
+static void deliver() {
+  while (!g_air.q.empty()) {
+    Air::Pkt p = g_air.q.front();
+    g_air.q.pop_front();
+    g_air.n++;
+    if (g_air.dropEvery && g_air.n % g_air.dropEvery == 0) continue;
+    g_eng[1 - p.from]->onPacket(p.b.data(), p.b.size(), 6.5f, -95);
+  }
+}
+static int g_finished = 0;
+static void onFinished(const Message&) { g_finished++; }
+
+static uint8_t* pool() { return static_cast<uint8_t*>(calloc(1, POOL_BYTES)); }
+
+static Settings baseSettings(const char* name, const char* pass) {
+  Settings s;
+  snprintf(s.name, sizeof(s.name), "%s", name);
+  keyFromPassphrase(pass, s.key);
+  s.live = true;  // os testes 1–8 são do modo em direto; o 9 é o da fala gravada
+  return s;
+}
+
+// Fala `secs` segundos em A (codificada a sério), com o motor a correr.
+static void talk(Engine& a, CODEC2* enc, double secs, bool deliverLive = true) {
+  const Codec& c = a.codec();
+  const int spf = codec2_samples_per_frame(enc);
+  std::vector<int16_t> pcm(spf);
+  std::vector<uint8_t> fr(c.bytes());
+  CHECK(a.talkStart());
+  const int nFrames = int(secs * 1000 / c.ms);
+  uint32_t audioMs = g_now;
+  for (int i = 0; i < nFrames && a.talking(); i++) {
+    speech(pcm.data(), spf, i * spf);
+    codec2_encode(enc, fr.data(), pcm.data());
+    audioMs += c.ms;
+    if (g_now < audioMs) g_now = audioMs;  // o micro dita o ritmo (a emissão bloqueia e atrasa)
+    a.talkFrame(fr.data());
+    a.service();
+    if (deliverLive) deliver();
+  }
+  a.talkStop();
+  for (int i = 0; i < 40000 && a.sending(); i++) {
+    a.service();
+    g_now += 5;
+    if (deliverLive) deliver();
+  }
+  deliver();
+}
+
+// Pacotes emitidos (de A), com o instante em que começou cada um.
+static std::vector<std::pair<uint32_t, size_t>> g_txLog;
+static bool sendLogA(const uint8_t* b, size_t n) {
+  g_txLog.push_back({g_now, n});
+  return sendA(b, n);
+}
+
+static void testEngine() {
+  uint8_t *pa = pool(), *pb = pool();
+  Store sa, sb;
+  sa.begin(pa);
+  sb.begin(pb);
+  Engine A, B;
+  g_eng[0] = &A;
+  g_eng[1] = &B;
+  char pass[24];
+  randomPassphrase(pass, sizeof(pass), rnd);
+  Hooks ha;
+  ha.send = sendA;
+  ha.channelBusy = busyFn;
+  ha.nowMs = nowMs;
+  ha.epoch = epochNow;
+  ha.finished = onFinished;
+  Hooks hb = ha;
+  hb.send = sendB;
+  A.begin(ha, &sa, 0x11111111);
+  B.begin(hb, &sb, 0x22222222);
+  A.configure(baseSettings("CT7BRA T-Deck", pass));
+  B.configure(baseSettings("Rui", pass));
+  CHECK(A.realtimeLink());
+  CHECK(A.canTalk() == TB_OK);
+
+  CODEC2* enc = codec2_create(MODE_1200);
+  CODEC2* dec = codec2_create(MODE_1200);
+  // 1) 5 s sem perdas, em tempo real
+  g_finished = 0;
+  talk(A, enc, 5.0);
+  CHECK(!A.sending());
+  CHECK(sa.count() == 1 && sa.at(0)->mine && sa.at(0)->done && sa.at(0)->frames == 125);
+  CHECK(sb.count() == 1);
+  const Message* m = sb.at(0);
+  CHECK(m->done && m->frames == 125 && m->got == 125 && m->lossPct() == 0);
+  CHECK(!strcmp(m->name, "CT7BRA T-Deck") && m->enc);
+  CHECK(memcmp(m->data, sa.at(0)->data, 125 * 6) == 0);  // as tramas chegam iguais
+  CHECK(m->packets == 5 || m->packets == 6);
+  CHECK(g_finished == 2);  // a de A (enviada) e a de B (recebida)
+  printf("  5 s de voz: %u pacotes, %u ms no ar (%.0f %%)\n", sa.at(0)->packets, unsigned(sa.at(0)->airMs),
+         sa.at(0)->airMs / 50.0);
+  // tocou sozinha em B (tempo real): tira as tramas e descodifica
+  CHECK(B.playingId() == m->id);
+  {
+    uint8_t fr[8];
+    std::vector<int16_t> out(320);
+    int frames = 0, gaps = 0;
+    double energy = 0;
+    for (int i = 0; i < 400; i++) {
+      Pull r = B.pull(fr);
+      if (r == PULL_END) break;
+      if (r == PULL_FRAME) {
+        codec2_decode(dec, out.data(), fr);
+        energy += rms(out.data(), 320);
+        frames++;
+      } else if (r == PULL_GAP) gaps++;
+    }
+    CHECK(frames == 125 && gaps == 0);
+    CHECK(energy / frames > 300);  // a voz sai (não é silêncio)
+    CHECK(B.playingId() == 0 && sb.at(0)->heard);
+  }
+  // a voz descodificada parece-se com a original (Codec2 não guarda a forma de
+  // onda, mas a energia por trama segue a original)
+  {
+    CODEC2* e2 = codec2_create(MODE_1200);
+    CODEC2* d2 = codec2_create(MODE_1200);
+    std::vector<int16_t> pcm(320), out(320);
+    uint8_t fr[8];
+    double corr = 0, aa = 0, bb = 0, ma = 0, mb = 0;
+    std::vector<double> ea, eb;
+    for (int i = 0; i < 100; i++) {
+      speech(pcm.data(), 320, i * 320);
+      codec2_encode(e2, fr, pcm.data());
+      codec2_decode(d2, out.data(), fr);
+      ea.push_back(rms(pcm.data(), 320));
+      eb.push_back(rms(out.data(), 320));
+    }
+    for (int i = 2; i < 100; i++) { ma += ea[i]; mb += eb[i]; }
+    ma /= 98; mb /= 98;
+    for (int i = 2; i < 100; i++) { corr += (ea[i] - ma) * (eb[i] - mb); aa += pow(ea[i] - ma, 2); bb += pow(eb[i] - mb, 2); }
+    const double r = corr / sqrt(aa * bb);
+    printf("  correla\xC3\xA7\xC3\xA3o da energia original/descodificada: %.2f\n", r);
+    CHECK(r > 0.8);
+    codec2_destroy(e2);
+    codec2_destroy(d2);
+  }
+
+  // 2) perde-se um pacote em cada três: B fica com buracos e toca silêncio neles
+  g_now += 10000;
+  g_air.dropEvery = 3;
+  g_air.n = 0;
+  talk(A, enc, 6.0);
+  g_air.dropEvery = 0;
+  const Message* m2 = sb.at(0);
+  CHECK(m2->id != m->id);
+  CHECK(m2->got < m2->frames && m2->lossPct() >= 15 && m2->lossPct() < 45);
+  // o último pacote pode ter-se perdido: acaba por tempo
+  if (!m2->done) {
+    g_now += 10000;
+    B.service();
+  }
+  CHECK(m2->done);
+  {
+    B.play(m2->id);
+    uint8_t fr[8];
+    int frames = 0, gaps = 0;
+    for (int i = 0; i < 400; i++) {
+      Pull r = B.pull(fr);
+      if (r == PULL_END) break;
+      if (r == PULL_FRAME) frames++;
+      else if (r == PULL_GAP) gaps++;
+    }
+    CHECK(frames == m2->got && frames + gaps == m2->frames);
+  }
+
+  // 3) chave diferente: B não ouve nada
+  g_now += 10000;
+  Settings other = baseSettings("Rui", "outra-senha-qualquer");
+  B.configure(other);
+  const int before = sb.count();
+  talk(A, enc, 2.0);
+  CHECK(sb.count() == before && B.stats().rxOtherKey > 0);
+
+  // 4) radioamador: sem cifra, com o indicativo; quem tem chave também ouve
+  g_now += 10000;
+  Settings ham = baseSettings("CT7BRA", "");
+  ham.ham = true;
+  ham.dutyPct = 100;
+  A.configure(ham);
+  CHECK(A.canTalk() == TB_NO_CALL);
+  snprintf(ham.call, sizeof(ham.call), "CT7BRA");
+  A.configure(ham);
+  CHECK(!A.settings().enc && A.canTalk() == TB_OK);
+  talk(A, enc, 2.0);
+  CHECK(sb.count() == before + 1 && !sb.at(0)->enc && !strcmp(sb.at(0)->call, "CT7BRA"));
+  CHECK(B.stats().rxClear > 0);
+
+  // 5) canal ocupado por outra fala: A espera (meio-duplex)
+  g_now += 10000;
+  A.configure(baseSettings("CT7BRA T-Deck", pass));
+  B.configure(baseSettings("Rui", pass));
+  CHECK(B.talkStart());
+  {
+    const Codec& c = B.codec();
+    std::vector<int16_t> pcm(320);
+    uint8_t fr[8];
+    for (int i = 0; i < 30; i++) {
+      speech(pcm.data(), 320, i * 320);
+      codec2_encode(enc, fr, pcm.data());
+      g_now += c.ms;
+      B.talkFrame(fr);
+      B.service();
+      deliver();
+    }
+  }
+  CHECK(A.canTalk() == TB_BUSY_RX);
+  B.talkStop();
+  for (int i = 0; i < 50 && B.sending(); i++) { B.service(); deliver(); }
+  g_now += 3000;
+  CHECK(A.canTalk() == TB_OK);
+
+  // 6) duty cycle: SF11 e 1 %/h → pouco tempo; a fala pára sozinha no limite
+  g_now += 3600000;
+  Settings slow = baseSettings("CT7BRA T-Deck", pass);
+  slow.radio.sf = 11;
+  slow.radio.bwKHz = 250;
+  slow.dutyPct = 1;
+  A.configure(slow);
+  B.configure(slow);
+  CHECK(!A.realtimeLink());
+  const float left = A.talkSecondsLeft();
+  printf("  SF11/250 com 1 %%/h: %.0f s de voz por hora\n", left);
+  CHECK(left > 15 && left < 40);
+  talk(A, enc, 50.0);
+  CHECK(A.autoStopped());
+  // os 10 % de margem ainda podem dar para uma fala curta: fala até não dar
+  for (int k = 0; k < 3 && A.canTalk() == TB_OK; k++) talk(A, enc, 50.0);
+  CHECK(A.airLastHourMs() <= A.airLimitMs());
+  CHECK(A.canTalk() == TB_DUTY);
+  uint32_t wait = 0;
+  A.canTalk(&wait);
+  CHECK(wait > 0 && wait <= 3600000);
+  // sem tempo real: B só toca no fim (a mensagem chegou toda)
+  CHECK(sb.at(0)->done && B.playingId() == sb.at(0)->id);
+  g_now += 3600000;
+  CHECK(A.canTalk() == TB_OK);
+
+  // 7) toque acidental (< 0,2 s): não sai nada
+  const int na = sa.count();
+  const uint32_t tx = A.stats().txPackets;
+  A.configure(baseSettings("CT7BRA T-Deck", pass));
+  CHECK(A.talkStart());
+  uint8_t fr[8] = {};
+  A.talkFrame(fr);
+  A.talkStop();
+  A.service();
+  CHECK(sa.count() == na && A.stats().txPackets == tx && !A.sending());
+
+  // 8) a loja dá a volta: fica com as MAX_MSGS mais recentes
+  for (int i = 0; i < MAX_MSGS + 3; i++) {
+    g_now += 5000;
+    talk(A, enc, 0.5);
+  }
+  CHECK(sa.count() == MAX_MSGS);
+  CHECK(sa.at(0)->id > sa.at(MAX_MSGS - 1)->id);
+
+  // 9) fala gravada (o modo por defeito): nada sai enquanto se fala; ao largar,
+  //    pacotes cheios com pausas entre eles; quem recebe toca quando chega toda
+  g_now += 3600000;
+  {
+    Settings rs = baseSettings("CT7BRA T-Deck", pass);
+    rs.live = false;
+    Settings rb = baseSettings("Rui", pass);
+    rb.live = false;
+    Hooks hl = ha;
+    hl.send = sendLogA;
+    A.begin(hl, &sa, 0x11111111);
+    A.configure(rs);
+    B.configure(rb);
+    CHECK(!A.liveTx() && A.realtimeLink());
+    B.stopPlay();  // B ainda tinha a última fala do teste 8 em reprodução
+    // o tempo no ar de 5 s: gravada gasta menos (menos pacotes, menos cabeçalhos)
+    int npRec = 0, npLive = 0;
+    const uint32_t airRec = messageAirMs(rs.radio, A.codec(), true, 0, true, 125, &npRec);
+    const uint32_t airLive = messageAirMs(rs.radio, A.codec(), true, 0, false, 125, &npLive);
+    printf("  5 s de voz: gravada %d pacotes / %u ms no ar; em direto %d pacotes / %u ms\n", npRec, unsigned(airRec), npLive,
+           unsigned(airLive));
+    CHECK(npRec < npLive && airRec < airLive);
+    CHECK(airRec < 1000);  // 5 s de voz em menos de 1 s no ar
+    g_txLog.clear();
+    g_finished = 0;
+    const uint32_t tx0 = A.stats().txPackets;
+    // fala 5 s, a ver que nada sai até largar
+    {
+      const Codec& c = A.codec();
+      std::vector<int16_t> pcm(320);
+      uint8_t f8[8];
+      CHECK(A.talkStart());
+      for (int i = 0; i < 125; i++) {
+        speech(pcm.data(), 320, i * 320);
+        codec2_encode(enc, f8, pcm.data());
+        g_now += c.ms;
+        A.talkFrame(f8);
+        A.service();
+        deliver();
+      }
+      CHECK(A.stats().txPackets == tx0 && sb.at(0)->rec == false);  // ainda nada no ar
+      int np = 0;
+      A.airForFrames(sa.at(0)->frames, &np);
+      CHECK(np == npRec);
+      const uint32_t t0 = g_now;
+      A.talkStop();
+      CHECK(A.sending() && A.txPlanned() == npRec);
+      bool playedEarly = false;
+      for (int i = 0; i < 40000 && A.sending(); i++) {
+        A.service();
+        g_now += 5;
+        deliver();
+        if (B.playingId() && B.playingId() == sb.at(0)->id && !sb.at(0)->done) playedEarly = true;
+      }
+      CHECK(!playedEarly);  // B não toca a meio
+      printf("  gravada: %d pacotes em %u ms depois de largar\n", int(g_txLog.size()), unsigned(g_now - t0));
+    }
+    CHECK(int(g_txLog.size()) == npRec);
+    for (auto& p : g_txLog) CHECK(p.second <= MAX_PACKET);
+    // entre pacotes, o canal fica livre pelo menos o tempo do pacote anterior
+    for (size_t i = 1; i < g_txLog.size(); i++) {
+      const uint32_t at = airtimeMs(rs.radio, g_txLog[i - 1].second);
+      const uint32_t idle = g_txLog[i].first - g_txLog[i - 1].first - at;
+      CHECK(idle >= (at < REC_GAP_MIN_MS ? REC_GAP_MIN_MS : at));
+    }
+    const Message* r9 = sb.at(0);
+    CHECK(r9->rec && r9->done && r9->frames == 125 && r9->got == 125);
+    CHECK(memcmp(r9->data, sa.at(0)->data, 125 * 6) == 0);
+    CHECK(B.playingId() == r9->id);  // tocou sozinha quando chegou toda
+    B.stopPlay();
+    CHECK(sa.at(0)->airMs == airRec || sa.at(0)->airMs + 20 >= airRec);
+
+    // canal ocupado por outro nó (um pacote Meshtastic): A espera, sem pressa
+    g_now += 10000;
+    g_txLog.clear();
+    {
+      std::vector<int16_t> pcm(320);
+      uint8_t f8[8];
+      CHECK(A.talkStart());
+      for (int i = 0; i < 100; i++) {
+        speech(pcm.data(), 320, i * 320);
+        codec2_encode(enc, f8, pcm.data());
+        g_now += 40;
+        A.talkFrame(f8);
+      }
+      A.talkStop();
+      g_air.busy = true;
+      const uint32_t t0 = g_now;
+      for (int i = 0; i < 300; i++) { A.service(); g_now += 5; }  // 1,5 s ocupado
+      CHECK(g_txLog.empty());
+      g_air.busy = false;
+      for (int i = 0; i < 40000 && A.sending(); i++) { A.service(); g_now += 5; deliver(); }
+      CHECK(!g_txLog.empty() && g_txLog[0].first >= t0 + 1500);
+    }
+    // ocupado para sempre: ao fim de REC_WAIT_MS sai na mesma
+    g_now += 10000;
+    g_txLog.clear();
+    {
+      uint8_t f8[8] = {1, 2, 3, 4, 5, 6};
+      CHECK(A.talkStart());
+      for (int i = 0; i < 30; i++) { g_now += 40; A.talkFrame(f8); }
+      A.talkStop();
+      g_air.busy = true;
+      const uint32_t t0 = g_now;
+      for (int i = 0; i < 2000 && A.sending(); i++) { A.service(); g_now += 5; }
+      g_air.busy = false;
+      CHECK(!A.sending() && g_txLog.size() == 1 && g_txLog[0].first >= t0 + REC_WAIT_MS);
+      deliver();
+    }
+    // B a receber uma fala gravada: A não começa a falar até ela acabar (pausas incluídas)
+    g_now += 10000;
+    {
+      B.configure(rb);
+      std::vector<int16_t> pcm(320);
+      uint8_t f8[8];
+      CHECK(B.talkStart());
+      for (int i = 0; i < 200; i++) {
+        speech(pcm.data(), 320, i * 320);
+        codec2_encode(enc, f8, pcm.data());
+        g_now += 40;
+        B.talkFrame(f8);
+      }
+      B.talkStop();
+      bool sawFree = false;
+      for (int i = 0; i < 40000 && B.sending(); i++) {
+        B.service();
+        g_now += 5;
+        deliver();
+        if (sa.at(0)->rec && !sa.at(0)->done && !sa.at(0)->mine && A.canTalk() == TB_OK) sawFree = true;
+      }
+      CHECK(!sawFree);
+      CHECK(sa.at(0)->done && !sa.at(0)->mine && sa.at(0)->got == 200);
+      A.stopPlay();
+    }
+  }
+
+  codec2_destroy(enc);
+  codec2_destroy(dec);
+  free(pa);
+  free(pb);
+}
+
+static void testC2File() {
+  uint8_t h[C2_HEADER];
+  c2Header(MODE_700C, h);
+  uint8_t mode = 0;
+  CHECK(c2Parse(h, sizeof(h), mode) && mode == MODE_700C);
+  h[0] = 0;
+  CHECK(!c2Parse(h, sizeof(h), mode));
+}
+
+int main() {
+  testCodecTable();
+  testBits();
+  testAirtime();
+  testAirtimeWindow();
+  testKeys();
+  testPackets();
+  testEngine();
+  testC2File();
+  printf("voice_tests: %d passaram, %d falharam\n", g_pass, g_fail);
+  return g_fail ? 1 : 0;
+}
