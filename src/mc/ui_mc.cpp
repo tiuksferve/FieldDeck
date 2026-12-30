@@ -102,8 +102,7 @@ static bool cfgDirty = false;
 
 // ── utilidades ──────────────────────────────────────────────────────────────
 void toast(const char* text) {
-  snprintf(toastText, sizeof(toastText), "%s", text);
-  toastUntil = millis() + 2500;
+  toastSet(text, 2500);
   dirty = true;
 }
 
@@ -270,6 +269,7 @@ static void drawTopBar() {
   tb.unread = unsigned(NODE.unreadTotal());
   if (!D.radioOk()) tb.alert = "LoRa!";
   else if (specRunning()) { tb.alert = "ESP"; tb.alertColor = C_GOLD; }
+  else if (D.dutyHeld && D.dutyHeld()) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
   tb.ble = D.bleState ? D.bleState() : 0;
   tb.back = (tab == T_CONTACTS && conDetail) || (tab == T_MSGS && inChat) || (tab == T_REPEATERS && rptDetail) ||
             (tab == T_SNIFFER && snifDetail) || (tab == T_CONFIG && editing) || (tab == T_CHANNELS && chSearching);

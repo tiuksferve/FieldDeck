@@ -43,6 +43,9 @@ struct Message {
   float snr = 0;
   uint32_t airMs = 0;          // tempo no ar (as nossas)
   bool rec = false;            // gravada: enviada (ou a chegar) depois de acabar de falar
+  bool hasPos = false;         // a posição do emissor (a nossa, nas que enviámos)
+  Position pos;
+  uint32_t posMs = 0;          // quando foi o fix (millis local: chegada − idade)
   uint8_t* data = nullptr;     // tramas no formato do codec2 (bytes() cada)
   uint8_t* have = nullptr;     // um bit por trama
   uint16_t cap = 0;            // tramas que cabem
@@ -83,6 +86,7 @@ struct Settings {
   float dutyPct = 10;      // limite por hora (100 = sem limite)
   bool autoPlay = true;
   bool live = false;       // em direto (se o canal der); senão, gravada
+  bool sharePos = false;   // a posição do GPS no 1.º pacote e a cada 4
 };
 
 struct Hooks {
@@ -91,6 +95,11 @@ struct Hooks {
   uint32_t (*nowMs)() = nullptr;
   uint32_t (*epoch)() = nullptr;
   void (*finished)(const Message& m) = nullptr;  // mensagem completa (gravar no cartão)
+  bool (*position)(Position& out) = nullptr;     // a nossa posição (false = sem fix recente)
+  // Tempo no ar de fora (no T-Deck, o do rádio: conta todas as apps e o que se
+  // emitiu antes de reiniciar). Quem emite (send) é que o conta; sem ele, o motor
+  // conta o seu.
+  Airtime* air = nullptr;
 };
 
 enum TalkBlock : uint8_t { TB_OK, TB_NO_CALL, TB_NO_KEY, TB_DUTY, TB_BUSY_RX, TB_TALKING };
@@ -129,6 +138,8 @@ class Engine {
   // ── receber ──
   void onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi);
   const Message* rxActive() const;  // a chegar agora (a mais recente)
+  // Chegou um pacote da Voz há menos de `ms` (também de outro grupo): o RX da barra de cima.
+  bool rxRecent(uint32_t ms) const { return lastRx_ && now() - lastRx_ < ms; }
 
   void service();
 
@@ -155,6 +166,8 @@ class Engine {
   const Codec* codec_ = nullptr;
   uint32_t self_ = 0, nextStream_ = 0;
   Airtime air_;
+  Airtime& air() { return h_.air ? *h_.air : air_; }
+  const Airtime& air() const { return h_.air ? *h_.air : air_; }
   Stats st_;
   // falar
   bool talking_ = false, autoStop_ = false;
@@ -163,6 +176,7 @@ class Engine {
   int txPlan_ = 0;
   bool txLive_ = false;        // esta fala sai em direto
   uint32_t busySince_ = 0, nextAt_ = 0, rnd_ = 1;
+  uint32_t lastRx_ = 0;        // quando chegou o último pacote da Voz (0 = nenhum)
   // ouvir
   uint32_t playId_ = 0;
   uint16_t playAt_ = 0;

@@ -27,6 +27,7 @@
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/sound.h"
+#include "hw/airguard.h"
 #include "hw/radio.h"
 #include "hw/rxpump.h"
 #include "app/spectrum.h"
@@ -116,7 +117,8 @@ struct McRadio : mesh::Radio {
   bool isSendComplete() override { return true; }
   void onSendFinished() override {}
   bool isInRecvMode() const override { return true; }
-  bool isReceiving() override { return g_radio.channelBusy(); }
+  // Sem duty cycle para o maior pacote, o MeshCore espera como se o canal estivesse ocupado.
+  bool isReceiving() override { return g_radio.channelBusy() || !g_radio.txAllowed(255); }
   float getLastRSSI() const override { return rssi; }
   float getLastSNR() const override { return snr; }
 };
@@ -289,6 +291,7 @@ static bool scanSet(bool on) {
 }
 
 static bool radioOk() { return g_radio.ok(); }
+static bool dutyHeld() { return g_radio.dutyHeld(); }
 static bool sdOk() { return storage::ok(); }
 
 // ── consola série (USB, 115200) ─────────────────────────────────────────────
@@ -460,6 +463,7 @@ void setup() {
   g_mgr = new StaticPoolPacketManager(24);
   g_tables = psramNew<SimpleMeshTables>();
   g_node = psramNew<mc::Node>(g_mcRadio, g_clock, g_rng, g_rtc, *g_mgr, *g_tables);
+  g_node->txHold = [] { return !g_radio.txAllowed(255); };
   g_contactsBuf = (uint8_t*)heap_caps_malloc(CONTACTS_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
   mc::CompanionHooks ch;
@@ -476,6 +480,7 @@ void setup() {
 
   ui::McDeps deps{g_node,  applyConfig, reboot,    rebootToLauncher, saveContacts, radioOk, sdOk,
                   bleState, setBle,     blePin,    newBlePin,        appName,      touchEnabled, touch::setEnabled};
+  deps.dutyHeld = dutyHeld;
   deps.radioStats = [](ui::RadioStats& s) {
     s.rx = g_radio.rxCount();
     s.crc = g_radio.crcErrors();

@@ -92,8 +92,7 @@ static const char* nodeLong(uint32_t num) {
 static bool isFav(uint32_t num) { return config::get().isFavorite(num); }
 
 void toast(const char* text) {
-  snprintf(toastText, sizeof(toastText), "%s", text);
-  toastUntil = millis() + 2500;
+  toastSet(text, 2500);
   dirty = true;
 }
 
@@ -2424,6 +2423,20 @@ void begin(const Deps& deps) {
   useTheme(config::get().theme);
   initDisplay(config::get().brightness);
 }
+
+#ifdef UI_LAYOUT_CHECK
+// Simuladores: desenha o ecrã atual com a ajuda aberta (os textos que não cabem saem como LAYOUT).
+void layoutProbe() {
+  const bool was = helpOpen;
+  helpOpen = true;
+  lastDraw = 0;
+  dirty = true;
+  loop();
+  helpOpen = was;
+  lastDraw = 0;
+  dirty = true;
+}
+#endif
 
 }  // namespace ui
 

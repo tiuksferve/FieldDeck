@@ -40,8 +40,7 @@ static void lockNow() {
 }
 
 void toast(const char* text) {
-  snprintf(toastText, sizeof(toastText), "%s", text);
-  toastUntil = millis() + 2800;
+  toastSet(text, 2800);
   dirty = true;
 }
 

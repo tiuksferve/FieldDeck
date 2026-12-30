@@ -392,8 +392,13 @@ make -C tests/host test
   em cada três, canal ocupado, duty cycle a 1 % e a lista cheia. Na fala
   gravada: nada sai enquanto se fala, pacotes cheios, a pausa entre pacotes,
   a espera pelo canal livre (e o limite de 4 s), quem recebe só toca no fim, e
-  ninguém fala por cima de uma fala gravada a chegar. Precisa de
-  `pio pkg install -e tdeck-voice` uma vez antes (para haver o Codec2).
+  ninguém fala por cima de uma fala gravada a chegar. A posição: ida e volta
+  (cifrada e em claro, sem altitude), fix velho ou fora dos limites, pacotes
+  cheios que não passam dos 255 bytes, e dois motores: chega no 1.º pacote, no
+  5.º quando o 1.º se perde, e não chega sem fix nem com a partilha desligada.
+  Precisa de `pio pkg install -e tdeck-voice` uma vez antes (para haver o
+  Codec2). O VoxDeck tem testes que comparam o seu protocolo com este motor
+  (`~/PycharmProjects/VoxDeck/tests/run.sh`).
 
 ### Capturas de ecrã
 
@@ -406,6 +411,8 @@ make -C tests/host test
 `make -C tests/host screenshots-radio` faz o mesmo para a app Rádio (`tests/host/sim/out-radio/`): TLE verdadeiros da Celestrak, e um registo, repetidores e spots inventados.
 
 `make -C tests/host screenshots-voice` faz o mesmo para a Voz (`tests/host/sim/out-voice/`): dois T-Decks simulados com o motor e o Codec2 verdadeiros, voz sintética e uma senha gerada na hora.
+
+`make -C tests/host layout-check` corre as capturas das cinco apps em português e em inglês com a ajuda ⓘ aberta em cada ecrã. Mede também todos os avisos do código (`tools/toast_texts.py`). Falha se algum texto ficar cortado ou sair da caixa: a ajuda passa os textos compridos à linha (até 3) e usa letra mais pequena se não couber no ecrã; os avisos têm até 3 linhas.
 
 ### Várias apps no mesmo T-Deck (Launcher)
 
@@ -578,6 +585,14 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   bits por trama em vez de 4 bytes). Gravada: pacotes cheios (255 bytes, ~1,5 s
   de voz a 1200 bit/s) com a bandeira b3; em direto, ~1 s por pacote. Palavra de
   sincronismo 0x56 (nem Meshtastic, nem MeshCore, nem LoRaWAN).
+- **Posição** (opcional, *Configuração › Posição*, desligada por defeito): com
+  a bandeira b4, o 1.º pacote e um em cada 4 levam a posição do GPS, dentro da
+  cifra: latitude e longitude (i32, 1e-7°), altitude (i16, m) e idade do fix
+  (u8, s), 11 bytes. Só vai se o fix tiver menos de 2 min. As *Mensagens*
+  mostram-na num cartão de três linhas, com uma seta para quem falou e a
+  distância. A seta segue o rumo do GPS ou fica com o norte em cima, como na
+  Navegação. As versões anteriores rejeitam estes pacotes, por isso o grupo
+  atualiza todo junto.
 - **Cifra:** AES-256-CCM com 4 bytes de etiqueta; o cabeçalho vai autenticado.
   Chave = PBKDF2-HMAC-SHA256 (4096 voltas) da senha do grupo; o nonce é
   emissor · fluxo · trama (nunca se repete). Impressão da chave para comparar de
@@ -593,7 +608,9 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   silêncio; o fim de uma fala sem o último pacote detecta-se por tempo.
 - **Duty cycle:** janela de uma hora em baldes de um minuto. Só se começa a
   falar com tempo para 2 s; a fala pára sozinha quando o que falta (contado
-  pacote a pacote, com 5 % de margem) acabar.
+  pacote a pacote, com 5 % de margem) acabar. No T-Deck a janela é a do rádio
+  (`src/hw/airguard.*`): conta também as outras apps e o que se emitiu antes
+  de desligar.
 
 | Perfil | Canal | Limite | 1 s de voz a 1200 bit/s, SF7 (gravada) |
 |---|---|---|---|
@@ -607,12 +624,13 @@ a SF11/250 kHz (o alcance do LongFast), ~4 min de voz por hora a 10 %. O separad
 para os SF 7 a 12 com o codec escolhido.
 
 **Cartão** (`/fielddeck/voz/`): cada fala em `AAAAMMDD-HHMMSS-nome.c2`
-(formato do `c2enc`/`c2dec`; os pacotes perdidos repetem a trama anterior).
+(formato do `c2enc`/`c2dec`; os pacotes perdidos repetem a trama anterior) e
+uma linha por fala em `falas.csv` (quem, posição, codec, sinal).
 
 Consola série: `info`, `beep`, `reboot`, `launcher`.
 
-Limitações: não testado no T-Deck (ganho do ES7210, volume, carga do CPU com o
-700C). Meio-duplex, sem retransmissões nem confirmação de entrega (um pacote
+Ensaiado num T-Deck real com o VoxDeck (estação de teste no uConsole com SX1262), a 2400 bit/s e SF7.
+Limitações: meio-duplex, sem retransmissões nem confirmação de entrega (um pacote
 perdido fica em silêncio). Sem
 encaminhamento: só chega a quem ouve diretamente. No perfil de 869,525 MHz a voz
 partilha o canal com a rede Meshtastic europeia (outro SF e outra palavra de
@@ -819,3 +837,26 @@ seu país. Na Europa (ETSI EN 300 220), as apps limitam o tempo de emissão:
   de cada pacote, deixa pausas entre pacotes, só deixa começar a falar com
   tempo para 2 s e pára a fala no limite. Em radioamador (licença precisa) não há limite de tempo, a voz não vai
   cifrada e cada pacote leva o indicativo.
+
+**O limite é obrigatório e sobrevive a desligar.** Por baixo das regras de cada
+app, o próprio rádio (`src/hw/airguard.*`, `src/app/airledger.h`) recusa
+qualquer pacote que passe do limite da última hora. Nenhuma app nem nenhuma
+definição passa por cima. Vale o mais apertado entre o limite da app e o da
+sub-banda ETSI da frequência; só o perfil de radioamador dispensa o da banda.
+
+- O tempo emitido conta-se **em conjunto por todas as apps**: falar na Voz
+  gasta o tempo do M-Powered e do MeshCore na mesma hora, mesmo que estejam
+  noutra sub-banda (conta a mais, nunca a menos). Assim o mesmo T-Deck nunca
+  passa do limite.
+- Fica guardado na NVS, que é comum a todas as apps. Grava-se logo que haja
+  3 s por guardar, de resto no máximo a cada minuto, e também antes de
+  reiniciar. **Desligar, reiniciar ou mudar de app pelo Launcher não apaga a
+  conta.** Num corte de energia perdem-se no máximo uns 3 s.
+- Com hora de confiança (GPS, telemóvel, ou reinício sem corte de energia), o
+  tempo que esteve desligado desconta-se. Sem ela, o que estava guardado conta
+  como se fosse de agora, por cautela, até o GPS acertar a hora.
+- Com o limite esgotado:
+  - o M-Powered guarda as mensagens na fila ("DUTY" na barra);
+  - o MeshCore espera para enviar ("DUTY" na barra);
+  - a Cobertura deixa de sondar ("DUTY" na barra);
+  - a Voz não deixa falar ("DUTY" na barra).

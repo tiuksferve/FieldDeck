@@ -1,5 +1,6 @@
 #include "voice/voice_config.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,6 +45,7 @@ void toEngine(const Config& c, voice::Settings& s, const voice::Key& key) {
   s.dutyPct = dutyOf(c);
   s.autoPlay = c.autoPlay;
   s.live = c.live;
+  s.sharePos = c.sharePos;
 }
 
 }  // namespace vcfg
@@ -60,9 +62,19 @@ bool load() {
   Preferences p;
   if (!p.begin(MD_NVS_NS, true)) return false;
   bool ok = false;
-  if (p.getBytesLength("cfg") == sizeof(Config)) {
+  // A versão 2 acabava em screenOffS: o que vem depois fica com os valores de origem.
+  constexpr size_t V2_SIZE = (offsetof(Config, sharePos) + alignof(Config) - 1) / alignof(Config) * alignof(Config);
+  const size_t len = p.getBytesLength("cfg");
+  if (len == sizeof(Config) || len == V2_SIZE) {
     Config tmp;
-    ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == VERSION;
+    ok = p.getBytes("cfg", &tmp, len) == len;
+    if (ok && tmp.version == 2) {
+      const Config d;
+      tmp.sharePos = d.sharePos;
+      tmp.compass = d.compass;
+      tmp.version = VERSION;
+    }
+    ok = ok && tmp.version == VERSION;
     if (ok) g_cfg = tmp;
   }
   p.end();

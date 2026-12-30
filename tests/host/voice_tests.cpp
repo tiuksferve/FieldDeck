@@ -131,6 +131,66 @@ static void testAirtimeWindow() {
   CHECK(w.lastHourMs(70 * 60000) == 2100);
 }
 
+// O tempo no ar guardado na NVS (hw/airguard): reiniciar não o apaga.
+static void testAirLedgerRestore() {
+  const uint32_t LIM = 360000;  // 10 %
+  AirLedger a;
+  a.add(5 * 60000, 20000);   // ao minuto 5 deste arranque
+  a.add(40 * 60000, 15000);  // ao minuto 40
+  CHECK(a.lastHourMs(41 * 60000) == 35000);
+  AirRecord r;
+  r.fill(a, 41 * 60000, 1800000000);  // guarda-se ao minuto 41, com hora
+  CHECK(r.valid() && !r.empty() && r.epoch == 1800000000);
+  CHECK(r.ms[36] == 20000 && r.ms[1] == 15000);
+
+  // 1) reinício sem hora (corte de energia): conta tudo como recente
+  AirLedger b;
+  r.restoreInto(b, AirRecord::shiftMin(r.epoch, 0));
+  CHECK(b.shift() == 0 && b.lastHourMs(0) == 35000);
+  b.add(0, 1000);  // e o que se emite agora soma-se
+  CHECK(b.lastHourMs(1000) == 36000);
+  // o de há 36 min sai ao fim de 24 (+1 por cautela) minutos de arranque
+  CHECK(b.lastHourMs(24 * 60000) == 36000);
+  CHECK(b.lastHourMs(25 * 60000) == 16000);
+  CHECK(b.lastHourMs(61 * 60000) == 0);
+
+  // 2) com hora: os 30 min desligado descontam-se logo
+  AirLedger d;
+  r.restoreInto(d, AirRecord::shiftMin(r.epoch, r.epoch + 30 * 60 + 15));
+  CHECK(d.shift() == 30);
+  CHECK(d.lastHourMs(0) == 15000);  // 36 + 30 = 66 min: já saiu; 1 + 30 = 31: conta
+  // 3) hora para trás, ou guardado sem hora: conta tudo (por cautela)
+  CHECK(AirRecord::shiftMin(1800000000, 1700000000) == 0);
+  CHECK(AirRecord::shiftMin(0, 1800000000) == 0);
+  // 4) arranca sem hora e acerta quando ela chega (setShift)
+  AirLedger e;
+  r.restoreInto(e, 0);
+  CHECK(e.lastHourMs(60000) == 35000);
+  e.setShift(30);
+  CHECK(e.lastHourMs(60000) == 15000);
+  // 5) reinícios seguidos, sem hora: a idade continua a contar e acaba por sair
+  AirLedger f;
+  r.restoreInto(f, 0);
+  for (int boot = 0; boot < 70; boot++) {
+    AirRecord k;
+    k.fill(f, 60000, 0);  // um minuto em cada arranque
+    f = AirLedger();
+    k.restoreInto(f, 0);
+  }
+  CHECK(f.lastHourMs(0) == 0);
+  // 6) hora cheia de antes: não se emite até sair o primeiro minuto
+  AirLedger g;
+  uint32_t in[AirLedger::N] = {};
+  for (int k = 0; k < 6; k++) in[k] = 60000;  // 6 min seguidos = 360 s
+  g.restore(in, 0);
+  CHECK(g.lastHourMs(0) == LIM);
+  CHECK(g.waitForMs(0, LIM, 1) == 56 * 60000);  // o de há 5 min faz 61 daqui a 56
+  CHECK(g.waitForMs(0, LIM, 60001) == 56 * 60000 + 60000);
+  AirRecord gr;
+  gr.fill(g, 0, 0);
+  CHECK(gr.ms[0] == 60000 && gr.ms[5] == 60000 && gr.ms[6] == 0);
+}
+
 static void testKeys() {
   Key a, b, c, none;
   keyFromPassphrase("pato-bravo-azul", a);
@@ -751,6 +811,167 @@ static void testStreams() {
   CHECK(firstStream(2u << 16) == (2u << 16) + 1);
 }
 
+// ── posição do emissor (PF_POS) ─────────────────────────────────────────────
+static bool g_fix = true;
+static bool posA(Position& out) { return g_fix && makePosition(38.7071234, -9.1355678, true, 85.4f, 3500, out); }
+
+static void testPosition() {
+  Position ps;
+  CHECK(makePosition(38.7071234, -9.1355678, true, 85.4f, 3500, ps));
+  CHECK(ps.latE7 == 387071234 && ps.lonE7 == -91355678 && ps.altM == 85 && ps.ageS == 3 && ps.hasAlt());
+  CHECK(makePosition(-33.9, 151.2, false, 0, 0, ps) && !ps.hasAlt());
+  CHECK(!makePosition(0, 0, true, 10, 0, ps));                   // sem fix (0, 0)
+  CHECK(!makePosition(91, 10, true, 10, 0, ps));                 // fora dos limites
+  CHECK(!makePosition(38.7, -9.1, true, 10, 121000, ps));        // fix velho de mais
+  CHECK(makePosition(38.7, -9.1, true, 10, 120000, ps) && ps.ageS == 120);
+  // pacote cifrado com nome e posição: tudo dentro da cifra
+  char pass[24];
+  randomPassphrase(pass, sizeof(pass), rnd);
+  Key k;
+  keyFromPassphrase(pass, k);
+  const Codec& c = *codecById(MODE_2400);
+  Packet p;
+  p.enc = true;
+  p.mode = MODE_2400;
+  p.sender = 9;
+  p.stream = 10;
+  p.hasName = true;
+  snprintf(p.name, sizeof(p.name), "Rui");
+  p.hasPos = posA(p.pos);
+  CHECK(p.hasPos);
+  p.nFrames = uint8_t(framesPerPacket(c, true, true, 0, true, true));
+  std::vector<uint8_t> fr(size_t(p.nFrames) * c.bytes()), back(fr.size());
+  for (auto& b : fr) b = uint8_t(rnd() >> 7);
+  uint8_t buf[MAX_PACKET];
+  const size_t n = buildPacket(p, fr.data(), &k, buf, sizeof(buf));
+  CHECK(n && n <= MAX_PACKET && n == packetSize(p, c));
+  CHECK(buf[1] & PF_POS);
+  Packet q;
+  CHECK(parsePacket(buf, n, &k, q, back.data(), back.size()) == PR_OK);
+  CHECK(q.hasPos && q.pos.latE7 == p.pos.latE7 && q.pos.lonE7 == p.pos.lonE7 && q.pos.altM == 85 && q.pos.ageS == 3);
+  CHECK(!strcmp(q.name, "Rui") && q.nFrames == p.nFrames && back == fr);
+  // sem a posição cabem mais tramas; com ela, os pacotes cheios nunca passam dos 255 bytes
+  for (int i = 0; i < codecCount(); i++) {
+    const Codec& ci = *codecAt(i);
+    for (int enc = 0; enc < 2; enc++) {
+      Packet x;
+      x.enc = enc;
+      x.mode = ci.id;
+      x.hasName = x.hasPos = true;
+      memset(x.name, 'n', NAME_BYTES);
+      if (!enc) memset(x.call, 'C', CALL_MAX);
+      x.nFrames = uint8_t(framesPerPacket(ci, enc, true, enc ? 0 : CALL_MAX, true, true));
+      CHECK(packetSize(x, ci) <= MAX_PACKET);
+      CHECK(x.nFrames <= framesPerPacket(ci, enc, true, enc ? 0 : CALL_MAX, true, false));
+    }
+  }
+  // radioamador (em claro), sem altitude
+  Packet h;
+  h.mode = MODE_2400;
+  h.sender = 1;
+  h.stream = 2;
+  snprintf(h.call, sizeof(h.call), "CT7BRA");
+  h.hasPos = makePosition(41.1, -8.6, false, 0, 0, h.pos);
+  h.nFrames = 10;
+  const size_t hn = buildPacket(h, fr.data(), nullptr, buf, sizeof(buf));
+  CHECK(hn == HEADER + 1 + 6 + POS_BYTES + 1 + 60);
+  CHECK(parsePacket(buf, hn, nullptr, q, back.data(), back.size()) == PR_OK && q.hasPos && !q.pos.hasAlt() &&
+        q.pos.latE7 == 411000000);
+  // um pacote com a bandeira mas sem os bytes da posição é rejeitado
+  buf[1] |= PF_POS;
+  Packet t = h;
+  t.hasPos = false;
+  const size_t tn = buildPacket(t, fr.data(), nullptr, buf, sizeof(buf));
+  buf[1] |= PF_POS;
+  CHECK(parsePacket(buf, tn, nullptr, q, back.data(), back.size()) == PR_BAD);
+  // latitude fora dos limites: rejeitado
+  h.pos.latE7 = 950000000;
+  const size_t bn = buildPacket(h, fr.data(), nullptr, buf, sizeof(buf));
+  CHECK(parsePacket(buf, bn, nullptr, q, back.data(), back.size()) == PR_BAD);
+
+  // dois T-Deck: A partilha a posição, B recebe-a (fala gravada de 20 s: vários pacotes)
+  uint8_t *pa = pool(), *pb = pool();
+  Store sa, sb;
+  sa.begin(pa);
+  sb.begin(pb);
+  Engine A, B;
+  g_eng[0] = &A;
+  g_eng[1] = &B;
+  Hooks ha;
+  ha.send = sendA;
+  ha.channelBusy = busyFn;
+  ha.nowMs = nowMs;
+  ha.epoch = epochNow;
+  ha.position = posA;
+  Hooks hb = ha;
+  hb.send = sendB;
+  hb.position = nullptr;
+  A.begin(ha, &sa, 0x31313131, 5u << 16);
+  B.begin(hb, &sb, 0x42424242, 6u << 16);
+  Settings s = baseSettings("CT7BRA", pass);
+  s.live = false;
+  s.mode = MODE_2400;
+  s.sharePos = true;
+  A.configure(s);
+  Settings sbs = baseSettings("Rui", pass);
+  sbs.mode = MODE_2400;
+  B.configure(sbs);
+  g_air = Air();
+  CODEC2* enc = codec2_create(MODE_2400);
+  talk(A, enc, 20.0);
+  CHECK(sa.count() == 1 && sa.at(0)->hasPos && sa.at(0)->pos.latE7 == 387071234);
+  CHECK(sb.count() == 1 && sb.at(0)->done && sb.at(0)->got == sb.at(0)->frames);
+  CHECK(sb.at(0)->hasPos && sb.at(0)->pos.latE7 == 387071234 && sb.at(0)->pos.lonE7 == -91355678);
+  CHECK(sb.at(0)->pos.altM == 85 && int32_t(g_now - sb.at(0)->posMs) >= 3000);
+  // o 1.º pacote perde-se: a posição chega no 5.º
+  g_air = Air();
+  g_air.dropEvery = 1000;
+  g_air.n = 999;  // o próximo (o 1.º desta fala) perde-se
+  talk(A, enc, 20.0);
+  CHECK(sb.count() == 2 && sb.at(0)->hasPos && sb.at(0)->got < sb.at(0)->frames);
+  // sem fix: sai sem posição (e B não inventa nenhuma)
+  g_fix = false;
+  g_air = Air();
+  talk(A, enc, 5.0);
+  CHECK(sb.count() == 3 && !sb.at(0)->hasPos && sb.at(0)->done);
+  g_fix = true;
+  // sem partilhar: nenhum pacote leva a posição, e cabe a mesma voz de antes
+  s.sharePos = false;
+  A.configure(s);
+  g_air = Air();
+  talk(A, enc, 5.0);
+  CHECK(sb.count() == 4 && !sb.at(0)->hasPos && !sa.at(0)->hasPos);
+  // RX na barra de cima: aceso logo depois de um pacote, apaga-se 1,5 s depois
+  CHECK(B.rxRecent(1500));
+  g_now += 1600;
+  CHECK(!B.rxRecent(1500));
+  {  // um pacote de outro grupo também acende o RX (o canal está a ser usado)
+    Engine C;
+    Store sc;
+    uint8_t* pc = pool();
+    sc.begin(pc);
+    Hooks hc;
+    hc.nowMs = nowMs;
+    C.begin(hc, &sc, 0x77777777, 7u << 16);
+    C.configure(baseSettings("C", "outra-senha-longa"));
+    CHECK(!C.rxRecent(1500));
+    Packet op;
+    op.enc = true;
+    op.mode = MODE_2400;
+    op.sender = 1;
+    op.stream = 2;
+    op.nFrames = 3;
+    uint8_t ob[MAX_PACKET], fr3[3 * 6] = {};
+    const size_t on = buildPacket(op, fr3, &A.settings().key, ob, sizeof(ob));
+    C.onPacket(ob, on, 5, -100);
+    CHECK(C.stats().rxOtherKey == 1 && C.rxRecent(1500) && sc.count() == 0);
+    free(pc);
+  }
+  codec2_destroy(enc);
+  free(pa);
+  free(pb);
+}
+
 int main() {
   testMic();
   testStreams();
@@ -759,9 +980,11 @@ int main() {
   testBits();
   testAirtime();
   testAirtimeWindow();
+  testAirLedgerRestore();
   testKeys();
   testPackets();
   testEngine();
+  testPosition();
   testC2File();
   printf("voice_tests: %d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

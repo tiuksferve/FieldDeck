@@ -29,6 +29,8 @@ class RadioIface {
   virtual ~RadioIface() {}
   virtual bool transmit(const uint8_t* buf, size_t len) = 0;  // bloqueia até sair
   virtual bool channelBusy() { return false; }                // a receber algo agora
+  // O duty cycle que o rádio obriga a cumprir (também o de antes de reiniciar).
+  virtual bool txAllowed(size_t len) { return true; }
 };
 
 // O que o nó sabe de si próprio (GPS, bateria), lido a pedido.

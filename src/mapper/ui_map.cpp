@@ -48,8 +48,7 @@ static uint16_t levelColor(float snr) {
 static float sampleSnr(const cov::Sample& s) { return s.hasUp && s.snrUp < s.snr ? s.snrUp : s.snr; }
 
 void toast(const char* text) {
-  snprintf(toastText, sizeof(toastText), "%s", text);
-  toastUntil = millis() + 2500;
+  toastSet(text, 2500);
   dirty = true;
 }
 
@@ -96,6 +95,10 @@ static void drawTopBar() {
   else if (specRunning()) {
     tb.alert = "ESP";
     tb.alertColor = C_GOLD;
+  }
+  else if (D.dutyHeld && D.dutyHeld()) {
+    tb.alert = "DUTY";
+    tb.alertColor = C_ORANGE;
   }
   else {
     tb.alert = cov::netShort(a);

@@ -25,3 +25,4 @@ tests/host/voice_tests
 tests/host/c2.a
 tests/host/sim/screenshots_voice
 tests/host/sim/out-voice/
+tests/host/sim/toasts.txt

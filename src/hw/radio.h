@@ -12,7 +12,14 @@ struct LoRaParams {
   uint16_t preamble = 16;
   int8_t powerDbm = 14;
   bool boostedGain = true;
+  // Duty cycle (hw/airguard): vale o mais apertado entre dutyPct e o da banda
+  // ETSI da frequência; licensed (radioamador) dispensa o da banda.
+  float dutyPct = 100;
+  bool licensed = false;
 };
+
+// % por hora que o rádio vai obrigar a cumprir com estes parâmetros.
+float dutyLimitPct(const LoRaParams& p);
 
 class LoRaRadio {
  public:
@@ -25,7 +32,11 @@ class LoRaRadio {
   // Chama fn(buf, len, snr, rssi) para cada pacote recebido.
   typedef void (*RxFn)(const uint8_t* buf, size_t len, float snr, int16_t rssi);
   void poll(RxFn fn, size_t minLen = 1);
-  bool transmit(const uint8_t* buf, size_t len);  // bloqueia até sair
+  // Bloqueia até sair. false sem emitir se o pacote passa do duty cycle da
+  // última hora (contado por todas as apps, também antes de reiniciar).
+  bool transmit(const uint8_t* buf, size_t len);
+  bool txAllowed(size_t len);  // este pacote cabe agora no duty cycle?
+  bool dutyHeld();             // ficou um pacote de fora há pouco, ou a hora está cheia
   bool channelBusy();                             // cabeçalho LoRa a meio
   uint32_t airtimeMs(size_t len);
   // Espectro: fixa o filtro e mede o RSSI instantâneo (dBm) em qualquer

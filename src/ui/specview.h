@@ -79,8 +79,7 @@ static void svFmtMHz(float mhz, char* out, size_t cap) {
 }
 
 static void svToast(const char* s) {
-  snprintf(toastText, sizeof(toastText), "%s", s);
-  toastUntil = millis() + 2500;
+  toastSet(s, 2500);
 }
 
 static bool specRunning() { return svRunning; }

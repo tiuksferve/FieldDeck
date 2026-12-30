@@ -7,20 +7,27 @@
 //
 //  0     0xFD                   (FieldDeck Voz)
 //  1     bandeiras: b0 cifrado · b1 último · b2 leva nome · b3 gravada (enviada
-//        depois de acabar de falar: tocar só quando chegar toda) · b5–7 versão (1)
+//        depois de acabar de falar: tocar só quando chegar toda) · b4 leva
+//        posição · b5–7 versão (1)
 //  2     modo Codec2 (CODEC2_MODE_*)
 //  3–6   emissor (u32 LE, aleatório na 1.ª vez, fica no NVS)
 //  7–10  fluxo (u32 LE, cresce a cada fala)
 //  11–12 primeira trama (u16 LE)
 //  13    hash da chave (1.º byte do SHA-256; 0 sem cifra)
 //  sem cifra: 14  tamanho do indicativo (0–10) e o indicativo (radioamador)
-//  corpo: [nome: tamanho + UTF-8, só com b2] · n.º de tramas · bits das tramas
+//  corpo: [nome: tamanho + UTF-8, só com b2] · [posição, só com b4: latitude e
+//  longitude (i32 LE, 1e-7 °), altitude (i16 LE, m; −32768 = sem altitude),
+//  idade do fix (u8, s)] · n.º de tramas · bits das tramas
+//  O nome e a posição vão no 1.º pacote e a cada 4. Quem tem uma versão sem a
+//  posição rejeita os pacotes que a levam: o grupo atualiza junto.
 //  cifrado: o corpo vai em AES-256-CCM, com o cabeçalho (0–13) autenticado e
 //  4 bytes de etiqueta no fim. Nonce = emissor · fluxo · primeira trama · 0…
 //  (único: o fluxo nunca se repete para o mesmo emissor e a mesma chave).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+
+#include "app/airledger.h"
 
 namespace voice {
 
@@ -70,7 +77,22 @@ constexpr size_t TAG = 4;
 constexpr size_t MAX_PACKET = 255;
 constexpr size_t NAME_BYTES = 20;  // bytes UTF-8
 constexpr size_t CALL_MAX = 10;
-enum : uint8_t { PF_ENC = 1, PF_LAST = 2, PF_NAME = 4, PF_REC = 8 };
+enum : uint8_t { PF_ENC = 1, PF_LAST = 2, PF_NAME = 4, PF_REC = 8, PF_POS = 16 };
+
+// Posição do emissor (GPS), no 1.º pacote e a cada 4.
+constexpr size_t POS_BYTES = 11;
+constexpr int16_t NO_ALT = -32768;
+constexpr uint32_t POS_MAX_AGE_S = 120;  // um fix mais velho do que isto não se envia
+struct Position {
+  int32_t latE7 = 0, lonE7 = 0;  // graus × 10⁷
+  int16_t altM = NO_ALT;
+  uint8_t ageS = 0;              // idade do fix quando o pacote saiu
+  double lat() const { return latE7 / 1e7; }
+  double lon() const { return lonE7 / 1e7; }
+  bool hasAlt() const { return altM != NO_ALT; }
+};
+// GPS → posição a enviar (false = sem fix, fora dos limites ou velho de mais).
+bool makePosition(double lat, double lon, bool hasAlt, float altM, uint32_t ageMs, Position& out);
 
 struct Packet {
   bool enc = false, last = false;
@@ -82,6 +104,8 @@ struct Packet {
   char call[CALL_MAX + 1] = "";  // só sem cifra
   char name[NAME_BYTES + 1] = "";  // só com PF_NAME
   bool hasName = false;
+  bool hasPos = false;     // PF_POS
+  Position pos;
   uint8_t nFrames = 0;
 };
 
@@ -101,32 +125,22 @@ void unpackBits(const uint8_t* in, int n, const Codec& c, uint8_t* frames);
 
 // Quantas tramas por pacote, sem passar dos 255 bytes. Em direto, até ~1 s de
 // voz (quem ouve não espera mais do que isso); gravada (full), o pacote vai
-// cheio: menos pacotes, menos cabeçalhos e preâmbulos.
-int framesPerPacket(const Codec& c, bool enc, bool withName, size_t callLen, bool full = false);
+// cheio: menos pacotes, menos cabeçalhos e preâmbulos. withName = um pacote com
+// o nome (o 1.º e a cada 4); withPos = esses pacotes levam também a posição.
+int framesPerPacket(const Codec& c, bool enc, bool withName, size_t callLen, bool full = false, bool withPos = false);
 // Tempo no ar por segundo de voz (ms), com pacotes cheios.
 float airPerSecondMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full = false);
 // Tempo no ar de uma fala com `frames` tramas (o nome no 1.º e a cada 4 pacotes).
-uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full, int frames, int* packets = nullptr);
+uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full, int frames, int* packets = nullptr,
+                      bool withPos = false);
 // Dá para ouvir enquanto se fala? (cada pacote sai mais depressa do que dura,
 // com folga para esperar pelo canal livre).
 bool realtime(const Radio& r, const Codec& c, bool enc, size_t callLen);
 
 // ── tempo no ar (duty cycle) ────────────────────────────────────────────────
-// Janela deslizante de uma hora, em 60 baldes de um minuto.
-class Airtime {
- public:
-  void add(uint32_t nowMs, uint32_t ms);
-  uint32_t lastHourMs(uint32_t nowMs) const;
-  // Quanto falta até haver `needMs` livres dentro do limite (ms; 0 = já há;
-  // UINT32_MAX = nunca, needMs passa do limite).
-  uint32_t waitForMs(uint32_t nowMs, uint32_t limitMs, uint32_t needMs) const;
-  void clear();
-
- private:
-  uint32_t ms_[60] = {};
-  uint32_t minute_[60] = {};  // que minuto (nowMs/60000) está em cada balde
-  bool live(int i, uint32_t m) const;
-};
+// Janela deslizante de uma hora, em 60 baldes de um minuto: a mesma do rádio
+// (app/airledger.h), que no T-Deck também guarda o que se emitiu antes de reiniciar.
+using Airtime = AirLedger;
 
 // ── ficheiro .c2 (como o c2enc/c2dec do Codec2) ─────────────────────────────
 // Cabeçalho de 7 bytes: C0 DE C2, versão 1.0, modo, bandeiras.

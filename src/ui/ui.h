@@ -50,6 +50,9 @@ void splashRedraw();          // simulador: redesenha o quadro atual
 void handle(const InputEvent& ev);
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys);  // leitura do ecrã tátil (n = 0: levantou)
 void loop();        // redesenha quando há mudanças; desliga o ecrã
+#ifdef UI_LAYOUT_CHECK
+void layoutProbe();  // simuladores: a ajuda do ecrã atual, à procura de textos cortados
+#endif
 bool animating();   // uma lista ainda está a deslizar (o próximo loop() desenha)
 bool screenIsOn();  // false = apagado (travado ou em repouso)
 bool notifying();   // o aviso animado de mensagem direta está no ecrã

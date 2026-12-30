@@ -186,8 +186,21 @@ static void cardBox(int x, int y, int w, int h, bool sel) {
   }
 }
 // ── estado comum ────────────────────────────────────────────────────────────
-static char toastText[64] = "";
+static char toastText[160] = "";  // até 3 linhas
 static uint32_t toastUntil = 0;
+static int16_t toastBox[4] = {};  // onde ficou o aviso (x, y, l, a): um toque lá fecha-o
+
+// Verificação dos textos (só nos simuladores, com -DUI_LAYOUT_CHECK): um texto
+// cortado ou fora da caixa fica escrito na saída e conta como falha.
+#ifdef UI_LAYOUT_CHECK
+static int layoutIssues = 0;
+static void layoutIssue(const char* what, const char* text) {
+  printf("LAYOUT %s: %s\n", what, text);
+  layoutIssues++;
+}
+#else
+static inline void layoutIssue(const char*, const char*) {}
+#endif
 static constexpr int FIELD_VALUE_LEN = 190;
 static bool editing = false;
 static char editBuf[FIELD_VALUE_LEN] = "";
@@ -210,7 +223,7 @@ struct Hit {
 static Hit hits[72];
 static int nHits = 0;
 static int topTab = 0, topTabs = 1;  // para os deslizes entre separadores
-static char hintText[200];  // teclas do ecrã (vão para a ajuda ⓘ)
+static char hintText[400];  // teclas do ecrã (vão para a ajuda ⓘ)
 static bool touchUi = false;  // há ecrã tátil: desenhar os botões do mapa
 static bool tabGrid = false;  // grelha dos separadores aberta
 
@@ -1058,7 +1071,9 @@ static void sectionLabel(int x, int y, const char* s, int right = W - 8) {
 
 // Teclas do ecrã: "Tecla|o que faz;Tecla|o que faz;texto solto". Não se
 // desenham: vão para a ajuda (ⓘ no título).
-static void drawHint(const char* s) { snprintf(hintText, sizeof(hintText), "%s", s); }
+static void drawHint(const char* s) {
+  if (snprintf(hintText, sizeof(hintText), "%s", s) >= int(sizeof(hintText))) layoutIssue("ajuda cortada", s);
+}
 
 // ── ícones dos separadores (16×16, centro em cx, cy) ─────────────────────────
 enum TabIcon : uint8_t { TI_PEOPLE, TI_CHAT, TI_HASH, TI_MAP, TI_COMPASS, TI_TOWER, TI_CHART, TI_SNIFF, TI_WAVE,
@@ -1275,18 +1290,35 @@ static void drawNavBar() {
   }
 }
 
+// Mostra um aviso em baixo; os compridos ficam mais tempo, para dar para ler.
+static void toastSet(const char* text, uint32_t ms) {
+  snprintf(toastText, sizeof(toastText), "%s", text);
+  const size_t n = strlen(toastText);
+  toastUntil = millis() + ms + (n > 48 ? uint32_t(n - 48) * 30 : 0);
+#ifdef UI_LAYOUT_CHECK
+  static char lines[4][120];
+  if (strlen(text) >= sizeof(toastText) || wrap(text, W - 44, lines, 4, F_BODY) > 3) layoutIssue("aviso n\xC3\xA3o cabe", text);
+#endif
+}
+
 static const char* helpTitle = "";
+// A ajuda ⓘ: "Tecla|o que faz;…". Os textos compridos passam à linha (até 3);
+// se a caixa não couber, a letra fica mais pequena. Fecha com qualquer tecla ou
+// com um toque em qualquer sítio do ecrã.
 static void drawHelp() {
   if (!helpOpen || !hintText[0] || tabGrid) return;
-  // segmentos "Tecla|o que faz"
-  struct Seg { char key[24], label[64]; };
-  Seg segs[10];
+  constexpr int MAX_SEGS = 12, MAX_LINES = 3;
+  struct Seg { char key[24], label[160]; };
+  static Seg segs[MAX_SEGS];
+  static char lines[MAX_SEGS][MAX_LINES + 1][120];
+  static int nLines[MAX_SEGS];
   int n = 0;
-  for (const char* s = hintText; *s && n < 10;) {
+  for (const char* s = hintText; *s;) {
     const char* e = strchr(s, ';');
     size_t len = e ? size_t(e - s) : strlen(s);
-    char tmp[96];
-    if (len >= sizeof(tmp)) len = sizeof(tmp) - 1;
+    if (n == MAX_SEGS) { layoutIssue("ajuda com teclas a mais", hintText); break; }
+    char tmp[200];
+    if (len >= sizeof(tmp)) { layoutIssue("tecla da ajuda comprida", s); len = sizeof(tmp) - 1; }
     memcpy(tmp, s, len);
     tmp[len] = 0;
     s += len + (e ? 1 : 0);
@@ -1301,46 +1333,90 @@ static void drawHelp() {
     }
     n++;
   }
-  const int RH = 20, w = W - 48, h = 34 + n * RH + 22, x = (W - w) / 2, y = TOP + (BOTTOM - TOP - h) / 2;
+  const int w = W - 28, x = (W - w) / 2, avail = BOTTOM - TOP - 6;
+  int kwMax = 0;
+  for (int i = 0; i < n; i++) {
+    int kw = segs[i].key[0] ? txtW(segs[i].key, F_SMALL) + 12 : 0;
+    if (kw && kw < 22) kw = 22;
+    if (kw > kwMax) kwMax = kw;
+  }
+  const int lx = x + 12 + (kwMax ? kwMax + 8 : 0), labelW = x + w - 10 - lx;
+  // primeiro com a letra normal; se não couber, com a pequena
+  const lgfx::IFont* f = F_BODY;
+  int lineH = 15, h = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    f = pass ? F_SMALL : F_BODY;
+    lineH = pass ? 13 : 15;
+    h = 30 + 18;
+    for (int i = 0; i < n; i++) {
+      nLines[i] = wrap(segs[i].label, labelW, lines[i], MAX_LINES + 1, f);
+      if (!nLines[i]) nLines[i] = 1, lines[i][0][0] = 0;
+      h += (nLines[i] > MAX_LINES ? MAX_LINES : nLines[i]) * lineH + 5;
+    }
+    if (h <= avail) break;
+  }
+  for (int i = 0; i < n; i++)
+    if (nLines[i] > MAX_LINES) {
+      layoutIssue("texto da ajuda n\xC3\xA3o cabe", segs[i].label);
+      nLines[i] = MAX_LINES;
+    }
+  if (h > avail) {
+    layoutIssue("ajuda maior do que o ecr\xC3\xA3", hintText);
+    h = avail;
+  }
+  const int y = TOP + (BOTTOM - TOP - h) / 2;
   cv.fillRoundRect(x + 3, y + 4, w, h, 10, C_BG);  // sombra
   cv.fillRoundRect(x, y, w, h, 10, C_PANEL);
   cv.drawRoundRect(x, y, w, h, 10, C_ACCENT);
-  txt(x + 12, y + 14, L("Teclas", "Keys"), C_DIM, F_SMALLB, textdatum_t::middle_left);
-  txt(x + 12 + txtW(L("Teclas", "Keys"), F_SMALLB) + 6, y + 14, helpTitle, C_TEXT, F_BOLD,
-      textdatum_t::middle_left);
+  const char* keysWord = L("Teclas", "Keys");
+  const int tx = x + 12 + txtW(keysWord, F_SMALLB) + 6;
+  char title[64];
+  fit(helpTitle, x + w - 10 - tx, title, sizeof(title), F_BOLD);
+  txt(x + 12, y + 14, keysWord, C_DIM, F_SMALLB, textdatum_t::middle_left);
+  txt(tx, y + 14, title, C_TEXT, F_BOLD, textdatum_t::middle_left);
   cv.drawFastHLine(x + 10, y + 27, w - 20, C_LINE);
-  int kwMax = 0;
+  int ry = y + 31;
   for (int i = 0; i < n; i++) {
-    int kw = txtW(segs[i].key, F_SMALL) + 12;
-    if (kw > kwMax) kwMax = kw;
-  }
-  for (int i = 0; i < n; i++) {
-    const int ry = y + 33 + i * RH;
+    const int rh = nLines[i] * lineH + 5;
+    if (ry + rh > y + h - 16) break;  // (só se a ajuda for maior do que o ecrã)
     if (segs[i].key[0]) {
       int kw = txtW(segs[i].key, F_SMALL) + 12;
       if (kw < 22) kw = 22;
       const int kx = x + 12 + (kwMax - kw) / 2;
-      cv.fillRoundRect(kx, ry + 2, kw, 15, 4, C_PANEL2);
-      cv.drawRoundRect(kx, ry + 2, kw, 15, 4, C_LINE);
-      txt(kx + kw / 2, ry + 10, segs[i].key, C_TEXT, F_SMALL, textdatum_t::middle_center);
+      cv.fillRoundRect(kx, ry + 2 + (lineH - 15) / 2, kw, 15, 4, C_PANEL2);
+      cv.drawRoundRect(kx, ry + 2 + (lineH - 15) / 2, kw, 15, 4, C_LINE);
+      txt(kx + kw / 2, ry + 2 + lineH / 2, segs[i].key, C_TEXT, F_SMALL, textdatum_t::middle_center);
     }
-    char f[80];
-    fit(segs[i].label, w - kwMax - 34, f, sizeof(f), F_BODY);
-    txt(x + 22 + kwMax, ry + 10, f, C_TEXT, F_BODY, textdatum_t::middle_left);
+    for (int k = 0; k < nLines[i]; k++)
+      txt(lx, ry + 2 + lineH / 2 + k * lineH, lines[i][k], C_TEXT, f, textdatum_t::middle_left);
+    ry += rh;
   }
-  txt(x + w / 2, y + h - 11, L("? ou toque para fechar", "? or tap to close"), C_FAINT, F_SMALL,
+  txt(x + w / 2, y + h - 10, L("Qualquer tecla ou toque fecha", "Any key or tap closes"), C_FAINT, F_SMALL,
       textdatum_t::middle_center);
 }
 
+// O aviso de baixo: até 3 linhas, partidas nas palavras.
 static void drawToast() {
   drawNavBar();
   drawHelp();
+  toastBox[2] = 0;
   if (!toastText[0] || millis() > toastUntil) return;
-  int w = txtW(toastText, F_BODY) + 24;
-  int x = (W - w) / 2, y = BOTTOM - 30;
-  cv.fillRoundRect(x, y, w, 22, 11, C_PANEL2);
-  cv.drawRoundRect(x, y, w, 22, 11, C_ACCENT);
-  txt(W / 2, y + 11, toastText, C_TEXT, F_BODY, textdatum_t::middle_center);
+  static char lines[4][120];
+  int nl = wrap(toastText, W - 44, lines, 4, F_BODY);
+  if (nl > 3) {
+    layoutIssue("aviso n\xC3\xA3o cabe", toastText);
+    nl = 3;
+  }
+  int lw = 0;
+  for (int i = 0; i < nl; i++) {
+    const int tw = txtW(lines[i], F_BODY);
+    if (tw > lw) lw = tw;
+  }
+  const int w = lw + 24, h = 22 + (nl - 1) * 15, x = (W - w) / 2, y = BOTTOM - 8 - h;
+  cv.fillRoundRect(x, y, w, h, nl > 1 ? 9 : 11, C_PANEL2);
+  cv.drawRoundRect(x, y, w, h, nl > 1 ? 9 : 11, C_ACCENT);
+  for (int i = 0; i < nl; i++) txt(W / 2, y + 11 + i * 15, lines[i], C_TEXT, F_BODY, textdatum_t::middle_center);
+  toastBox[0] = int16_t(x), toastBox[1] = int16_t(y), toastBox[2] = int16_t(w), toastBox[3] = int16_t(h);
 }
 
 static void scrollbar(int top, int visible, int total, int y0, int y1) {
@@ -2447,6 +2523,14 @@ static void sendKey(const TouchHooks& h, char c) {
 
 static void touchTap(const TouchHooks& h, const Gesture& g) {
   if (swallowTap) { swallowTap = false; return; }  // só parou a lista
+  // um toque fecha o aviso de baixo; no próprio aviso não faz mais nada
+  if (toastText[0] && toastBox[2]) {
+    const bool inside = g.x >= toastBox[0] && g.x < toastBox[0] + toastBox[2] && g.y >= toastBox[1] - 4 &&
+                        g.y < toastBox[1] + toastBox[3] + 4;
+    toastText[0] = 0;
+    toastBox[2] = 0;
+    if (inside) return;
+  }
   const Hit* hit = hitAt(g.x, g.y);
   if (tabGrid) {
     tabGrid = false;
@@ -2488,7 +2572,17 @@ static void touchTap(const TouchHooks& h, const Gesture& g) {
   }
 }
 
+// A ajuda aberta: qualquer gesto, em qualquer sítio, só a fecha (até levantar o dedo).
+static bool helpSwallow = false;
+
 static void touchGesture(const TouchHooks& h, const Gesture& g) {
+  if (helpOpen) {
+    helpOpen = false;
+    helpSwallow = true;
+    dragMode = DM_NONE;
+    return;
+  }
+  if (helpSwallow) return;
   const bool map = h.onMap && h.onMap() && !tabGrid;
   switch (g.kind) {
     case G_TAP: touchTap(h, g); break;
@@ -2594,6 +2688,7 @@ static bool touchFeed(const TouchHooks& h, uint32_t now, uint8_t n, const int16_
       }
   }
   gestures.feed(now, n, xs, ys, [&](const Gesture& g) { touchGesture(h, g); any = true; });
+  if (n == 0) helpSwallow = false;
   return any;
 }
 static bool touchTick(const TouchHooks& h, uint32_t now) {

@@ -451,9 +451,11 @@ static void draw() {
 }
 static uint8_t g_bleState = 0;
 
+static void layoutProbe() { ui::layoutProbe(); }  // a ajuda deste ecrã: textos cortados?
 static void shot(const char* name) {
   draw();
   savePng(name);
+  layoutProbe();
 }
 
 // Toques simulados: passam pelo mesmo caminho que o GT911 (ui::touch → gestos).

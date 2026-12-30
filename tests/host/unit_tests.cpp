@@ -107,7 +107,9 @@ static bool g_link[3][3];
 struct SimRadio : RadioIface {
   int self;
   std::vector<std::vector<uint8_t>> sent;
+  bool dutyOut = false;  // o rádio diz que o duty cycle se esgotou
   bool transmit(const uint8_t* buf, size_t len) override;
+  bool txAllowed(size_t) override { return !dutyOut; }
 };
 
 struct Node3 {
@@ -729,6 +731,34 @@ static void testChannelMqtt() {
   config::get() = Config();
 }
 
+// O rádio recusa (duty cycle guardado de antes de reiniciar): a mensagem fica na
+// fila, a barra diz DUTY, e sai quando o rádio voltar a deixar.
+static void testRadioDutyHold() {
+  config::reset();
+  Config& c = config::get();
+  c.role = mesh::ROLE_CLIENT;
+  c.nodeInfoMin = c.positionMin = c.telemetryMin = 0;
+  memset(g_link, 0, sizeof(g_link));
+  g_link[0][1] = g_link[1][0] = true;
+  Node3 A(0, 0xA1A1A1A1), B(1, 0xB1B1B1B1);
+  g_nodes = {&A, &B};
+  A.radio.dutyOut = true;
+  ConvKey ch;
+  Message* m = A.mesh->sendText(ch, "retida");
+  const uint32_t id = m ? m->id : 0;
+  run(10000);
+  CHECK(A.radio.sent.empty(), "nada sai sem duty cycle");
+  CHECK(A.mesh->dutyCycleBlocked(), "DUTY na barra");
+  const Message* q = A.msgs.findById(id, 0xA1A1A1A1);
+  CHECK(q && q->status == MSG_QUEUED, "continua na fila");
+  A.radio.dutyOut = false;
+  run(40000);
+  CHECK(!A.radio.sent.empty() && !A.mesh->dutyCycleBlocked(), "sai quando o rádio deixa");
+  const Message* got = lastMsg(B);
+  CHECK(got && !strcmp(got->text, "retida"), "chegou a B");
+  g_nodes.clear();
+}
+
 static void testCustomRuleSplit() {
   char w[16], r[64];
   CHECK(autom::splitCustomRule("ping=pong", w, sizeof(w), r, sizeof(r)) && !strcmp(w, "ping") && !strcmp(r, "pong"), "regra: ping=pong");
@@ -753,6 +783,7 @@ int main() {
   testDeleteAndChannels();
   testTrackballAndSearch();
   testChannelMqtt();
+  testRadioDutyHold();
   printf("%d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

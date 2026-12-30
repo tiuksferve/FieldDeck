@@ -29,6 +29,7 @@
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/sound.h"
+#include "hw/airguard.h"
 #include "hw/radio.h"
 #include "hw/rxpump.h"
 #include "hw/storage.h"
@@ -58,6 +59,7 @@ static LoRaRadio g_radio;
 // O router fala com o rádio através de RadioIface.
 struct MeshtasticRadio : RadioIface {
   bool transmit(const uint8_t* buf, size_t len) override { return g_radio.transmit(buf, len); }
+  bool txAllowed(size_t len) override { return g_radio.txAllowed(len); }
   bool channelBusy() override { return g_radio.channelBusy(); }
 };
 static MeshtasticRadio g_meshRadio;
@@ -126,6 +128,7 @@ static LoRaParams loraParams() {
   p.preamble = mesh::PREAMBLE_LEN;
   p.powerDbm = clampPower();
   p.boostedGain = config::get().rxBoostedGain;
+  p.dutyPct = g_mesh->region().dutyCycle;  // o rádio obriga a cumprir (hw/airguard)
   return p;
 }
 

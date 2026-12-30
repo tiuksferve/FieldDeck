@@ -115,20 +115,20 @@ bool Engine::liveTx() const { return s_.live && realtimeLink(); }
 
 int Engine::framesPerPacket(bool withName) const {
   const bool live = tx_ ? txLive_ : liveTx();
-  return voice::framesPerPacket(*codec_, s_.enc, withName, callLenOf(s_), !live);
+  return voice::framesPerPacket(*codec_, s_.enc, withName, callLenOf(s_), !live, s_.sharePos);
 }
 
 float Engine::airPerSecond() const { return airPerSecondMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !liveTx()); }
 
 uint32_t Engine::airForFrames(int frames, int* packets) const {
   const bool live = tx_ ? txLive_ : liveTx();
-  return messageAirMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !live, frames, packets);
+  return messageAirMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !live, frames, packets, s_.sharePos);
 }
 
 bool Engine::realtimeLink() const { return realtime(s_.radio, *codec_, s_.enc, callLenOf(s_)); }
 
 uint32_t Engine::airLimitMs() const { return s_.dutyPct >= 100 ? UINT32_MAX : uint32_t(s_.dutyPct * 36000.0f); }
-uint32_t Engine::airLastHourMs() const { return air_.lastHourMs(now()); }
+uint32_t Engine::airLastHourMs() const { return air().lastHourMs(now()); }
 
 float Engine::talkSecondsLeft() const {
   const uint32_t lim = airLimitMs();
@@ -159,7 +159,7 @@ TalkBlock Engine::canTalk(uint32_t* waitMs) const {
   if (lim != UINT32_MAX) {
     // pelo menos 2 s de voz
     const uint32_t need = airForFrames(2000 / codec_->ms);
-    const uint32_t w = air_.waitForMs(now(), lim, need);
+    const uint32_t w = air().waitForMs(now(), lim, need);
     if (w) {
       if (waitMs) *waitMs = w;
       return TB_DUTY;
@@ -305,6 +305,12 @@ void Engine::sendNext() {
   p.rec = !txLive_;
   p.hasName = withName && s_.name[0];
   if (p.hasName) snprintf(p.name, sizeof(p.name), "%s", s_.name);
+  p.hasPos = withName && s_.sharePos && h_.position && h_.position(p.pos);
+  if (p.hasPos) {  // a nossa posição também fica na mensagem
+    m->hasPos = true;
+    m->pos = p.pos;
+    m->posMs = now() - uint32_t(p.pos.ageS) * 1000;
+  }
   if (!p.enc) snprintf(p.call, sizeof(p.call), "%s", s_.call);
   uint8_t buf[MAX_PACKET];
   const size_t len = buildPacket(p, m->data + size_t(sent_) * codec_->bytes(), &s_.key, buf, sizeof(buf));
@@ -315,7 +321,7 @@ void Engine::sendNext() {
   }
   const uint32_t at = airtimeMs(s_.radio, len);
   if (h_.send) h_.send(buf, len);
-  air_.add(now(), at);
+  if (!h_.air) air_.add(now(), at);  // de fora: o rádio já contou
   m->airMs += at;
   m->packets++;
   st_.txPackets++;
@@ -360,6 +366,7 @@ void Engine::onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
   static uint8_t frames[MAX_PACKET * 8];
   const ParseResult r = parsePacket(buf, len, s_.key.set ? &s_.key : nullptr, p, frames, sizeof(frames));
   if (r == PR_NOT_VOICE) return;
+  lastRx_ = now() ? now() : 1;
   if (r == PR_OTHER_KEY || r == PR_NO_KEY) { st_.rxOtherKey++; return; }
   if (r == PR_AUTH) { st_.rxAuth++; return; }
   if (r != PR_OK) { st_.rxBad++; return; }
@@ -381,6 +388,11 @@ void Engine::onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi) {
   const Codec* c = codecById(p.mode);
   if (p.hasName) snprintf(m->name, sizeof(m->name), "%s", p.name);
   if (p.call[0]) snprintf(m->call, sizeof(m->call), "%s", p.call);
+  if (p.hasPos) {
+    m->hasPos = true;
+    m->pos = p.pos;
+    m->posMs = now() - uint32_t(p.pos.ageS) * 1000;
+  }
   for (int k = 0; k < p.nFrames; k++) {
     const int i = p.first + k;
     if (i >= m->cap) break;

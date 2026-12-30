@@ -127,8 +127,24 @@ static void drain() {
   }
 }
 
+// Onde estão os outros (o GPS do T-Deck de cada um); A está em Lisboa (g_gps).
+static voice::Position g_bPos;
+static bool g_bHasPos = false;
+static bool posB(voice::Position& o) {
+  o = g_bPos;
+  return g_bHasPos;
+}
+static bool posA(voice::Position& o) {
+  return g_gps.fix && voice::makePosition(g_gps.lat, g_gps.lon, g_gps.hasAlt, g_gps.altM, 1000, o);
+}
 static void asB(const char* name, const char* call = "") {
   voice::Settings s = A.settings();
+  struct { const char* who; double lat, lon; float alt; } const WHERE[] = {
+      {"Rui", 38.7402, -9.1185, 96}, {"Ana", 38.6180, -9.1650, 41}, {"CT1", 38.9712, -9.4189, 157}};
+  g_bHasPos = false;
+  for (const auto& w : WHERE)
+    if (!strncmp(name, w.who, strlen(w.who))) g_bHasPos = voice::makePosition(w.lat, w.lon, true, w.alt, 4000, g_bPos);
+  s.sharePos = g_bHasPos;
   snprintf(s.name, sizeof(s.name), "%s", name);
   snprintf(s.call, sizeof(s.call), "%s", call);
   s.dutyPct = 100;  // os outros não contam aqui
@@ -207,10 +223,22 @@ static void draw() {
     ui::loop();
   }
 }
+// A ajuda deste ecrã, só para procurar textos cortados (não muda o tempo simulado).
+static void layoutProbe() {
+  const bool was = ui::helpOpen;
+  ui::helpOpen = true;
+  ui::lastDraw = 0;
+  ui::dirty = true;
+  ui::loop();
+  ui::helpOpen = was;
+  ui::lastDraw = 0;
+  ui::dirty = true;
+}
 static void shot(const char* name, bool keepToast = false) {
   if (!keepToast) ui::toastText[0] = 0;
   draw();
   savePng(name);
+  layoutProbe();
 }
 static int g_fail = 0;
 static void check(bool ok, const char* what) {
@@ -230,6 +258,15 @@ int main() {
   const bool en = getenv("FIELDDECK_LANG_EN") != nullptr;
   vcfg::Config& c = vcfg::get();
   c.lang = en;
+  c.sharePos = true;  // A partilha a sua posição (Lisboa)
+  g_gps.present = g_gps.fix = true;
+  g_gps.lat = 38.7223;
+  g_gps.lon = -9.1393;
+  g_gps.altM = 62;
+  g_gps.hasAlt = true;
+  g_gps.sats = 9;
+  g_gps.hdop = 1.1f;
+  g_gps.fixAgeMs = 1000;
   snprintf(c.name, sizeof(c.name), "CT7BRA T-Deck");
   snprintf(c.call, sizeof(c.call), "CT7BRA");
   // senha ao acaso (nunca uma senha verdadeira nas capturas)
@@ -243,8 +280,10 @@ int main() {
   ha.channelBusy = notBusy;
   ha.nowMs = nowMs;
   ha.epoch = epochNow;
+  ha.position = posA;
   voice::Hooks hb = ha;
   hb.send = sendB;
+  hb.position = posB;
   A.begin(ha, &g_sa, 0xC7B4A001);
   B.begin(hb, &g_sb, 0x52554901);
   applyA();
@@ -273,6 +312,17 @@ int main() {
   deps.touchEnabled = [] { return true; };
   deps.setTouch = [](bool) {};
   ui::begin(deps);
+  // make layout-check: os avisos das cinco apps (um por linha) cabem em 3 linhas? (a letra é a mesma em todas)
+  if (const char* lt = getenv("LAYOUT_TOASTS")) {
+    FILE* f = fopen(lt, "r");
+    char l[400];
+    while (f && fgets(l, sizeof(l), f)) {
+      l[strcspn(l, "\n")] = 0;
+      if (l[0]) ui::toastSet(l, 1);
+    }
+    if (f) fclose(f);
+    return 0;
+  }
   ui::splash("CT7BRA T-Deck");
   ui::splash(SL("Teclado OK", "Keyboard OK"));
   ui::splash(SL("Microfone OK \xC2\xB7 altifalante OK \xC2\xB7 Codec2 1200", "Microphone OK \xC2\xB7 speaker OK \xC2\xB7 Codec2 1200"));
@@ -323,11 +373,26 @@ int main() {
     voice::Settings s = A.settings();
     s.autoPlay = false;
     A.configure(s);
-    asB("Marta");
+    asB("Marta");  // outro T-Deck (outro emissor), sem GPS
+    voice::Hooks hb;
+    {
+      hb.send = sendB;
+      hb.channelBusy = notBusy;
+      hb.nowMs = nowMs;
+      hb.epoch = epochNow;
+      hb.position = posB;
+      B.begin(hb, &g_sb, 0x4D415254, 9u << 16);
+      asB("Marta");
+    }
     talk(B, 5.0, 210, true, -101, 3.0f);
+    hb.position = posB;
+    B.begin(hb, &g_sb, 0x52554901, 3u << 16);  // de volta ao T-Deck do Rui (e dos outros)
     applyA();
   }
   check(g_sa.count() == 6, "6 falas na lista");
+  check(g_sa.at(2)->hasPos && fabs(g_sa.at(2)->pos.lat() - 38.7402) < 1e-6, "a do Rui chegou com a posi\xC3\xA7\xC3\xA3o");
+  check(!g_sa.at(0)->hasPos, "a da Marta chegou sem posi\xC3\xA7\xC3\xA3o");
+  check(g_sa.at(1)->mine && g_sa.at(1)->hasPos, "a nossa leva a posi\xC3\xA7\xC3\xA3o de Lisboa");
   check(g_sa.at(3)->lossPct() > 10, "a da Ana chegou com perdas");
 
   // ── Falar ─────────────────────────────────────────────────────────────────
@@ -402,6 +467,8 @@ int main() {
   check(strlen(c.pass) == 19 && ui::showPass, "senha nova gerada e \xC3\xA0 vista");
   ui::cfgSel = ui::CF_FP;  // a impressão da chave à vista, por baixo da senha
   shot("configuracao-senha");
+  ui::cfgSel = ui::CF_COMPASS;
+  shot("configuracao-posicao");
 
   // canal lento e 1 %: o tempo no ar acaba
   c.profile = vcfg::P_EU1;

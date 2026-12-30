@@ -39,6 +39,7 @@ struct McDeps {
   // espectro: os dados e ligar/desligar o varrimento (a rede pára e volta)
   spec::Spectrum* spectrum = nullptr;
   bool (*scan)(bool on) = nullptr;
+  bool (*dutyHeld)() = nullptr;  // duty cycle esgotado: DUTY na barra de cima
 };
 
 void begin(const McDeps& deps);

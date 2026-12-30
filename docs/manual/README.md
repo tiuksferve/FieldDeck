@@ -62,7 +62,7 @@ a salta.
 | Backspace | apagar; com o campo vazio, volta atrás |
 | algarismos `1`…`9` e `0` | saltar para um separador (fora dos campos de texto); o `0` é o 10.º (a Configuração no M-Powered e no MeshCore), menos no mapa, onde é o zoom automático |
 | clique enquanto escreve | acentos: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
-| `?` | **ajuda**: as teclas do ecrã em que está (fora dos campos de texto). Qualquer tecla ou toque fecha |
+| `?` | **ajuda**: as teclas do ecrã em que está (fora dos campos de texto). Qualquer tecla, ou um toque em qualquer sítio do ecrã, fecha |
 
 **Tema:** escuro por defeito. Para um ecrã claro, que se lê melhor ao sol,
 escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda logo).
@@ -72,7 +72,8 @@ escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda 
 | Gesto | O que faz |
 |---|---|
 | tocar num ícone da barra de baixo | ir para esse separador |
-| tocar no ⓘ ao lado do título | ajuda com as teclas do ecrã |
+| tocar no ⓘ ao lado do título | ajuda com as teclas do ecrã. Com a ajuda aberta, um toque em qualquer sítio fecha-a e não faz mais nada |
+| tocar no aviso de baixo | fecha-o (um toque noutro sítio também o fecha e faz o que faria) |
 | tocar no título | grelha com todos os separadores |
 | `‹` antes do título | voltar atrás |
 | deslizar para o lado | separador seguinte ou anterior. No mapa, o dedo desloca o mapa: para mudar de separador, deslize a partir da barra de cima, da de baixo ou da beira do ecrã |
@@ -83,6 +84,17 @@ escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda 
 **Barra de cima:** o nome do separador com o ⓘ azul da ajuda; depois hora,
 GPS (verde com posição, amarelo à procura), bateria, Bluetooth (cinzento à
 espera, amarelo a emparelhar, azul com a app ligada) e mensagens por ler.
+À direita pode aparecer um aviso do rádio: **LoRa!** (o rádio não arrancou),
+**ESP** (a varrer o espectro) ou **DUTY**.
+
+**DUTY: o tempo no ar da hora acabou.** Na Europa só se pode emitir uma parte de
+cada hora (por exemplo 10 % nos 869,4–869,65 MHz). É o próprio rádio que obriga
+a cumprir o limite, em todas as apps:
+- as mensagens esperam na fila e saem quando voltar a haver tempo;
+- a conta é a mesma para todas as apps;
+- a conta não se apaga ao desligar, ao reiniciar ou ao mudar de app;
+- com a hora do GPS, o tempo em que esteve desligado desconta-se. Sem GPS,
+  conta como recente até haver hora.
 
 **Barra de baixo:** um ícone por separador, sempre à vista. O separador atual
 fica numa pílula verde e as Mensagens têm um ponto vermelho quando há mensagens

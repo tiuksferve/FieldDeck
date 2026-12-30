@@ -31,6 +31,7 @@
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
+#include "hw/airguard.h"
 #include "hw/radio.h"
 #include "hw/rxpump.h"
 #include "hw/sound.h"
@@ -92,6 +93,7 @@ struct MtRadio : RadioIface {
     return g_radioNet == cov::NET_MT && g_radio.transmit(buf, len);
   }
   bool channelBusy() override { return g_radio.channelBusy(); }
+  bool txAllowed(size_t len) override { return g_radio.txAllowed(len); }
 };
 static MtRadio g_mtRadio;
 
@@ -119,6 +121,7 @@ static LoRaParams mtParams() {
   p.cr = pr.cr;
   p.syncWord = mesh::SYNC_WORD;
   p.preamble = mesh::PREAMBLE_LEN;
+  p.dutyPct = g_mesh->region().dutyCycle;  // o rádio obriga a cumprir (hw/airguard)
   int8_t pw = c.txPower;
   const mesh::Region* r = mesh::regionByCode(c.region);
   if (r && pw > r->powerLimit) pw = r->powerLimit;
@@ -168,7 +171,8 @@ struct McRadio : mesh::Radio {
   bool isSendComplete() override { return true; }
   void onSendFinished() override {}
   bool isInRecvMode() const override { return true; }
-  bool isReceiving() override { return g_radio.channelBusy(); }
+  // Sem duty cycle para o maior pacote, o MeshCore espera como se o canal estivesse ocupado.
+  bool isReceiving() override { return g_radio.channelBusy() || !g_radio.txAllowed(255); }
   float getLastRSSI() const override { return rssi; }
   float getLastSNR() const override { return snr; }
 };
@@ -326,6 +330,7 @@ static bool rebootToLauncher() {
 }
 
 static bool radioOk() { return g_radio.ok(); }
+static bool dutyHeld() { return g_radio.dutyHeld(); }
 static bool sdOk() { return storage::ok(); }
 static bool touchEnabled() { return touch::ok() && touch::enabled(); }
 
@@ -441,6 +446,7 @@ void setup() {
   g_mgr = new StaticPoolPacketManager(24);
   g_tables = psramNew<SimpleMeshTables>();
   g_node = psramNew<mc::Node>(g_mcRadio, g_clock, g_rng, g_rtc, *g_mgr, *g_tables);
+  g_node->txHold = [] { return !g_radio.txAllowed(255); };
   g_mtPort = new cov::MtPort(*g_mesh, *g_nodes, activateMt, pollMt);
   g_mcPort = new cov::McPort(*g_node, activateMc);
   g_eng = new cov::Engine(*g_store, g_mtPort, g_mcPort);
@@ -450,6 +456,7 @@ void setup() {
   ui::MapDeps deps{g_eng,  g_store, saveCfg, exportKml,    clearSamples,       reboot,
                    rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
                    &g_spec, scanSet, netFreq};
+  deps.dutyHeld = dutyHeld;
   ui::begin(deps);
   ui::splash(hadMt ? TR("Defini\xC3\xA7\xC3\xB5" "es M-Powered carregadas", "M-Powered settings loaded") : TR("M-Powered: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)", "M-Powered: no settings (defaults)"));
   ui::splash(hadMc ? TR("Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)", "MeshCore settings (fd-meshcore)") : TR("MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)", "MeshCore: no settings (defaults)"));

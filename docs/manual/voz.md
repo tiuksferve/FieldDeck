@@ -65,13 +65,42 @@ hora** e quanto ainda pode falar.
 | azul | a ouvir alguém |
 | cinzento | não dá para falar agora (o motivo aparece por baixo) |
 
+Na barra de cima, à direita, um indicador mostra o que o rádio está a fazer:
+
+| Indicador | Quando aparece |
+|---|---|
+| **TX** (vermelho) | a gravar ou a enviar uma fala |
+| **RX** (azul) | a chegar uma fala, ou chegou um pacote da Voz há menos de 1,5 s (também de outro grupo, com outra senha) |
+| **DUTY** (laranja) | acabou o tempo no ar da hora: não dá para falar até voltar a haver tempo (conta também as outras apps e o que se emitiu antes de desligar) |
+| **LoRa!** (vermelho) | o rádio não arrancou |
+
 Cada fala dura até **60 s**. Se o tempo no ar da hora acabar, a fala pára
 sozinha e segue o que já disse.
 
 ### 2. Mensagens
-As últimas 24 falas, suas e dos outros: quem, quanto durou, sinal (dBm e SNR) e
-o que se perdeu. Um ponto dourado marca as que ainda não ouviu. `OK` ouve ou
-pára, `Del` duas vezes apaga e `R` volta ao Falar para responder.
+As últimas 24 falas, suas e dos outros, cada uma num cartão de três linhas:
+1. quem falou e a hora;
+2. quanto durou, o sinal (dBm e SNR) e o que se perdeu;
+3. a **posição** de quem falou (latitude, longitude e altitude) e, à direita,
+   uma **seta** que aponta para essa pessoa, com a **distância**.
+
+A posição só aparece se quem falou tiver *Enviar a posição* ligado e GPS com
+fix. Se a fala não trouxe posição, aparece a última que chegou da mesma pessoa,
+com a idade (por exemplo "12m"). A seta precisa do seu GPS: sem fix aparece
+"sem GPS". Fica a verde quando quem falou está à sua frente (±15°, em
+movimento).
+
+Um ponto dourado marca as falas que ainda não ouviu. `OK` ouve ou pára, `Del`
+duas vezes apaga e `R` volta ao Falar para responder.
+
+**A seta e a bússola.** O T-Deck não tem bússola magnética: a direção vem do GPS
+e só se sabe quando se anda (acima de 3 km/h). Em *Configuração › Posição ›
+Bússola na seta*, como na Navegação das outras apps:
+- **segue o rumo (GPS)** (por defeito): a andar, cima é para onde vai; parado,
+  cima é o norte;
+- **norte em cima**: cima é sempre o norte.
+
+Com o norte em cima, um ponto vermelho no círculo da seta marca o norte.
 
 ### 3. Tempo no ar
 Quanto tempo no ar gastou na última hora, quanto ainda pode falar e quanto
@@ -81,9 +110,20 @@ por hora e se dá para falar em direto. `OK` passa a usar o SF escolhido.
 
 ### 4. Configuração
 Nome e indicativo, perfil do canal, SF, codec, potência, envio (gravada ou em
-direto), cifra e senha, volume,
+direto), cifra e senha, posição, volume,
 ganho do microfone, bip no fim de cada fala, tocar logo o que chega, guardar no
 cartão, idioma, tema, fuso e ecrã.
+
+**Posição:**
+- **Enviar a posição (GPS)**: está **desligado** por defeito. Ligado, a posição
+  do GPS vai no 1.º pacote de cada fala e depois a cada 4 pacotes. Assim chega
+  mesmo que se perca o primeiro. Ocupa 11 bytes, quase nada no ar. Só vai se o
+  fix tiver menos de 2 minutos.
+- **Bússola na seta**: *segue o rumo (GPS)* ou *norte em cima* (veja
+  *Mensagens*).
+
+Todos os T-Decks do grupo têm de ter esta versão: as versões antigas não
+percebem os pacotes que levam a posição e deitam-nos fora.
 
 ## Que frequência? E o duty cycle?
 
@@ -93,6 +133,11 @@ cartão, idioma, tema, fuso e ecrã.
 | Europa 868,3 MHz · 1 % | 868,0–868,6 MHz, 250 kHz | 1 % por hora (36 s), até 25 mW | sim |
 | Radioamador 70 cm | 433,650 MHz, 125 kHz (ajustável) | sem duty cycle; indicativo em cada pacote | **não** (proibido em radioamador) |
 | Personalizado | à escolha | o limite europeu da frequência | sim |
+
+O tempo no ar **não se apaga ao desligar**: fica guardado no T-Deck e é o mesmo
+para todas as apps do FieldDeck (o que se emitiu no M-Powered conta na Voz).
+Com a hora do GPS, o tempo em que esteve desligado desconta-se. Sem GPS, o que
+estava guardado conta como recente até o GPS acertar a hora.
 
 Com **1200 bit/s a SF7 e 250 kHz**, 1 s de voz ocupa ~0,13 s no ar. Com 10 %
 por hora dá para **~47 minutos de voz por hora**. Com 700 bit/s (700C) chega a
@@ -123,21 +168,24 @@ plano de bandas IARU da Região 1.
 Sim, nos perfis europeus. Cada pacote vai em **AES-256-CCM**, com 4 bytes de
 autenticação. A chave sai da senha do grupo (PBKDF2-HMAC-SHA256, 4096 voltas)
 e nunca vai pelo ar. Quem não tem a senha não ouve nada, e um pacote alterado
-ou forjado é deitado fora. O nome de quem fala também vai cifrado. Em claro vão
-só o id do T-Deck, o número da fala e a posição no fluxo (precisos para juntar
-os pacotes).
+ou forjado é deitado fora. O nome e a posição GPS de quem fala também vão
+cifrados. Em claro vão só o id do T-Deck, o número da fala e a posição no fluxo
+(precisos para juntar os pacotes).
 
 Use uma senha forte: *Gerar senha nova* dá 80 bits. Uma palavra curta adivinha-se
 depressa a partir de um pacote gravado.
 
 Em radioamador a cifra fica desligada e cada pacote leva o indicativo, como a
-lei pede.
+lei pede. Se *Enviar a posição* estiver ligado, a posição também vai em claro.
 
 ## O que fica guardado
 
 **Cartão** (`/fielddeck/voz/`): cada fala num ficheiro `.c2`
 (`AAAAMMDD-HHMMSS-nome.c2`), no formato do Codec2. Ouve-se no PC com
-`c2dec 1200 fala.c2 - | aplay -f S16_LE -r 8000`.
+`c2dec 1200 fala.c2 - | aplay -f S16_LE -r 8000`. O ficheiro `falas.csv`
+tem uma linha por fala: o ficheiro, se foi enviada ou recebida, quem falou, a
+posição (latitude, longitude e altitude, vazias se não veio), o codec e o sinal.
+Abre-se numa folha de cálculo ou no QGIS.
 
 **Memória** do T-Deck: as definições, incluindo a senha (nunca no cartão).
 

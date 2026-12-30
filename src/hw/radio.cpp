@@ -5,7 +5,14 @@
 #include <SPI.h>
 #include <string.h>
 
+#include "app/etsi.h"
 #include "board.h"
+#include "hw/airguard.h"
+
+float dutyLimitPct(const LoRaParams& p) {
+  const float band = p.licensed ? 100 : etsi::dutyPercent(p.freqMHz, p.bwKHz);
+  return p.dutyPct < band ? p.dutyPct : band;
+}
 
 static SX1262 g_lora = new Module(PIN_LORA_CS, PIN_LORA_DIO1, PIN_LORA_RST, PIN_LORA_BUSY, SPI);
 static volatile bool g_irq = false;
@@ -30,6 +37,8 @@ static RxSlot g_fifo[RX_FIFO];
 static uint8_t g_head = 0, g_count = 0;
 
 bool LoRaRadio::begin(const LoRaParams& p) {
+  airguard::begin();
+  airguard::setLimitPct(dutyLimitPct(p));
   err_ = g_lora.begin(p.freqMHz, p.bwKHz, p.sf, p.cr, p.syncWord, p.powerDbm, p.preamble, LORA_TCXO_V, false);
   if (err_ != RADIOLIB_ERR_NONE) {
     ok_ = false;
@@ -47,6 +56,7 @@ bool LoRaRadio::begin(const LoRaParams& p) {
 
 bool LoRaRadio::reconfigure(const LoRaParams& p) {
   scanning_ = false;
+  airguard::setLimitPct(dutyLimitPct(p));
   if (!ok_) return begin(p);
   g_lora.standby();
   bool good = g_lora.setFrequency(p.freqMHz) == RADIOLIB_ERR_NONE && g_lora.setBandwidth(p.bwKHz) == RADIOLIB_ERR_NONE &&
@@ -86,6 +96,7 @@ void LoRaRadio::service() {
 }
 
 bool LoRaRadio::receive(uint8_t* buf, size_t& len, float& snr, int16_t& rssi, size_t minLen) {
+  airguard::poll();  // grava o tempo no ar e acerta-lhe a idade quando houver hora
   readChip();
   while (g_count) {
     const RxSlot& s = g_fifo[g_head];
@@ -103,6 +114,7 @@ bool LoRaRadio::receive(uint8_t* buf, size_t& len, float& snr, int16_t& rssi, si
 }
 
 void LoRaRadio::poll(RxFn fn, size_t minLen) {
+  airguard::poll();
   uint8_t buf[256];
   size_t len;
   float snr;
@@ -116,16 +128,26 @@ bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
   // A varrer o espectro, o rádio está noutra frequência e noutro filtro:
   // emitir aí seria fora do canal da rede.
   if (!ok_ || scanning_) return false;
+  const uint32_t air = airtimeMs(len);
+  if (!airguard::allows(air)) {  // duty cycle: nenhuma app passa daqui
+    airguard::refused();
+    return false;
+  }
   readChip();  // um pacote acabado de chegar não se perde com a emissão
   g_txActive = true;
   int16_t st = g_lora.transmit(buf, len);
   g_txActive = false;
+  airguard::onTx(air);  // conta também se falhou a meio: pode ter saído
   g_irq = false;
   g_lora.startReceive();
   return st == RADIOLIB_ERR_NONE;
 }
 
+bool LoRaRadio::txAllowed(size_t len) { return ok_ && airguard::allows(airtimeMs(len)); }
+bool LoRaRadio::dutyHeld() { return ok_ && (airguard::held() || !txAllowed(255)); }  // nem o maior pacote cabe
+
 bool LoRaRadio::channelBusy() {
+  airguard::poll();
   if (scanning_) return true;  // quem quer emitir espera
   if (!ok_) return false;
   // Cabeçalho LoRa válido = alguém está a meio de um pacote. Se o estado

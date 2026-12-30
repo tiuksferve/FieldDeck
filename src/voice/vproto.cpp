@@ -107,22 +107,49 @@ void unpackBits(const uint8_t* in, int n, const Codec& c, uint8_t* frames) {
 }
 
 // ── pacote ──────────────────────────────────────────────────────────────────
-static size_t overhead(bool enc, bool withName, size_t nameLen, size_t callLen) {
+static size_t overhead(bool enc, bool withName, size_t nameLen, size_t callLen, bool withPos = false) {
   size_t n = HEADER + 1;  // + n.º de tramas
   if (!enc) n += 1 + callLen;
   if (withName) n += 1 + nameLen;
+  if (withPos) n += POS_BYTES;
   if (enc) n += TAG;
   return n;
 }
 
 size_t packetSize(const Packet& p, const Codec& c) {
-  return overhead(p.enc, p.hasName, strlen(p.name), p.enc ? 0 : strlen(p.call)) + (size_t(p.nFrames) * c.bits + 7) / 8;
+  return overhead(p.enc, p.hasName, strlen(p.name), p.enc ? 0 : strlen(p.call), p.hasPos) + (size_t(p.nFrames) * c.bits + 7) / 8;
+}
+
+bool makePosition(double lat, double lon, bool hasAlt, float altM, uint32_t ageMs, Position& out) {
+  out = Position();
+  if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) || (lat == 0 && lon == 0)) return false;
+  if (ageMs > POS_MAX_AGE_S * 1000) return false;
+  out.latE7 = int32_t(lround(lat * 1e7));
+  out.lonE7 = int32_t(lround(lon * 1e7));
+  if (hasAlt && altM > -32000 && altM < 32000) out.altM = int16_t(lroundf(altM));
+  out.ageS = uint8_t(ageMs / 1000 > 255 ? 255 : ageMs / 1000);
+  return true;
 }
 
 static void put32(uint8_t* o, uint32_t v) {
   for (int i = 0; i < 4; i++) o[i] = uint8_t(v >> (8 * i));
 }
 static uint32_t get32(const uint8_t* i) { return uint32_t(i[0]) | uint32_t(i[1]) << 8 | uint32_t(i[2]) << 16 | uint32_t(i[3]) << 24; }
+
+static void putPos(uint8_t* o, const Position& p) {
+  put32(o, uint32_t(p.latE7));
+  put32(o + 4, uint32_t(p.lonE7));
+  o[8] = uint8_t(uint16_t(p.altM));
+  o[9] = uint8_t(uint16_t(p.altM) >> 8);
+  o[10] = p.ageS;
+}
+static bool getPos(const uint8_t* i, Position& p) {
+  p.latE7 = int32_t(get32(i));
+  p.lonE7 = int32_t(get32(i + 4));
+  p.altM = int16_t(uint16_t(i[8] | i[9] << 8));
+  p.ageS = i[10];
+  return p.latE7 >= -900000000 && p.latE7 <= 900000000 && p.lonE7 >= -1800000000 && p.lonE7 <= 1800000000;
+}
 
 static void nonceOf(const Packet& p, uint8_t nonce[13]) {
   memset(nonce, 0, 13);
@@ -139,7 +166,7 @@ size_t buildPacket(const Packet& p, const uint8_t* frames, const Key* key, uint8
   if (total > cap || total > MAX_PACKET) return 0;
   out[0] = MAGIC;
   out[1] = uint8_t((p.enc ? PF_ENC : 0) | (p.last ? PF_LAST : 0) | (p.hasName ? PF_NAME : 0) | (p.rec ? PF_REC : 0) |
-                   (VERSION << 5));
+                   (p.hasPos ? PF_POS : 0) | (VERSION << 5));
   out[2] = p.mode;
   put32(out + 3, p.sender);
   put32(out + 7, p.stream);
@@ -159,6 +186,10 @@ size_t buildPacket(const Packet& p, const uint8_t* frames, const Key* key, uint8
     out[n++] = uint8_t(nl);
     memcpy(out + n, p.name, nl);
     n += nl;
+  }
+  if (p.hasPos) {
+    putPos(out + n, p.pos);
+    n += POS_BYTES;
   }
   out[n++] = p.nFrames;
   packBits(frames, p.nFrames, *c, out + n);
@@ -186,6 +217,7 @@ ParseResult parsePacket(const uint8_t* in, size_t n, const Key* key, Packet& p, 
   p.last = in[1] & PF_LAST;
   p.hasName = in[1] & PF_NAME;
   p.rec = in[1] & PF_REC;
+  p.hasPos = in[1] & PF_POS;
   p.mode = in[2];
   p.sender = get32(in + 3);
   p.stream = get32(in + 7);
@@ -228,6 +260,10 @@ ParseResult parsePacket(const uint8_t* in, size_t n, const Key* key, Packet& p, 
     p.name[nl] = 0;
     b += nl;
   }
+  if (p.hasPos) {
+    if (b + POS_BYTES > bodyLen || !getPos(plain + b, p.pos)) return PR_BAD;
+    b += POS_BYTES;
+  }
   if (b >= bodyLen) return PR_BAD;
   p.nFrames = plain[b++];
   const size_t bits = (size_t(p.nFrames) * c->bits + 7) / 8;
@@ -236,8 +272,8 @@ ParseResult parsePacket(const uint8_t* in, size_t n, const Key* key, Packet& p, 
   return PR_OK;
 }
 
-int framesPerPacket(const Codec& c, bool enc, bool withName, size_t callLen, bool full) {
-  const size_t room = MAX_PACKET - overhead(enc, withName, NAME_BYTES, enc ? 0 : callLen);
+int framesPerPacket(const Codec& c, bool enc, bool withName, size_t callLen, bool full, bool withPos) {
+  const size_t room = MAX_PACKET - overhead(enc, withName, NAME_BYTES, enc ? 0 : callLen, withName && withPos);
   int n = int(room * 8 / c.bits);
   const int second = 1000 / c.ms;
   if (!full && n > second) n = second;
@@ -251,14 +287,15 @@ float airPerSecondMs(const Radio& r, const Codec& c, bool enc, size_t callLen, b
   return airtimeMs(r, len) * 1000.0f / float(f * c.ms);
 }
 
-uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full, int frames, int* packets) {
+uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full, int frames, int* packets,
+                      bool withPos) {
   uint32_t ms = 0;
   int k = 0;
   for (int sent = 0; sent < frames; k++) {
     const bool withName = k % 4 == 0;
-    const int fpp = framesPerPacket(c, enc, withName, callLen, full);
+    const int fpp = framesPerPacket(c, enc, withName, callLen, full, withPos);
     const int n = frames - sent < fpp ? frames - sent : fpp;
-    const size_t len = overhead(enc, withName, NAME_BYTES, enc ? 0 : callLen) + (size_t(n) * c.bits + 7) / 8;
+    const size_t len = overhead(enc, withName, NAME_BYTES, enc ? 0 : callLen, withName && withPos) + (size_t(n) * c.bits + 7) / 8;
     ms += airtimeMs(r, len);
     sent += n;
   }
@@ -269,46 +306,6 @@ uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, 
 bool realtime(const Radio& r, const Codec& c, bool enc, size_t callLen) {
   // folga de 35 %: escuta antes de falar, nome no 1.º pacote, atrasos do ciclo
   return airPerSecondMs(r, c, enc, callLen) * 1.35f < 1000.0f;
-}
-
-// ── tempo no ar ─────────────────────────────────────────────────────────────
-// Um balde conta até começar o minuto em que faz uma hora (minute + 60).
-bool Airtime::live(int i, uint32_t m) const { return ms_[i] && m - minute_[i] < 60; }
-
-void Airtime::add(uint32_t nowMs, uint32_t ms) {
-  const uint32_t m = nowMs / 60000;
-  const int i = int(m % 60);
-  if (minute_[i] != m || !ms_[i]) {
-    minute_[i] = m;
-    ms_[i] = 0;
-  }
-  ms_[i] += ms;
-}
-
-uint32_t Airtime::lastHourMs(uint32_t nowMs) const {
-  const uint32_t m = nowMs / 60000;
-  uint32_t s = 0;
-  for (int i = 0; i < 60; i++)
-    if (live(i, m)) s += ms_[i];
-  return s;
-}
-
-uint32_t Airtime::waitForMs(uint32_t nowMs, uint32_t limitMs, uint32_t needMs) const {
-  if (needMs > limitMs) return UINT32_MAX;
-  uint32_t used = lastHourMs(nowMs);
-  if (used + needMs <= limitMs) return 0;
-  const uint32_t m = nowMs / 60000;
-  for (uint32_t k = 1; k <= 60; k++) {
-    const uint32_t t = m + k;  // no início do minuto t sai o minuto t − 60
-    for (int i = 0; i < 60; i++)
-      if (live(i, m) && minute_[i] + 60 == t) used -= ms_[i];
-    if (used + needMs <= limitMs) return t * 60000 - nowMs;
-  }
-  return UINT32_MAX;
-}
-
-void Airtime::clear() {
-  for (int i = 0; i < 60; i++) ms_[i] = minute_[i] = 0;
 }
 
 // ── .c2 ─────────────────────────────────────────────────────────────────────

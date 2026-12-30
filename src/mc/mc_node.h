@@ -210,6 +210,9 @@ class Node : public BaseChatMesh {
   size_t exportIdentity(uint8_t* out, size_t cap);
   void applyConfig();   // nome, canais
   void loop();          // chamar sempre: rádio, tentativas, sessões
+  // Duty cycle do rádio esgotado: o envio espera em vez de forçar ao fim de 4 s
+  // de "canal ocupado" (o rádio recusava e o pacote perdia-se).
+  bool (*txHold)() = nullptr;
 
   const char* name() const { return name_; }
   void setName(const char* n);   // sobrepõe-se ao nome das definições (simulador)
@@ -335,6 +338,7 @@ class Node : public BaseChatMesh {
   // Duty cycle: o MeshCore deixa emitir até 50 % por hora (fator 1,0); nas
   // bandas europeias aplica-se o limite ETSI (869,4–869,65 MHz: 10 %).
   float getAirtimeBudgetFactor() const override;
+  uint32_t getCADFailMaxDuration() const override { return txHold && txHold() ? 0x7FFFFFFF : 4000; }
   uint32_t calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const override;
   uint32_t calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const override;
   void onSendTimeout() override {}

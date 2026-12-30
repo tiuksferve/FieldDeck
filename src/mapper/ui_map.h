@@ -27,6 +27,7 @@ struct MapDeps {
   spec::Spectrum* spectrum;
   bool (*scan)(bool on);
   float (*netFreq)(uint8_t net);
+  bool (*dutyHeld)() = nullptr;  // duty cycle esgotado: DUTY na barra de cima
 };
 
 void begin(const MapDeps& deps);

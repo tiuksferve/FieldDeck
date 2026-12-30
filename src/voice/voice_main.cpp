@@ -5,7 +5,8 @@
 // canal rápido (SF7/250 kHz) ouve-se quase em direto; num lento chega como
 // mensagem. O duty cycle europeu conta-se numa janela de uma hora.
 //
-// Cartão: /fielddeck/voz/AAAAMMDD-HHMMSS-nome.c2 (as falas; tocam no c2dec).
+// Cartão: /fielddeck/voz/AAAAMMDD-HHMMSS-nome.c2 (as falas; tocam no c2dec) e
+// /fielddeck/voz/falas.csv (uma linha por fala: quem, posição, codec, sinal).
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -22,6 +23,7 @@
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
+#include "hw/airguard.h"
 #include "hw/radio.h"
 #include "hw/storage.h"
 #include "hw/touch.h"
@@ -59,6 +61,11 @@ static bool send(const uint8_t* buf, size_t len) { return g_radio.transmit(buf, 
 static bool channelBusy() { return g_radio.channelBusy(); }
 static uint32_t nowMs() { return millis(); }
 static uint32_t epochNow() { return platform::epoch(); }
+// A nossa posição para os pacotes (só com fix e com menos de 2 min).
+static bool myPosition(voice::Position& out) {
+  const GpsState& g = gps::state();
+  return g.fix && voice::makePosition(g.lat, g.lon, g.hasAlt, g.altM, g.fixAgeMs, out);
+}
 
 static LoRaParams loraParams() {
   const vcfg::Config& c = vcfg::get();
@@ -70,6 +77,8 @@ static LoRaParams loraParams() {
   p.syncWord = SYNC_WORD;
   p.preamble = 12;
   p.powerDbm = c.powerDbm;
+  p.dutyPct = vcfg::dutyOf(c);                    // o rádio obriga a cumprir (hw/airguard)
+  p.licensed = vcfg::profile(c.profile).ham;      // radioamador: sem o limite da banda ETSI
   return p;
 }
 
@@ -121,7 +130,21 @@ static void onFinished(const voice::Message& m) {
     ok = storage::writeChunk(f, cd->bytes());
     prev = f;
   }
-  if (storage::writeEnd(ok) && ok) g_saved++;
+  if (!(storage::writeEnd(ok) && ok)) return;
+  g_saved++;
+  // falas.csv: uma linha por fala, com a posição de quem falou (vazia se não veio)
+  char line[200], pos[64] = ",,";
+  if (m.hasPos) {
+    if (m.pos.hasAlt()) snprintf(pos, sizeof(pos), "%.7f,%.7f,%d", m.pos.lat(), m.pos.lon(), int(m.pos.altM));
+    else snprintf(pos, sizeof(pos), "%.7f,%.7f,", m.pos.lat(), m.pos.lon());
+  }
+  char quem[48];  // sem vírgulas nem aspas (CSV)
+  snprintf(quem, sizeof(quem), "%s", who);
+  for (char* p = quem; *p; p++)
+    if (*p == ',' || *p == '"') *p = ' ';
+  snprintf(line, sizeof(line), "%s,%s,%s,%s,%s,%d,%.1f", strrchr(path, '/') + 1, m.mine ? "enviada" : "recebida", quem, pos,
+           voice::codecById(m.mode) ? voice::codecById(m.mode)->name : "?", m.mine ? 0 : int(m.rssi), m.mine ? 0.0 : double(m.snr));
+  storage::appendLine(MD_SD_DIR "/falas.csv", "ficheiro,sentido,quem,lat,lon,alt_m,codec,rssi_dbm,snr_db", line);
 }
 
 #ifdef MIC_RAW
@@ -270,6 +293,8 @@ void setup() {
   h.nowMs = nowMs;
   h.epoch = epochNow;
   h.finished = onFinished;
+  h.position = myPosition;
+  h.air = &airguard::ledger();  // o tempo no ar do rádio: todas as apps, também antes de reiniciar
   g_eng.begin(h, &g_store, c.selfId, vcfg::streamBase());
 
   ui::VoiceDeps deps{};

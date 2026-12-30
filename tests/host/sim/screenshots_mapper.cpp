@@ -247,9 +247,21 @@ static void draw() {
     ui::loop();
   }
 }
+// A ajuda deste ecrã, só para procurar textos cortados (não muda o tempo simulado).
+static void layoutProbe() {
+  const bool was = ui::helpOpen;
+  ui::helpOpen = true;
+  ui::lastDraw = 0;
+  ui::dirty = true;
+  ui::loop();
+  ui::helpOpen = was;
+  ui::lastDraw = 0;
+  ui::dirty = true;
+}
 static void shot(const char* name) {
   draw();
   savePng(name);
+  layoutProbe();
 }
 static int g_checkFail = 0;
 static void check(bool ok, const char* what) {

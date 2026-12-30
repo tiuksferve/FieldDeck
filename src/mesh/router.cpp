@@ -812,6 +812,7 @@ void Mesh::sendTelemetry() {
 }
 
 bool Mesh::canTransmit(size_t len, uint32_t now) {
+  if (!radio_->txAllowed(len)) return false;
   if (region_->dutyCycle >= 100) return true;
   const uint32_t limitMs = uint32_t(region_->dutyCycle / 100.0f * 3600000.0f);
   return metrics_.txAirLastHourMs(now) + airtimeMs(*preset_, len) <= limitMs;

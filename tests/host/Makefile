@@ -43,7 +43,7 @@ LGFX_SRC = $(LGFX)/lgfx/v1/lgfx_v1.cpp $(LGFX)/lgfx/v1/LGFXBase.cpp $(LGFX)/lgfx
            $(LGFX)/lgfx/v1/lgfx_v1_panel.cpp $(LGFX)/lgfx/v1/lgfx_v1_platforms.cpp $(LGFX)/lgfx/v1/lgfx_v1_touch.cpp \
            $(wildcard $(LGFX)/lgfx/v1/misc/*.cpp)
 LGFX_C = $(wildcard $(LGFX)/lgfx/utility/*.c) $(wildcard $(LGFX)/lgfx/Fonts/efont/*.c) $(LGFX)/lgfx/Fonts/IPA/lgfx_font_japan.c
-SIMFLAGS = -std=gnu++17 -O1 -g -w -DLGFX_LINUX_FB -Isim/stub -I../../src -I$(LGFX) -I../../lib/ed25519/src
+SIMFLAGS = -std=gnu++17 -O1 -g -w -DLGFX_LINUX_FB -DUI_LAYOUT_CHECK -Isim/stub -I../../src -I$(LGFX) -I../../lib/ed25519/src
 
 sim/lgfx_c.a: $(LGFX_C)
 	mkdir -p sim/obj && cd sim/obj && $(CC) -O1 -w -c -DLGFX_LINUX_FB -I../../$(LGFX) $(addprefix ../../,$(LGFX_C))
@@ -146,3 +146,14 @@ sim/screenshots_voice: sim/screenshots_voice.cpp ../../src/voice/ui_voice.cpp ..
 
 screenshots-voice: sim/screenshots_voice
 	cd sim && rm -rf out-voice && ASAN_OPTIONS=detect_leaks=0 ./screenshots_voice
+
+# Textos das ajudas ⓘ e dos avisos: todas as capturas das cinco apps, em português e em inglês, e todos
+# os avisos escritos no código (tools/toast_texts.py).
+# Falha se algum texto ficar cortado ou sair da caixa (linhas LAYOUT).
+LAYOUT_SIMS = screenshots screenshots_mc screenshots_mapper screenshots_radio screenshots_voice
+layout-check: $(addprefix sim/,$(LAYOUT_SIMS))
+	@cd sim && (for l in "" 1; do test -n "$$l" && export FIELDDECK_LANG_EN=1; for s in $(LAYOUT_SIMS); do \
+	  ASAN_OPTIONS=detect_leaks=0 ./$$s 2>&1 | grep '^LAYOUT' | sed "s/^/$$s$${l:+ (en)}: /"; \
+	done; done; \
+	  python3 ../../../tools/toast_texts.py > toasts.txt && LAYOUT_TOASTS=toasts.txt ASAN_OPTIONS=detect_leaks=0 ./screenshots_voice \
+	  | grep '^LAYOUT' | sed 's/^/avisos: /') | sort -u | awk '{ print } END { print NR " textos que n\303\243o cabem"; exit NR > 0 }'

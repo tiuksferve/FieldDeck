@@ -6,7 +6,7 @@
 
 namespace vcfg {
 
-constexpr uint16_t VERSION = 2;
+constexpr uint16_t VERSION = 3;  // 3: posição e bússola (as da 2 carregam-se com os valores de origem)
 
 // Perfis do canal: frequência, largura e regras (duty cycle, cifra).
 enum Profile : uint8_t { P_EU10, P_EU1, P_HAM, P_CUSTOM, P_COUNT };
@@ -38,6 +38,9 @@ struct Config {
   bool euDst = true;
   uint8_t brightness = 12;
   uint16_t screenOffS = 120;
+  // posição (versão 3)
+  bool sharePos = false;     // enviar a posição do GPS com cada fala
+  uint8_t compass = 0;       // ponteiro: 0 = cima é o rumo do GPS (em movimento), 1 = norte em cima
 };
 
 Config& get();

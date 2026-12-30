@@ -32,8 +32,7 @@ static void lockNow() {
 }
 
 void toast(const char* text) {
-  snprintf(toastText, sizeof(toastText), "%s", text);
-  toastUntil = millis() + 2800;
+  toastSet(text, 2800);
   dirty = true;
 }
 
@@ -72,6 +71,53 @@ static const char* senderName(const voice::Message& m, char* buf, size_t cap) {
   else if (m.call[0]) snprintf(buf, cap, "%s", m.call);
   else snprintf(buf, cap, "#%08X", unsigned(m.sender));
   return buf;
+}
+
+// ── posição de quem fala ────────────────────────────────────────────────────
+// A posição desta fala; se não veio, a mais recente do mesmo emissor (noutra fala).
+static const voice::Message* posOf(const voice::Message& m) {
+  if (m.hasPos) return &m;
+  if (m.mine) return nullptr;
+  voice::Store& st = E().store();
+  for (int i = 0; i < st.count(); i++) {
+    const voice::Message* o = st.at(i);
+    if (!o->mine && o->sender == m.sender && o->hasPos) return o;
+  }
+  return nullptr;
+}
+
+static void fmtCoord(double v, bool lat, char* out, size_t cap) {
+  char d[16];
+  fmtDec(d, sizeof(d), fabs(v), 5);
+  const char* h = lat ? (v < 0 ? "S" : "N") : (v < 0 ? L("O", "W") : "E");
+  snprintf(out, cap, "%s %s", d, h);
+}
+
+static void fmtKm(double km, char* out, size_t cap) {
+  char d[16];
+  if (km < 1) snprintf(out, cap, "%d m", int(km * 1000 + 0.5));
+  else {
+    fmtDec(d, sizeof(d), km, km < 100 ? 1 : 0);
+    snprintf(out, cap, "%s km", d);
+  }
+}
+
+// Seta num círculo a apontar para o emissor. Com o norte em cima, um ponto
+// vermelho marca o norte; a seguir o rumo do GPS, fica a verde quando está à frente.
+static void pointer(int cx, int cy, float relDeg, bool northUp, bool ahead) {
+  const int R = 8;
+  cv.fillCircle(cx, cy, R, C_PANEL2);
+  cv.drawCircle(cx, cy, R, C_LINE);
+  if (northUp) cv.fillCircle(cx, cy - R, 2, C_RED);
+  const float a = relDeg * float(M_PI) / 180.0f, sn = sinf(a), cs = cosf(a);
+  const int tx = cx + int(lroundf(sn * (R - 1))), ty = cy - int(lroundf(cs * (R - 1)));
+  const int bx = cx - int(lroundf(sn * (R - 3))), by = cy + int(lroundf(cs * (R - 3)));
+  const int lx = bx + int(lroundf(cs * 4)), ly = by + int(lroundf(sn * 4));
+  const int rx = bx - int(lroundf(cs * 4)), ry = by - int(lroundf(sn * 4));
+  const int mx = cx - int(lroundf(sn * 1)), my = cy + int(lroundf(cs * 1));
+  const uint16_t col = ahead ? C_ACCENT : C_BLUE;
+  cv.fillTriangle(tx, ty, lx, ly, mx, my, col);
+  cv.fillTriangle(tx, ty, rx, ry, mx, my, col);
 }
 
 // Micro desenhado (cápsula com grelha, garfo e pé), escala s (1 = 20 px de altura).
@@ -382,7 +428,10 @@ static void drawMsgs() {
     return;
   }
   if (msgSel >= n) msgSel = n - 1;
-  const int RH = 36;
+  const int RH = 52;  // nome e hora · duração e sinal · posição, seta e distância
+  const GpsState& g = gps::state();
+  const bool moving = g.fix && g.speedKmh > 3;
+  const bool courseUp = moving && !vcfg::get().compass;
   const ScrollRows sr = scrollBegin(msgSel, msgTop, n, 1, RH, TOP + 2, BOTTOM);
   char nb[48], b[96], f[96], clk[16];
   for (int i = sr.first; i < sr.last; i++) {
@@ -392,26 +441,26 @@ static void drawMsgs() {
     if (sr.selected(i)) selRow(3, y, W - 8, RH - 1, 8);
     const bool playing = E().playingId() == m.id;
     const uint16_t ic = m.mine ? C_ACCENT : C_BLUE, icD = m.mine ? C_ACCENT_D : C_BLUE_D;
-    cv.fillCircle(22, y + 18, 13, icD);
+    cv.fillCircle(22, y + 20, 13, icD);
     if (playing) {
       const float lv = D.playLevel ? D.playLevel() : 0.5f;
       for (int k = 0; k < 4; k++) {
         const int bh = 3 + int((lv > 1 ? 1 : lv) * 14 * (0.6f + 0.4f * sinf(millis() / 90.0f + k * 1.7f)));
-        cv.fillRoundRect(14 + k * 5, y + 18 - bh / 2, 3, bh, 1, ic);
+        cv.fillRoundRect(14 + k * 5, y + 20 - bh / 2, 3, bh, 1, ic);
       }
       uiAnim = true;
-    } else micGlyph(22, y + 17, 0.75f, ic, icD);
-    if (!m.mine && m.done && !m.heard) cv.fillCircle(32, y + 7, 3, C_GOLD);
+    } else micGlyph(22, y + 19, 0.75f, ic, icD);
+    if (!m.mine && m.done && !m.heard) cv.fillCircle(32, y + 9, 3, C_GOLD);
     // direita: hora e cifra
     const uint32_t ep = m.epoch ? m.epoch + uint32_t(platform::tzOffsetMin()) * 60 : 0;
     if (ep) fmtClock(ep, clk, sizeof(clk));
     else fmtAge(millis() - m.startMs, clk, sizeof(clk));
-    txt(W - 10, y + 11, clk, C_FAINT, F_SMALL, textdatum_t::middle_right);
-    if (m.enc) icLock(W - 18, y + 20, C_ACCENT);
+    txt(W - 10, y + 10, clk, C_FAINT, F_SMALL, textdatum_t::middle_right);
+    if (m.enc) icLock(W - 18, y + 19, C_ACCENT);
     else txt(W - 10, y + 25, m.call[0] ? m.call : L("aberto", "open"), C_GOLD, F_SMALL, textdatum_t::middle_right);
     const int right = W - 10 - (m.enc ? 14 : txtW(m.call[0] ? m.call : L("aberto", "open"), F_SMALL) + 6);
     fit(senderName(m, nb, sizeof(nb)), W - 44 - 60, f, sizeof(f), F_BOLD);
-    txt(42, y + 11, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    txt(42, y + 10, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
     char d[12];
     fmtDur(m.durationMs(), d, sizeof(d));
     if (!m.done && !m.mine) snprintf(b, sizeof(b), L("%s \xC2\xB7 a chegar\xE2\x80\xA6", "%s \xC2\xB7 arriving\xE2\x80\xA6"), d);
@@ -428,8 +477,46 @@ static void drawMsgs() {
       else snprintf(b, sizeof(b), "%s \xC2\xB7 %d dBm \xC2\xB7 SNR %s", d, m.rssi, sn);
     }
     fit(b, right - 42 - 4, f, sizeof(f), F_SMALL);
-    txt(42, y + 26, f, !m.done && !m.mine ? C_BLUE : (!m.mine && m.lossPct() >= 20 ? C_ORANGE : C_DIM), F_SMALL,
+    txt(42, y + 25, f, !m.done && !m.mine ? C_BLUE : (!m.mine && m.lossPct() >= 20 ? C_ORANGE : C_DIM), F_SMALL,
         textdatum_t::middle_left);
+    // 3.ª linha: a posição e, à direita, a seta e a distância até quem falou
+    if (const voice::Message* pm = posOf(m)) {
+      const voice::Position& ps = pm->pos;
+      int pr = W - 10;
+      if (!m.mine && g.fix) {
+        const double km = haversineKm(g.lat, g.lon, ps.lat(), ps.lon());
+        const double brg = bearingDeg(g.lat, g.lon, ps.lat(), ps.lon());
+        const float rel = float(brg) - (courseUp ? g.courseDeg : 0);
+        const float relCourse = float(brg) - (moving ? g.courseDeg : 0);
+        const bool ahead = moving && fabsf(fmodf(relCourse + 540.0f, 360.0f) - 180.0f) < 15;
+        char dk[16];
+        fmtKm(km, dk, sizeof(dk));
+        txt(pr, y + 40, dk, C_TEXT, F_SMALLB, textdatum_t::middle_right);
+        pr -= txtW(dk, F_SMALLB) + 4;
+        pointer(pr - 8, y + 40, rel, !courseUp, ahead);
+        pr -= 22;
+      } else if (!m.mine) {
+        txt(pr, y + 40, L("sem GPS", "no GPS"), C_FAINT, F_SMALL, textdatum_t::middle_right);
+        pr -= txtW(L("sem GPS", "no GPS"), F_SMALL) + 6;
+      }
+      char la[24], lo[24], pb[96];
+      fmtCoord(ps.lat(), true, la, sizeof(la));
+      fmtCoord(ps.lon(), false, lo, sizeof(lo));
+      int k = snprintf(pb, sizeof(pb), "%s  %s", la, lo);
+      if (ps.hasAlt()) k += snprintf(pb + k, sizeof(pb) - k, " \xC2\xB7 %d m", int(ps.altM));
+      const uint32_t age = millis() - pm->posMs;
+      if (pm != &m || age > 5 * 60000) {
+        char ag[16];
+        fmtAge(age, ag, sizeof(ag));
+        snprintf(pb + k, sizeof(pb) - k, " \xC2\xB7 %s", ag);
+      }
+      fit(pb, pr - 42 - 4, f, sizeof(f), F_SMALL);
+      txt(42, y + 40, f, pm == &m ? C_DIM : C_FAINT, F_SMALL, textdatum_t::middle_left);
+    } else {
+      txt(42, y + 40, m.mine ? (vcfg::get().sharePos ? L("sem fix do GPS", "no GPS fix") : L("posi\xC3\xA7\xC3\xA3o n\xC3\xA3o partilhada", "position not shared"))
+                             : L("sem posi\xC3\xA7\xC3\xA3o", "no position"),
+          C_FAINT, F_SMALL, textdatum_t::middle_left);
+    }
     if (playing && m.frames) {
       const int bw = W - 52;
       cv.fillRect(42, y + RH - 3, bw, 2, C_LINE);
@@ -437,7 +524,10 @@ static void drawMsgs() {
     }
   }
   scrollEnd(sr);
-  drawHint(L("OK|ouvir/parar;Del|apagar;R|responder", "OK|play/stop;Del|delete;R|reply"));
+  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;seta|aponta para quem falou (cima = o seu rumo)",
+                       "OK|play/stop;Del|delete;R|reply;arrow|points to the speaker (up = your course)")
+                     : L("OK|ouvir/parar;Del|apagar;R|responder;seta|aponta para quem falou (ponto vermelho = norte)",
+                         "OK|play/stop;Del|delete;R|reply;arrow|points to the speaker (red dot = north)"));
 }
 
 static void handleMsgs(const InputEvent& ev) {
@@ -560,6 +650,7 @@ enum CfgField {
   CF_H_ID, CF_NAME, CF_CALL,
   CF_H_CH, CF_PROFILE, CF_FREQ, CF_BW, CF_SF, CF_CODEC, CF_POWER, CF_DUTY, CF_SEND, CF_RT,
   CF_H_SEC, CF_ENC, CF_PASS, CF_NEWPASS, CF_FP,
+  CF_H_POS, CF_SHAREPOS, CF_COMPASS,
   CF_H_SND, CF_VOL, CF_GAIN, CF_ROGER, CF_AUTO, CF_SAVE,
   CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
@@ -637,6 +728,10 @@ static void cfgGet(int i, FieldView& fv) {
       if (!E().settings().key.set) snprintf(fv.value, sizeof(fv.value), "%s", L("sem chave", "no key"));
       break;
     }
+    case CF_H_POS: fv.type = FT_HEADER; lab("Posi\xC3\xA7\xC3\xA3o", "Position"); break;
+    case CF_SHAREPOS: lab("Enviar a posi\xC3\xA7\xC3\xA3o (GPS)", "Send position (GPS)"); yes(c.sharePos); break;
+    case CF_COMPASS: lab("B\xC3\xBAssola na seta", "Pointer compass");
+      snprintf(fv.value, sizeof(fv.value), "%s", c.compass ? L("norte em cima", "north up") : L("segue o rumo (GPS)", "course up (GPS)")); break;
     case CF_H_SND: fv.type = FT_HEADER; lab("Som", "Sound"); break;
     case CF_VOL: lab("Volume", "Volume"); num(c.volume, " / 10"); break;
     case CF_GAIN: lab("Ganho do micro", "Microphone gain"); num(c.micGain, " / 6"); break;
@@ -760,6 +855,8 @@ static void handleConfig(const InputEvent& ev) {
     case CF_POWER: clampAdd(c.powerDbm, delta, -9, vcfg::profile(c.profile).maxDbm); break;
     case CF_ENC: c.enc = !c.enc; break;
     case CF_SEND: c.live = !c.live; break;
+    case CF_SHAREPOS: c.sharePos = !c.sharePos; break;
+    case CF_COMPASS: c.compass = c.compass ? 0 : 1; break;
     case CF_NEWPASS:
       if (!click) return;
       voice::randomPassphrase(c.pass, sizeof(c.pass), platform::random32);
@@ -950,7 +1047,7 @@ void loop() {
   navUnread = unsigned(unheard);
   tb.unread = unsigned(unheard);
   if (E().talking() || E().sending()) { tb.alert = "TX"; tb.alertColor = C_RED; }
-  else if (E().rxActive()) { tb.alert = "RX"; tb.alertColor = C_BLUE; }
+  else if (E().rxActive() || E().rxRecent(1500)) { tb.alert = "RX"; tb.alertColor = C_BLUE; }  // fica 1,5 s depois do último pacote
   else if (E().canTalk() == voice::TB_DUTY) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
   else if (D.radioOk && !D.radioOk()) { tb.alert = "LoRa!"; tb.alertColor = C_RED; }
   drawTopBar(tb);
