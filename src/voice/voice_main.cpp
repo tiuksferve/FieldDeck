@@ -124,6 +124,25 @@ static void onFinished(const voice::Message& m) {
   if (storage::writeEnd(ok) && ok) g_saved++;
 }
 
+#ifdef MIC_RAW
+// Diagnóstico: o som do microfone tal como chegou, antes do tratamento e do Codec2.
+static void saveRaw() {
+  int n = 0;
+  const uint8_t* d = reinterpret_cast<const uint8_t*>(audio::rawData(n));
+  if (!n || !storage::ok()) return;
+  const uint32_t bytes = uint32_t(n) * 4, riff = bytes + 36, fmt = 16, rate = 16000, bps = 64000;
+  const uint16_t pcm = 1, ch = 2, align = 4, bits = 16;
+  uint8_t h[44];
+  memcpy(h, "RIFF", 4); memcpy(h + 4, &riff, 4); memcpy(h + 8, "WAVEfmt ", 8); memcpy(h + 16, &fmt, 4);
+  memcpy(h + 20, &pcm, 2); memcpy(h + 22, &ch, 2); memcpy(h + 24, &rate, 4); memcpy(h + 28, &bps, 4);
+  memcpy(h + 32, &align, 2); memcpy(h + 34, &bits, 2); memcpy(h + 36, "data", 4); memcpy(h + 40, &bytes, 4);
+  if (!storage::writeBegin(MD_SD_DIR "/mic-bruto.wav")) return;
+  bool ok = storage::writeChunk(h, sizeof(h));
+  for (uint32_t o = 0; ok && o < bytes; o += 4096) ok = storage::writeChunk(d + o, bytes - o < 4096 ? bytes - o : 4096);
+  storage::writeEnd(ok);
+}
+#endif
+
 // ── ligações à interface ────────────────────────────────────────────────────
 static bool talk(bool on) {
   if (!on) {
@@ -132,6 +151,9 @@ static bool talk(bool on) {
     uint8_t f[8];
     while (audio::recFrame(f)) g_eng.talkFrame(f);
     g_eng.talkStop();
+#ifdef MIC_RAW
+    saveRaw();
+#endif
     return true;
   }
   if (!g_eng.talkStart()) return false;

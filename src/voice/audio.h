@@ -22,6 +22,9 @@ void setMicGain(uint8_t g);  // 0 … 6
 void recStart();
 void recStop();
 bool recFrame(uint8_t* out);  // uma trama codificada (false = ainda não há)
+#ifdef MIC_RAW
+const int16_t* rawData(int& pairs);  // diagnóstico: o que o microfone deu (16 kHz, 2 canais)
+#endif
 float micLevel();             // 0 … 1, para o medidor
 
 // reprodução

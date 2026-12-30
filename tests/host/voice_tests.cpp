@@ -12,6 +12,7 @@ extern "C" {
 #include "codec2.h"
 }
 #include "voice/engine.h"
+#include "voice/micdsp.h"
 #include "voice/vproto.h"
 
 using namespace voice;
@@ -668,7 +669,67 @@ static void testC2File() {
   CHECK(!c2Parse(h, sizeof(h), mode));
 }
 
+// O microfone dá pares a 16 kHz: 1 s tem de dar 1 s de som a 8 kHz, com a mesma altura.
+static void testMic() {
+  audio::MicDown d;
+  int16_t y, prev = 0;
+  int n = 0, up = 0, peak = 0;
+  for (int i = 0; i < 16000; i++) {
+    const int16_t s = int16_t(4000 * sin(2 * M_PI * 440 * i / 16000.0) + 500);  // com componente contínua
+    if (!d.feed(s, s, 2, y)) continue;
+    n++;
+    if (n > 4000) {  // depois de a componente contínua sair
+      if (prev < 0 && y >= 0) up++;
+      if (y > peak) peak = y;
+    }
+    prev = y;
+  }
+  CHECK(n == 8000);
+  CHECK(up >= 219 && up <= 221);          // 440 Hz em meio segundo
+  CHECK(peak > 15000 && peak < 17000);    // os dois microfones somam-se
+  d.reset();
+  for (int i = 0; i < 100; i++) d.feed(32767, 32767, 64, y);
+  CHECK(y == 32767);                      // satura, não dá a volta
+}
+
+static double toneGain(double hz, double amp) {
+  audio::VoiceTone t;
+  std::vector<int16_t> out;
+  for (int i = 0; i < 24000; i++) out.push_back(t.feed(int16_t(amp * sin(2 * M_PI * hz * i / 8000.0))));
+  return rms(out.data() + 16000, 8000) / (amp / sqrt(2));
+}
+
+static void testVoiceTone() {
+  CHECK(toneGain(60, 200) < 0.3);                              // graves fora
+  CHECK(toneGain(2500, 100) / toneGain(400, 100) > 1.4);        // agudos levantados (abaixo do nivelador)
+  const double q = toneGain(500, 1500) * 1500, l = toneGain(500, 12000) * 12000;
+  CHECK(l / q < 1.6);                                          // 18 dB de diferença ficam em menos de 4
+  CHECK(toneGain(500, 100) < 2);                               // o ruído das pausas não sobe
+  {  // 1 s de ruído, 1 s de voz, 3 s de ruído: o ruído não pode encher as pausas
+    audio::VoiceTone n;
+    std::vector<int16_t> out;
+    for (int i = 0; i < 40000; i++) {
+      const double hiss = (int(rnd() >> 16) % 801 - 400);
+      const double v = i >= 8000 && i < 16000 ? 6000 * sin(2 * M_PI * 500 * i / 8000.0) : 0;
+      out.push_back(n.feed(int16_t(hiss + v)));
+    }
+    CHECK(rms(out.data() + 32000, 8000) < 0.7 * 231);       // nas pausas sai menos ruído do que entrou (231)
+    CHECK(rms(out.data() + 12000, 3000) > 30 * rms(out.data() + 32000, 8000));  // entrou a 18
+  }
+  // quem começa logo a falar, baixo e sem pausa, não é tomado por ruído
+  CHECK(toneGain(500, 1500) > 1);
+  audio::VoiceTone t;
+  int top = 0;
+  for (int i = 0; i < 8000; i++) {
+    const int v = t.feed(i % 40 < 20 ? 32767 : -32768);
+    if (abs(v) > top) top = abs(v);
+  }
+  CHECK(top <= 32767 && top > 5000);
+}
+
 int main() {
+  testMic();
+  testVoiceTone();
   testCodecTable();
   testBits();
   testAirtime();

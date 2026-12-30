@@ -11,6 +11,7 @@
 
 #include "board.h"
 #include "es7210.h"
+#include "voice/micdsp.h"
 
 extern "C" {
 #include "codec2.h"
@@ -43,12 +44,14 @@ uint8_t g_mode = 5;
 int g_spf = 320, g_bpf = 6;  // amostras e bytes por trama
 volatile bool g_rec = false;
 volatile bool g_playing = false;
+#ifdef MIC_RAW
+constexpr int RAW_PAIRS = 12 * RATE_IN;  // 12 s
+int16_t* g_raw = nullptr;
+volatile int g_rawN = 0;
+#endif
 volatile float g_micLevel = 0, g_playLevel = 0;
 volatile uint8_t g_volume = 7, g_gain = 3;
 bool g_ok = false, g_micOk = false;
-
-// Meia-banda de 11 coeficientes (corte a ~3,4 kHz) para passar de 16 para 8 kHz.
-const float HB[11] = {0.0110f, 0, -0.0510f, 0, 0.2950f, 0.5000f, 0.2950f, 0, -0.0510f, 0, 0.0110f};
 
 void openCodec(uint8_t mode) {
   xSemaphoreTake(g_codecLock, portMAX_DELAY);
@@ -66,38 +69,38 @@ void openCodec(uint8_t mode) {
 }
 
 void recTask(void*) {
-  static int16_t raw[256];
+  static int16_t raw[512];  // pares (microfone 1, microfone 2)
   static int16_t pcm[320];
-  static float hist[11];
-  int n = 0, phase = 0;
-  float dc = 0;
+  static MicDown down;
+  static VoiceTone tone;
+  int n = 0;
   float peak = 0;
   for (;;) {
     if (!g_rec) {
       n = 0;
+      down.reset();
+      tone.reset();
       g_micLevel *= 0.8f;
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
     size_t got = 0;
     i2s_read(MIC, raw, sizeof(raw), &got, pdMS_TO_TICKS(50));
-    const int k = int(got / 2);
+    const int k = int(got / 4);
+#ifdef MIC_RAW
+    if (g_raw && g_rawN + k <= RAW_PAIRS) {
+      memcpy(g_raw + 2 * g_rawN, raw, size_t(k) * 4);
+      g_rawN = g_rawN + k;
+    }
+#endif
     const float gain = float(1 << g_gain);
     for (int i = 0; i < k; i++) {
-      // tira a componente contínua, filtra e fica com uma amostra em duas
-      const float x = raw[i];
-      dc += (x - dc) * 0.002f;
-      memmove(hist, hist + 1, sizeof(float) * 10);
-      hist[10] = x - dc;
-      if (++phase & 1) continue;
-      float y = 0;
-      for (int t = 0; t < 11; t++) y += HB[t] * hist[t];
-      y *= gain;
-      if (y > 32767) y = 32767;
-      if (y < -32768) y = -32768;
+      int16_t y;
+      if (!down.feed(raw[2 * i], raw[2 * i + 1], gain, y)) continue;
+      y = tone.feed(y);
       const float a = fabsf(y) / 32768.0f;
       if (a > peak) peak = a;
-      pcm[n++] = int16_t(y);
+      pcm[n++] = y;
       if (n >= g_spf) {
         n = 0;
         uint8_t frame[8];
@@ -119,7 +122,7 @@ void writeStereo(const int16_t* mono8k, int n, float vol) {
   for (int done = 0; done < n;) {
     const int k = n - done > 160 ? 160 : n - done;
     for (int i = 0; i < k; i++) {
-      const int16_t s = int16_t(mono8k[done + i] * vol);
+      const int16_t s = clip16(mono8k[done + i] * vol);  // no volume máximo (×1,6) dava a volta
       const int16_t mid = int16_t((int(last) + s) / 2);
       out[4 * i] = out[4 * i + 1] = mid;
       out[4 * i + 2] = out[4 * i + 3] = s;
@@ -216,18 +219,26 @@ bool micBegin() {
   r |= es7210_adc_config_i2s(cfg.codec_mode, &cfg.i2s_iface);
   r |= es7210_adc_set_gain((es7210_input_mics_t)(ES7210_INPUT_MIC1 | ES7210_INPUT_MIC2), (es7210_gain_value_t)GAIN_24DB);
   r |= es7210_adc_ctrl_state(cfg.codec_mode, AUDIO_HAL_CTRL_START);
+  // No T-Deck, SDOUT1 (MIC1/2) e SDOUT2 (MIC3/4) juntam-se no mesmo fio (R7 e R8 no esquema). Com as
+  // duas ligadas, cada bit lido é o E lógico dos dois sinais e a voz fica desfeita: SDOUT2 em alta
+  // impedância (bit 5; os bits 1:0 a zero mantêm MIC1/2 em SDOUT1).
+  Wire.beginTransmission(ES7210_ADDR);
+  Wire.write(uint8_t(ES7210_SDP_INTERFACE2_REG12));
+  Wire.write(uint8_t(0x20));
+  if (Wire.endTransmission() != 0) return false;
   i2s_config_t ic = {};
   ic.mode = i2s_mode_t(I2S_MODE_MASTER | I2S_MODE_RX);
   ic.sample_rate = RATE_IN;
   ic.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
-  ic.channel_format = I2S_CHANNEL_FMT_ALL_LEFT;
+  // Dois canais intercalados. (ALL_LEFT também entrega dois; lidos como mono, a voz saía a
+  // metade da velocidade e uma oitava abaixo.)
+  ic.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
   ic.communication_format = I2S_COMM_FORMAT_STAND_I2S;
   ic.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
   ic.dma_buf_count = 8;
   ic.dma_buf_len = 64;
   ic.mclk_multiple = I2S_MCLK_MULTIPLE_256;
   ic.bits_per_chan = I2S_BITS_PER_CHAN_16BIT;
-  ic.chan_mask = (i2s_channel_t)(I2S_TDM_ACTIVE_CH0 | I2S_TDM_ACTIVE_CH1);
   if (i2s_driver_install(MIC, &ic, 0, nullptr) != ESP_OK) return false;
   i2s_pin_config_t pins = {};
   pins.mck_io_num = PIN_MIC_MCLK;
@@ -269,13 +280,19 @@ bool begin(uint8_t mode) {
   g_codecLock = xSemaphoreCreateMutex();
   g_recQ = xQueueCreate(64, 8);  // 64 tramas: 1,3–2,6 s de folga se a emissão atrasar o ciclo
   g_playQ = xQueueCreate(12, sizeof(PlayItem));
+#ifdef MIC_RAW
+  g_raw = static_cast<int16_t*>(heap_caps_malloc(size_t(RAW_PAIRS) * 4, MALLOC_CAP_SPIRAM));
+#endif
   openCodec(mode);
   g_micOk = micBegin();
   const bool spk = spkBegin();
-  // as duas no núcleo 0 (o ciclo da interface e o rádio ficam no 1)
-  xTaskCreatePinnedToCore(recTask, "vrec", 16384, nullptr, 5, nullptr, 0);
-  xTaskCreatePinnedToCore(playTask, "vplay", 16384, nullptr, 4, nullptr, 0);
-  g_ok = spk && g_enc && g_dec;
+  // As duas no núcleo 0 (o ciclo da interface e o rádio ficam no 1). O Codec2 tem vetores
+  // grandes na pilha: descodificar gasta até ~17,5 KB (1200, 1300 e 1600) e codificar até ~16 KB (700C).
+  // Com 16 KB, o T-Deck reiniciava ao tocar a primeira fala.
+  const bool rec = xTaskCreatePinnedToCore(recTask, "vrec", 20480, nullptr, 5, nullptr, 0) == pdPASS;
+  const bool play = xTaskCreatePinnedToCore(playTask, "vplay", 24576, nullptr, 4, nullptr, 0) == pdPASS;
+  g_micOk = g_micOk && rec;
+  g_ok = spk && play && g_enc && g_dec;
   return g_ok;
 }
 
@@ -293,10 +310,19 @@ void recStart() {
   if (!g_micOk) return;
   xQueueReset(g_recQ);
   i2s_zero_dma_buffer(MIC);
+#ifdef MIC_RAW
+  g_rawN = 0;
+#endif
   g_rec = true;
 }
 void recStop() { g_rec = false; }
 bool recFrame(uint8_t* out) { return g_recQ && xQueueReceive(g_recQ, out, 0) == pdTRUE; }
+#ifdef MIC_RAW
+const int16_t* rawData(int& pairs) {
+  pairs = g_raw ? g_rawN : 0;
+  return g_raw;
+}
+#endif
 float micLevel() { return g_micLevel; }
 
 int playRoom() { return g_playQ ? int(uxQueueSpacesAvailable(g_playQ)) : 0; }
