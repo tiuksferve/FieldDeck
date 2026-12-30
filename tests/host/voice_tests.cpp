@@ -554,6 +554,14 @@ static void testEngine() {
   uint32_t wait = 0;
   A.canTalk(&wait);
   CHECK(wait > 0 && wait <= 3600000);
+  {  // previsões: 2 s de voz voltam primeiro do que 15 s; o histórico por minuto soma a hora
+    const uint32_t w2 = A.waitForVoiceMs(2), w15 = A.waitForVoiceMs(15);
+    CHECK(w2 > 0 && w2 <= w15 && w15 <= 3600000 + 120000 && A.waitForVoiceMs(3600) == UINT32_MAX);
+    uint32_t mins[60], sum = 0;
+    A.airMinutes(mins);
+    for (uint32_t v : mins) sum += v;
+    CHECK(sum == A.airLastHourMs() && mins[0] > 0);
+  }
   // sem tempo real: B só toca no fim (a mensagem chegou toda)
   CHECK(sb.at(0)->done && B.playingId() == sb.at(0)->id);
   g_now += 3600000;

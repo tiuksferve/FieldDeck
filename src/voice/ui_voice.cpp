@@ -297,7 +297,13 @@ static void drawTalk() {
       const uint32_t am = E().airForFrames(tx->frames, &np);
       char a[12];
       fmtDec(a, sizeof(a), am / 1000.0, 1);
-      if (np <= 1)
+      const float left = E().talkSecondsLeft() - tx->durationMs() / 1000.0f;  // voz que ainda cabe nesta hora
+      if (left < voice::MAX_SECONDS - tx->durationMs() / 1000.0f && left < 30) {
+        if (left < 10) c1 = C_GOLD;
+        snprintf(b2, sizeof(b2), L("Vai ocupar ~%s s no ar Â· restam ~%d s de voz nesta hora",
+                                   "Will take ~%s s of airtime Â· ~%d s of speech left this hour"),
+                 a, left > 0 ? int(left) : 0);
+      } else if (np <= 1)
         snprintf(b2, sizeof(b2), L("Vai ocupar ~%s s no ar, num pacote", "Will take ~%s s of airtime, in one packet"), a);
       else
         snprintf(b2, sizeof(b2), L("Vai ocupar ~%s s no ar, em %d pacotes", "Will take ~%s s of airtime, in %d packets"), a, np);
@@ -350,21 +356,36 @@ static void drawTalk() {
     snprintf(b1, sizeof(b1), "%s", blockText(blk, waitMs, tb, sizeof(tb)));
     if (blk == voice::TB_NO_KEY)
       snprintf(b2, sizeof(b2), "%s", L("A mesma senha em todos os T-Deck do grupo", "The same passphrase on every T-Deck in the group"));
-    else if (blk == voice::TB_DUTY)
-      snprintf(b2, sizeof(b2), L("Limite europeu: %d %% do tempo por hora nesta frequ\xC3\xAAncia", "EU limit: %d %% of each hour on this frequency"),
-               int(E().settings().dutyPct));
+    else if (blk == voice::TB_DUTY) {
+      // a janela desliza: daqui a mais um bocado dá para uma fala maior
+      const uint32_t w30 = E().waitForVoiceMs(30);
+      if (w30 != UINT32_MAX && w30 > waitMs + 5 * 60000)
+        snprintf(b2, sizeof(b2), L("Daqui a %u min d\xC3\xA1 para 30 s de voz \xC2\xB7 limite de %d %% por hora",
+                                   "30 s of speech in %u min \xC2\xB7 %d %% per hour limit"),
+                 unsigned((w30 + 59999) / 60000), int(E().settings().dutyPct));
+      else
+        snprintf(b2, sizeof(b2), L("Limite europeu: %d %% do tempo por hora nesta frequ\xC3\xAAncia", "EU limit: %d %% of each hour on this frequency"),
+                 int(E().settings().dutyPct));
+    }
     else if (blk == voice::TB_NO_CALL)
       snprintf(b2, sizeof(b2), "%s", L("Em radioamador cada pacote leva o indicativo", "On amateur bands every packet carries the callsign"));
   } else {
     snprintf(b1, sizeof(b1), "%s", touchUi ? L("Segure o trackball ou o bot\xC3\xA3o para falar", "Hold the trackball or the button to talk")
                                            : L("Segure o trackball para falar", "Hold the trackball to talk"));
+    // até 60 s, ou o que o tempo no ar desta hora ainda deixar
+    const float left = E().talkSecondsLeft();
+    const int maxS = left < voice::MAX_SECONDS ? int(left) : voice::MAX_SECONDS;
     if (E().liveTx())
       snprintf(b2, sizeof(b2), L("Em direto \xC2\xB7 Espa\xC3\xA7o come\xC3\xA7" "a e acaba \xC2\xB7 at\xC3\xA9 %d s", "Live \xC2\xB7 Space starts and stops \xC2\xB7 up to %d s"),
-               voice::MAX_SECONDS);
+               maxS);
     else
       snprintf(b2, sizeof(b2), L("Sai quando largar \xC2\xB7 Espa\xC3\xA7o come\xC3\xA7" "a e acaba \xC2\xB7 at\xC3\xA9 %d s",
                                  "Sent when you release \xC2\xB7 Space starts and stops \xC2\xB7 up to %d s"),
-               voice::MAX_SECONDS);
+               maxS);
+    if (maxS < voice::MAX_SECONDS) {
+      snprintf(b2 + strlen(b2), sizeof(b2) - strlen(b2), "%s", L(" (tempo no ar)", " (airtime)"));
+      if (maxS < 10) c1 = C_GOLD;
+    }
   }
   char f[96];
   fit(b1, W - 16, f, sizeof(f), F_BOLD);
@@ -467,7 +488,15 @@ static void drawMsgs() {
     else if (m.mine) {
       char a[12];
       fmtDec(a, sizeof(a), m.airMs / 1000.0, 1);
-      snprintf(b, sizeof(b), L("%s \xC2\xB7 %u pacotes \xC2\xB7 %s s no ar", "%s \xC2\xB7 %u packets \xC2\xB7 %s s airtime"), d, m.packets, a);
+      const uint32_t lim = E().airLimitMs();
+      if (lim != UINT32_MAX && lim) {  // quanto do limite da hora gastou
+        char pc[12];
+        const float p = 100.0f * m.airMs / lim;
+        fmtDec(pc, sizeof(pc), p, p < 10 ? 1 : 0);
+        snprintf(b, sizeof(b), L("%s \xC2\xB7 %u pacotes \xC2\xB7 %s s no ar (%s %%)", "%s \xC2\xB7 %u packets \xC2\xB7 %s s airtime (%s %%)"), d,
+                 m.packets, a, pc);
+      } else
+        snprintf(b, sizeof(b), L("%s \xC2\xB7 %u pacotes \xC2\xB7 %s s no ar", "%s \xC2\xB7 %u packets \xC2\xB7 %s s airtime"), d, m.packets, a);
     } else {
       char sn[12];
       fmtDec(sn, sizeof(sn), m.snr, 1);
@@ -728,9 +757,9 @@ static void drawAir() {
   snprintf(b, sizeof(b), "%d ms", int(aps + 0.5f));
   kpi(14 + 2 * kw, ky, kw, kh, L("No ar por 1 s", "Air per 1 s"), b, L("de voz", "of speech"), C_BLUE);
   // tabela por spreading factor (com o codec e a largura atuais)
-  const int ty = ky + kh + 7, RH = 17;
+  const int ty = ky + kh + 7, RH = 15;
   txt(12, ty, "SF", C_FAINT, F_SMALL, textdatum_t::middle_left);
-  txt(44, ty, L("alcance*", "range*"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+  txt(44, ty, L("alcance", "range"), C_FAINT, F_SMALL, textdatum_t::middle_left);
   txt(118, ty, L("no ar", "on air"), C_FAINT, F_SMALL, textdatum_t::middle_right);
   txt(188, ty, L("voz / hora", "voice / hour"), C_FAINT, F_SMALL, textdatum_t::middle_right);
   txt(W - 12, ty, L("em direto", "live"), C_FAINT, F_SMALL, textdatum_t::middle_right);
@@ -757,15 +786,42 @@ static void drawAir() {
     txt(W - 12, y + RH / 2, rt ? L("d\xC3\xA1", "possible") : L("s\xC3\xB3 gravada", "recorded only"), rt ? C_ACCENT : C_GOLD, F_SMALL,
         textdatum_t::middle_right);
   }
+  // a última hora, minuto a minuto (todas as apps): o que sai da janela a seguir
   const voice::Stats& stt = E().stats();
-  txt(12, BOTTOM - 7, L("*alcance relativo, em espa\xC3\xA7o livre", "*relative range, in free space"), C_FAINT, F_SMALL,
-      textdatum_t::middle_left);
+  uint32_t mins[60];
+  E().airMinutes(mins);
+  const int cy = ty + 7 + 6 * RH + 4, cl = 12, cw = W - 24, ch = BOTTOM - 3 - (cy + 11);
+  int oldest = -1;
+  uint32_t peak = 0;
+  for (int k = 0; k < 60; k++) {
+    if (mins[k]) oldest = k;
+    if (mins[k] > peak) peak = mins[k];
+  }
+  if (!unl && oldest >= 0) {
+    fmtDec(a, sizeof(a), mins[oldest] / 1000.0, mins[oldest] < 10000 ? 1 : 0);
+    snprintf(b, sizeof(b), L("liberta %s s daqui a %d min", "%s s frees up in %d min"), a, 60 - oldest);
+  } else
+    snprintf(b, sizeof(b), "%s", oldest < 0 ? L("nada emitido na \xC3\xBAltima hora", "nothing sent in the last hour") : "");
+  txt(cl, cy + 4, L("h\xC3\xA1 1 h", "1 h ago"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+  txt(cl + cw, cy + 4, L("agora", "now"), C_FAINT, F_SMALL, textdatum_t::middle_right);
   if (stt.rxOtherKey) {  // há quem fale com outra senha (ou outro grupo no mesmo canal)
     snprintf(b, sizeof(b), L("outro grupo: %u", "other group: %u"), unsigned(stt.rxOtherKey));
-    txt(W - 12, BOTTOM - 7, b, C_ORANGE, F_SMALL, textdatum_t::middle_right);
+    txt(W / 2, cy + 4, b, C_ORANGE, F_SMALL, textdatum_t::middle_center);
+  } else
+    txt(W / 2, cy + 4, b, C_DIM, F_SMALL, textdatum_t::middle_center);
+  const int by = cy + 11;
+  cv.drawFastHLine(cl, by + ch, cw, C_LINE);
+  // escala: o minuto mais cheio, ou o que caberia num minuto se o limite se gastasse por igual
+  const uint32_t ref = unl ? peak : max<uint32_t>(peak, E().airLimitMs() / 60);
+  for (int k = 0; k < 60 && ref; k++) {
+    if (!mins[k]) continue;
+    const int x = cl + cw - 1 - (k + 1) * cw / 60 + 1, bw = cw / 60 - 1;
+    int h = int(int64_t(ch) * mins[k] / ref);
+    if (h < 1) h = 1;
+    cv.fillRect(x, by + ch - h, bw > 1 ? bw : 1, h, k == oldest && !unl ? C_GOLD : C_BLUE);
   }
-  drawHint(L("\xE2\x86\x91\xE2\x86\x93|ver;OK|usar este SF;mais SF|mais alcance e menos tempo no ar",
-             "\xE2\x86\x91\xE2\x86\x93|browse;OK|use this SF;higher SF|more range, less airtime"));
+  drawHint(L("\xE2\x86\x91\xE2\x86\x93|ver;OK|usar este SF;mais SF|mais alcance e menos tempo no ar;alcance|relativo, em espa\xC3\xA7o livre;barras|tempo no ar de cada minuto da \xC3\xBAltima hora (dourada: a pr\xC3\xB3xima a sair)",
+             "\xE2\x86\x91\xE2\x86\x93|browse;OK|use this SF;higher SF|more range, less airtime;range|relative, in free space;bars|airtime of each minute of the last hour (gold: the next to leave)"));
 }
 
 static void handleAir(const InputEvent& ev) {

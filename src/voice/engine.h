@@ -158,6 +158,11 @@ class Engine {
   // Tempo no ar de uma fala com `frames` tramas, no modo atual (e quantos pacotes).
   uint32_t airForFrames(int frames, int* packets = nullptr) const;
   float talkSecondsLeft() const;  // quanto ainda se pode falar nesta hora
+  // Daqui a quanto tempo (ms) há tempo no ar para `secs` segundos de voz (0 = já;
+  // UINT32_MAX = nunca nesta frequência).
+  uint32_t waitForVoiceMs(float secs) const;
+  // out[a] = ms no ar emitidos há a minutos (a = 0: o minuto atual), por todas as apps.
+  void airMinutes(uint32_t out[60]) const;
 
   // ── receber ──
   void onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi);

@@ -146,6 +146,14 @@ float Engine::talkSecondsLeft() const {
   return (lim - used) / airPerSecond();
 }
 
+uint32_t Engine::waitForVoiceMs(float secs) const {
+  const uint32_t lim = airLimitMs();
+  if (lim == UINT32_MAX) return 0;
+  return air().waitForMs(now(), lim, airForFrames(int(secs * 1000 / codec_->ms)));
+}
+
+void Engine::airMinutes(uint32_t out[60]) const { air().snapshot(now(), out); }
+
 const Message* Engine::txMessage() const { return tx_ ? store_->byId(tx_) : nullptr; }
 
 const Message* Engine::rxActive() const {

@@ -634,7 +634,10 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   falar com tempo para 2 s; a fala pára sozinha quando o que falta (contado
   pacote a pacote, com 5 % de margem) acabar. No T-Deck a janela é a do rádio
   (`src/hw/airguard.*`): conta também as outras apps e o que se emitiu antes
-  de desligar.
+  de desligar. O *Tempo no ar* mostra cada minuto da última hora e quanto se
+  liberta a seguir; o *Falar* diz quanto ainda dá para falar, a contagem perto
+  do limite e quando volta a dar para 30 s; cada fala sua mostra que parte do
+  limite gastou.
 
 | Perfil | Canal | Limite | 1 s de voz a 1200 bit/s, SF7 (gravada) |
 |---|---|---|---|

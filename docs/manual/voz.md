@@ -132,6 +132,20 @@ ocupa cada segundo de voz. A tabela compara os SF 7 a 12 com o codec atual:
 alcance relativo (em espaço livre), percentagem do tempo no ar, minutos de voz
 por hora e se dá para falar em direto. `OK` passa a usar o SF escolhido.
 
+Em baixo, as barras mostram o tempo no ar de cada minuto da última hora, de
+todas as apps (à direita, agora). A barra dourada é a mais antiga, a próxima a
+sair da janela: o texto diz quanto se liberta e daqui a quanto tempo.
+
+**Onde mais se vê o duty cycle:**
+- no *Falar*, a barra de baixo; e "até N s (tempo no ar)" quando já não dá
+  para os 60 s;
+- a gravar, perto do limite: "restam ~N s de voz nesta hora", a dourado nos
+  últimos 10 s; a fala pára sozinha quando acabar;
+- sem tempo: "volta daqui a X min" (para uma fala curta) e, se for bastante
+  mais tarde, quando dá para 30 s;
+- nas *Mensagens*, cada fala sua diz quanto tempo no ar gastou e que parte do
+  limite da hora isso foi.
+
 ### 5. Configuração
 Nome e indicativo, perfil do canal, SF, codec, potência, envio (gravada ou em
 direto), confirmações, cifra e senha, posição, volume,
