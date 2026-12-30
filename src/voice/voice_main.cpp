@@ -270,7 +270,7 @@ void setup() {
   h.nowMs = nowMs;
   h.epoch = epochNow;
   h.finished = onFinished;
-  g_eng.begin(h, &g_store, c.selfId);
+  g_eng.begin(h, &g_store, c.selfId, vcfg::streamBase());
 
   ui::VoiceDeps deps{};
   deps.eng = &g_eng;

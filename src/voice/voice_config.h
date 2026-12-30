@@ -43,6 +43,7 @@ struct Config {
 Config& get();
 bool load();
 bool save();
+uint32_t streamBase();  // base dos números de fala deste arranque: nunca se repete (contador na NVS)
 
 // O que o perfil escolhe e o que fica livre.
 struct ProfileInfo {

@@ -102,7 +102,8 @@ struct Stats {
 
 class Engine {
  public:
-  void begin(const Hooks& h, Store* store, uint32_t selfId);
+  // streamBase: número de fala de onde se parte; tem de ser diferente em cada arranque (0 = pelo relógio, só p/ testes)
+  void begin(const Hooks& h, Store* store, uint32_t selfId, uint32_t streamBase = 0);
   void configure(const Settings& s);
   const Settings& settings() const { return s_; }
   const Codec& codec() const { return *codec_; }

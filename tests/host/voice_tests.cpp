@@ -727,8 +727,33 @@ static void testVoiceTone() {
   CHECK(top <= 32767 && top > 5000);
 }
 
+// Dois arranques com o mesmo relógio não podem repetir números de fala (nem o nonce da cifra).
+static uint32_t firstStream(uint32_t base) {
+  Store st;
+  uint8_t* p = pool();
+  st.begin(p);
+  Engine e;
+  Hooks h;
+  h.send = [](const uint8_t*, size_t) { return true; };
+  h.nowMs = [] { return uint32_t(1234); };
+  e.begin(h, &st, 0x11111111, base);
+  char pass[24];
+  randomPassphrase(pass, sizeof(pass), rnd);
+  e.configure(baseSettings("A", pass));
+  CHECK(e.talkStart());
+  const uint32_t s = st.at(0)->stream;
+  free(p);
+  return s;
+}
+
+static void testStreams() {
+  CHECK(firstStream(1u << 16) == (1u << 16) + 1);
+  CHECK(firstStream(2u << 16) == (2u << 16) + 1);
+}
+
 int main() {
   testMic();
+  testStreams();
   testVoiceTone();
   testCodecTable();
   testBits();

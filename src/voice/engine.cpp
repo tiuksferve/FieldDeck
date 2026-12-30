@@ -88,12 +88,13 @@ void Store::remove(uint32_t id) {
 }
 
 // ── motor ───────────────────────────────────────────────────────────────────
-void Engine::begin(const Hooks& h, Store* store, uint32_t selfId) {
+void Engine::begin(const Hooks& h, Store* store, uint32_t selfId, uint32_t streamBase) {
   h_ = h;
   store_ = store;
   self_ = selfId;
-  // o fluxo começa num valor ao acaso a cada arranque (o nonce nunca se repete)
-  nextStream_ = selfId * 2654435761u ^ (h_.nowMs ? h_.nowMs() : 0);
+  // O nonce da cifra leva o número da fala: não se pode repetir, nem depois de reiniciar. O tempo desde
+  // o arranque não chega (é quase sempre o mesmo), por isso a app dá a base.
+  nextStream_ = streamBase ? streamBase : selfId * 2654435761u ^ (h_.nowMs ? h_.nowMs() : 0);
   rnd_ = selfId | 1;
   codec_ = codecById(s_.mode);
 }

@@ -50,6 +50,7 @@ void toEngine(const Config& c, voice::Settings& s, const voice::Key& key) {
 
 #ifdef ARDUINO
 #include <Preferences.h>
+#include <esp_random.h>
 
 #include "app/appinfo.h"
 
@@ -74,6 +75,17 @@ bool save() {
   const bool ok = p.putBytes("cfg", &g_cfg, sizeof(Config)) == sizeof(Config);
   p.end();
   return ok;
+}
+
+uint32_t streamBase() {
+  Preferences p;
+  if (p.begin(MD_NVS_NS, false)) {
+    const uint32_t boot = p.getUInt("boot", 0) + 1;  // 65 535 arranques, 65 536 falas em cada um
+    const bool ok = boot <= 0xFFFF && p.putUInt("boot", boot) == sizeof(boot);
+    p.end();
+    if (ok) return boot << 16;
+  }
+  return esp_random() | 1;
 }
 
 }  // namespace vcfg
