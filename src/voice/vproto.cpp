@@ -116,8 +116,23 @@ static size_t overhead(bool enc, bool withName, size_t nameLen, size_t callLen, 
   return n;
 }
 
+static constexpr size_t CTRL_FIXED = 1 + 4 + 4 + 1 + 1;  // tipo, emissor, fluxo, SNR, n.º em falta
+
+static size_t ctrlSize(bool enc, bool withName, size_t nameLen, size_t callLen, int nMiss) {
+  size_t n = HEADER + CTRL_FIXED + size_t(nMiss);
+  if (!enc) n += 1 + callLen;
+  if (withName) n += 1 + nameLen;
+  if (enc) n += TAG;
+  return n;
+}
+
 size_t packetSize(const Packet& p, const Codec& c) {
+  if (p.ctrl()) return ctrlSize(p.enc, p.hasName, strlen(p.name), p.enc ? 0 : strlen(p.call), p.nMiss);
   return overhead(p.enc, p.hasName, strlen(p.name), p.enc ? 0 : strlen(p.call), p.hasPos) + (size_t(p.nFrames) * c.bits + 7) / 8;
+}
+
+uint32_t ctrlAirMs(const Radio& r, bool enc, size_t callLen, int nMiss) {
+  return airtimeMs(r, ctrlSize(enc, true, NAME_BYTES, enc ? 0 : callLen, nMiss > MAX_MISS ? MAX_MISS : nMiss));
 }
 
 bool makePosition(double lat, double lon, bool hasAlt, float altM, uint32_t ageMs, Position& out) {
@@ -157,11 +172,19 @@ static void nonceOf(const Packet& p, uint8_t nonce[13]) {
   put32(nonce + 4, p.stream);
   nonce[8] = uint8_t(p.first);
   nonce[9] = uint8_t(p.first >> 8);
+  if (p.version >= 2) {  // a versão 1 tinha zeros aqui: os nonces das duas nunca coincidem
+    nonce[10] = p.stride;
+    nonce[11] = p.version;
+  }
 }
 
-size_t buildPacket(const Packet& p, const uint8_t* frames, const Key* key, uint8_t* out, size_t cap) {
-  const Codec* c = codecById(p.mode);
+size_t buildPacket(const Packet& p0, const uint8_t* frames, const Key* key, uint8_t* out, size_t cap) {
+  Packet p = p0;
+  p.version = VERSION;  // só se monta a versão atual
+  if (p.ctrl()) p.hasPos = false;
+  const Codec* c = p.ctrl() ? codecById(MODE_1200) : codecById(p.mode);
   if (!c || (p.enc && (!key || !key->set))) return 0;
+  if (p.ctrl() ? p.nMiss > MAX_MISS : p.stride == 0) return 0;
   const size_t total = packetSize(p, *c);
   if (total > cap || total > MAX_PACKET) return 0;
   out[0] = MAGIC;
@@ -173,6 +196,8 @@ size_t buildPacket(const Packet& p, const uint8_t* frames, const Key* key, uint8
   out[11] = uint8_t(p.first);
   out[12] = uint8_t(p.first >> 8);
   out[13] = p.enc ? key->hash : 0;
+  out[14] = p.ctrl() ? 0 : p.stride;
+  p.stride = out[14];
   size_t n = HEADER;
   if (!p.enc) {
     const size_t cl = strlen(p.call);
@@ -187,13 +212,24 @@ size_t buildPacket(const Packet& p, const uint8_t* frames, const Key* key, uint8
     memcpy(out + n, p.name, nl);
     n += nl;
   }
-  if (p.hasPos) {
-    putPos(out + n, p.pos);
-    n += POS_BYTES;
+  if (p.ctrl()) {
+    out[n++] = p.ctrlType;
+    put32(out + n, p.ofSender);
+    put32(out + n + 4, p.ofStream);
+    n += 8;
+    out[n++] = uint8_t(p.snr);
+    out[n++] = p.nMiss;
+    memcpy(out + n, p.miss, p.nMiss);
+    n += p.nMiss;
+  } else {
+    if (p.hasPos) {
+      putPos(out + n, p.pos);
+      n += POS_BYTES;
+    }
+    out[n++] = p.nFrames;
+    packBits(frames, p.nFrames, *c, out + n);
+    n += (size_t(p.nFrames) * c->bits + 7) / 8;
   }
-  out[n++] = p.nFrames;
-  packBits(frames, p.nFrames, *c, out + n);
-  n += (size_t(p.nFrames) * c->bits + 7) / 8;
   if (p.enc) {
     uint8_t nonce[13];
     nonceOf(p, nonce);
@@ -211,8 +247,11 @@ size_t buildPacket(const Packet& p, const uint8_t* frames, const Key* key, uint8
 
 ParseResult parsePacket(const uint8_t* in, size_t n, const Key* key, Packet& p, uint8_t* frames, size_t cap) {
   p = Packet();
-  if (n < HEADER + 1 || in[0] != MAGIC) return PR_NOT_VOICE;
-  if ((in[1] >> 5) != VERSION) return PR_NOT_VOICE;
+  if (n < HEADER_V1 + 1 || in[0] != MAGIC) return PR_NOT_VOICE;
+  p.version = in[1] >> 5;
+  if (p.version != 1 && p.version != 2) return PR_NOT_VOICE;
+  const size_t hdr = p.version == 1 ? HEADER_V1 : HEADER;
+  if (n < hdr + 1) return PR_BAD;
   p.enc = in[1] & PF_ENC;
   p.last = in[1] & PF_LAST;
   p.hasName = in[1] & PF_NAME;
@@ -223,22 +262,24 @@ ParseResult parsePacket(const uint8_t* in, size_t n, const Key* key, Packet& p, 
   p.stream = get32(in + 7);
   p.first = uint16_t(in[11] | in[12] << 8);
   p.keyHash = in[13];
-  const Codec* c = codecById(p.mode);
-  if (!c) return PR_BAD;
-  size_t at = HEADER;
+  p.stride = p.version == 1 ? 1 : in[14];
+  if (p.version == 1 && p.ctrl()) return PR_BAD;
+  const Codec* c = p.ctrl() ? codecById(MODE_1200) : codecById(p.mode);
+  if (!c || (!p.ctrl() && p.stride == 0)) return PR_BAD;
+  size_t at = hdr;
   uint8_t plain[MAX_PACKET];
   size_t bodyLen;
   if (p.enc) {
     if (!key || !key->set) return PR_NO_KEY;
     if (p.keyHash != key->hash) return PR_OTHER_KEY;
-    if (n < HEADER + TAG + 1) return PR_BAD;
-    bodyLen = n - HEADER - TAG;
+    if (n < hdr + TAG + 1) return PR_BAD;
+    bodyLen = n - hdr - TAG;
     uint8_t nonce[13];
     nonceOf(p, nonce);
     mbedtls_ccm_context ctx;
     mbedtls_ccm_init(&ctx);
     const bool ok = mbedtls_ccm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key->k, 256) == 0 &&
-                    mbedtls_ccm_auth_decrypt(&ctx, bodyLen, nonce, 13, in, HEADER, in + HEADER, plain, in + n - TAG,
+                    mbedtls_ccm_auth_decrypt(&ctx, bodyLen, nonce, 13, in, hdr, in + hdr, plain, in + n - TAG,
                                              TAG) == 0;
     mbedtls_ccm_free(&ctx);
     if (!ok) return PR_AUTH;
@@ -259,6 +300,18 @@ ParseResult parsePacket(const uint8_t* in, size_t n, const Key* key, Packet& p, 
     memcpy(p.name, plain + b, nl);
     p.name[nl] = 0;
     b += nl;
+  }
+  if (p.ctrl()) {
+    if (p.hasPos || b + CTRL_FIXED > bodyLen) return PR_BAD;
+    p.ctrlType = plain[b++];
+    p.ofSender = get32(plain + b);
+    p.ofStream = get32(plain + b + 4);
+    b += 8;
+    p.snr = int8_t(plain[b++]);
+    p.nMiss = plain[b++];
+    if (p.nMiss > MAX_MISS || b + p.nMiss != bodyLen) return PR_BAD;
+    memcpy(p.miss, plain + b, p.nMiss);
+    return PR_OK;
   }
   if (p.hasPos) {
     if (b + POS_BYTES > bodyLen || !getPos(plain + b, p.pos)) return PR_BAD;
@@ -282,15 +335,32 @@ int framesPerPacket(const Codec& c, bool enc, bool withName, size_t callLen, boo
 }
 
 float airPerSecondMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full) {
-  const int f = framesPerPacket(c, enc, false, callLen, full);
-  const size_t len = overhead(enc, false, 0, enc ? 0 : callLen) + (size_t(f) * c.bits + 7) / 8;
+  // gravada: todos os pacotes levam o nome (intercalada)
+  const int f = framesPerPacket(c, enc, full, callLen, full);
+  const size_t len = overhead(enc, full, NAME_BYTES, enc ? 0 : callLen) + (size_t(f) * c.bits + 7) / 8;
   return airtimeMs(r, len) * 1000.0f / float(f * c.ms);
+}
+
+int interleavePackets(const Codec& c, bool enc, size_t callLen, int frames, bool withPos) {
+  if (frames <= 0) return 0;
+  const int fpp = framesPerPacket(c, enc, true, callLen, true, withPos);
+  const int p = (frames + fpp - 1) / fpp;
+  return p > 255 ? 255 : p;
 }
 
 uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full, int frames, int* packets,
                       bool withPos) {
   uint32_t ms = 0;
   int k = 0;
+  if (full) {  // gravada: intercalada, P pacotes iguais, todos com o nome (e a posição)
+    const int P = interleavePackets(c, enc, callLen, frames, withPos);
+    for (k = 0; k < P; k++) {
+      const int n = interleaveFrames(frames, P, k);
+      ms += airtimeMs(r, overhead(enc, true, NAME_BYTES, enc ? 0 : callLen, withPos) + (size_t(n) * c.bits + 7) / 8);
+    }
+    if (packets) *packets = P;
+    return ms;
+  }
   for (int sent = 0; sent < frames; k++) {
     const bool withName = k % 4 == 0;
     const int fpp = framesPerPacket(c, enc, withName, callLen, full, withPos);

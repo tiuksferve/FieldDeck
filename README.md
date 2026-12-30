@@ -396,6 +396,12 @@ make -C tests/host test
   (cifrada e em claro, sem altitude), fix velho ou fora dos limites, pacotes
   cheios que não passam dos 255 bytes, e dois motores: chega no 1.º pacote, no
   5.º quando o 1.º se perde, e não chega sem fix nem com a partilha desligada.
+  A versão 2: o passo autenticado, pacotes de controlo (cifrados e em claro,
+  limite de 64 em falta), pacotes da versão 1 ainda lidos, o tamanho da
+  intercalação, e três motores: sem perdas, B e C confirmam e A mostra quem a
+  ouviu; B perde um pacote, pede-o, A reenvia-o igual e B só toca completa; B e
+  C perdem o mesmo e um só reenvio serve os dois; o último perde-se; sem
+  confirmações a perda são cortes de uma trama; em direto confirma sem reenviar.
   Precisa de `pio pkg install -e tdeck-voice` uma vez antes (para haver o
   Codec2). O VoxDeck tem testes que comparam o seu protocolo com este motor
   (`~/PycharmProjects/VoxDeck/tests/run.sh`).
@@ -580,22 +586,38 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   no núcleo 0. A reprodução descodifica noutra tarefa, interpola para 16 kHz e
   sai pelo MAX98357A (I2S0). Codec2 de [sh123/esp32_codec2](https://github.com/sh123/esp32_codec2_arduino):
   3200, 2400, 1600, 1300, 1200 (por defeito) e 700C bit/s.
-- **Pacotes** (`src/voice/vproto.*`): cabeçalho de 14 bytes (emissor, fluxo,
-  primeira trama, hash da chave) e as tramas empacotadas bit a bit (no 700C, 28
-  bits por trama em vez de 4 bytes). Gravada: pacotes cheios (255 bytes, ~1,5 s
-  de voz a 1200 bit/s) com a bandeira b3; em direto, ~1 s por pacote. Palavra de
+- **Pacotes** (`src/voice/vproto.*`, versão 2): cabeçalho de 15 bytes (emissor,
+  fluxo, primeira trama, hash da chave, passo) e as tramas empacotadas bit a bit
+  (no 700C, 28 bits por trama em vez de 4 bytes). Gravada: pacotes cheios
+  (255 bytes, ~1,5 s de voz a 1200 bit/s) com a bandeira b3, **intercalados**: com
+  P pacotes, o pacote k leva as tramas k, k+P, k+2P… e todos levam o nome. Um
+  pacote perdido são cortes de 40 ms espalhados pela fala, não um buraco de
+  1,5 s (custa ~11 % mais tempo no ar). Em direto, ~1 s por pacote, por ordem.
+  Os pacotes da versão 1 (cabeçalho de 14 bytes) ainda se leem. Palavra de
   sincronismo 0x56 (nem Meshtastic, nem MeshCore, nem LoRaWAN).
+- **Confirmações** (*Configuração › Confirmar as falas recebidas*, ligada por
+  defeito): no fim de cada fala ouvida, cada T-Deck manda, 0,3–3 s depois e
+  escutando o canal antes, um pacote de controlo (modo 0xFF): de quem é a fala,
+  o SNR e, na gravada, os pacotes que faltaram (até 64). Não volta a pedir os
+  que outro já pediu. Quem falou mostra "ouvida por Rui +6 dB" no cartão e, até
+  15 s depois do último pacote, reenvia uma vez os pacotes pedidos (juntando os
+  pedidos de todos durante 1,5 s). Um reenvio é o mesmo pacote, byte a byte (o
+  nonce repete-se com o mesmo conteúdo, o que no CCM não revela nada). Quem
+  recebe espera pelo reenvio antes de tocar. Em direto só há confirmação.
+  Confirmações e reenvios contam para o duty cycle.
 - **Posição** (opcional, *Configuração › Posição*, desligada por defeito): com
   a bandeira b4, o 1.º pacote e um em cada 4 levam a posição do GPS, dentro da
   cifra: latitude e longitude (i32, 1e-7°), altitude (i16, m) e idade do fix
   (u8, s), 11 bytes. Só vai se o fix tiver menos de 2 min. As *Mensagens*
   mostram-na num cartão de três linhas, com uma seta para quem falou e a
   distância. A seta segue o rumo do GPS ou fica com o norte em cima, como na
-  Navegação. As versões anteriores rejeitam estes pacotes, por isso o grupo
-  atualiza todo junto.
+  Navegação. Na gravada vai em todos os pacotes (a mesma em todos). As versões
+  anteriores rejeitam os pacotes da versão 2, por isso o grupo atualiza todo
+  junto (T-Decks e VoxDeck).
 - **Cifra:** AES-256-CCM com 4 bytes de etiqueta; o cabeçalho vai autenticado.
   Chave = PBKDF2-HMAC-SHA256 (4096 voltas) da senha do grupo; o nonce é
-  emissor · fluxo · trama (nunca se repete). Impressão da chave para comparar de
+  emissor · fluxo · trama · passo · versão (nunca se repete; as confirmações usam
+  um número de fluxo novo). Impressão da chave para comparar de
   boca. Em radioamador não há cifra e o indicativo vai em cada pacote.
 - **Envio** (`src/voice/engine.*`): por defeito a fala é **gravada** e só sai
   ao largar. Entre pacotes há uma pausa de pelo menos o tempo do pacote
@@ -614,7 +636,7 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
 
 | Perfil | Canal | Limite | 1 s de voz a 1200 bit/s, SF7 (gravada) |
 |---|---|---|---|
-| Europa 869,525 MHz | 869,4–869,65 MHz, 250 kHz, até 500 mW | 10 %/h (360 s) | 128 ms no ar → ~47 min de voz por hora |
+| Europa 869,525 MHz | 869,4–869,65 MHz, 250 kHz, até 500 mW | 10 %/h (360 s) | 143 ms no ar → ~42 min de voz por hora |
 | Europa 868,3 MHz | 868,0–868,6 MHz, 250 kHz, 25 mW | 1 %/h (36 s) | ~4 min de voz por hora |
 | Radioamador 70 cm | 433,650 MHz, 125 kHz (T-Deck de 433 MHz) | sem limite, sem cifra | indicativo em cada pacote |
 | Personalizado | à escolha | o da sub-banda ETSI (`app/etsi.h`) | |

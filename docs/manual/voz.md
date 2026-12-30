@@ -29,8 +29,15 @@ para ouvir outra vez. Também há um modo **em direto**, como num walkie-talkie.
   enquanto fala; os outros começam a ouvir passado ~1,5 s. Só dá em canais
   rápidos (SF7–SF9 com 250 kHz) e ocupa o canal sem pausas enquanto fala. Num
   canal lento, a fala vai gravada na mesma.
-- **Pacotes perdidos** ficam em silêncio; o resto ouve-se. Na lista aparece a
-  percentagem perdida.
+- **Intercalada**: na gravada, cada pacote leva tramas de toda a fala (a 1.ª,
+  a 5.ª, a 9.ª…, com 4 pacotes). Um pacote perdido ouve-se como pequenos cortes
+  espalhados, e a fala continua a perceber-se, em vez de faltar 1,5 s seguidos.
+- **Confirmações**: quando uma fala acaba de chegar, cada T-Deck responde com
+  um pacote curto, "ouvi". Na gravada, diz também que pacotes faltaram, e quem
+  falou reenvia-os **uma vez**. Quem recebe espera por eles uns segundos antes de
+  tocar. Quem falou vê no cartão quem a ouviu.
+- **Pacotes perdidos** (que nem o reenvio trouxe) ficam em silêncio; o resto
+  ouve-se. Na lista aparece a percentagem perdida.
 - **Meio-duplex**: enquanto alguém fala, os outros esperam (o botão diz *Canal
   ocupado*).
 
@@ -82,7 +89,9 @@ As últimas 24 falas, suas e dos outros, cada uma num cartão de três linhas:
 1. quem falou e a hora;
 2. quanto durou, o sinal (dBm e SNR) e o que se perdeu;
 3. a **posição** de quem falou (latitude, longitude e altitude) e, à direita,
-   uma **seta** que aponta para essa pessoa, com a **distância**.
+   uma **seta** que aponta para essa pessoa, com a **distância**. Nas suas falas,
+   quando alguém confirmou, esta linha diz **quem a ouviu** e com que SNR (por
+   exemplo "ouvida por Rui +6 dB · Ana −4 dB · 1 reenviado").
 
 A posição só aparece se quem falou tiver *Enviar a posição* ligado e GPS com
 fix. Se a fala não trouxe posição, aparece a última que chegou da mesma pessoa,
@@ -110,20 +119,26 @@ por hora e se dá para falar em direto. `OK` passa a usar o SF escolhido.
 
 ### 4. Configuração
 Nome e indicativo, perfil do canal, SF, codec, potência, envio (gravada ou em
-direto), cifra e senha, posição, volume,
+direto), confirmações, cifra e senha, posição, volume,
 ganho do microfone, bip no fim de cada fala, tocar logo o que chega, guardar no
 cartão, idioma, tema, fuso e ecrã.
 
+**Confirmar as falas recebidas** (ligado por defeito): responde a cada fala
+ouvida com um pacote curto (~50 ms no ar a SF7) e reenvia os pacotes que os
+outros pediram das suas. Conta para o duty cycle. Desligado, não responde nem
+reenvia, mas continua a ver quem ouviu as suas falas.
+
 **Posição:**
-- **Enviar a posição (GPS)**: está **desligado** por defeito. Ligado, a posição
-  do GPS vai no 1.º pacote de cada fala e depois a cada 4 pacotes. Assim chega
-  mesmo que se perca o primeiro. Ocupa 11 bytes, quase nada no ar. Só vai se o
+- **Enviar a posição (GPS)**: está **desligado** por defeito. Ligado, na fala
+  gravada a posição vai em todos os pacotes; em direto, no 1.º e depois a cada 4.
+  Assim chega mesmo que se perca o primeiro. Ocupa 11 bytes, quase nada no ar. Só vai se o
   fix tiver menos de 2 minutos.
 - **Bússola na seta**: *segue o rumo (GPS)* ou *norte em cima* (veja
   *Mensagens*).
 
-Todos os T-Decks do grupo têm de ter esta versão: as versões antigas não
-percebem os pacotes que levam a posição e deitam-nos fora.
+Todos os T-Decks do grupo (e o VoxDeck) têm de ter esta versão: as versões
+antigas não percebem os pacotes novos e deitam-nos fora. Esta versão ainda
+percebe as falas das antigas (mas não lhes manda confirmações).
 
 ## Que frequência? E o duty cycle?
 
@@ -139,19 +154,21 @@ para todas as apps do FieldDeck (o que se emitiu no M-Powered conta na Voz).
 Com a hora do GPS, o tempo em que esteve desligado desconta-se. Sem GPS, o que
 estava guardado conta como recente até o GPS acertar a hora.
 
-Com **1200 bit/s a SF7 e 250 kHz**, 1 s de voz ocupa ~0,13 s no ar. Com 10 %
-por hora dá para **~47 minutos de voz por hora**. Com 700 bit/s (700C) chega a
-~76 minutos, com menos qualidade. A SF11 (o alcance do LongFast), 1 s de voz
-ocupa ~1,4 s no ar: ~4 minutos de voz por hora.
+Com **1200 bit/s a SF7 e 250 kHz**, 1 s de voz ocupa ~0,14 s no ar. Com 10 %
+por hora dá para **~42 minutos de voz por hora**. Com 700 bit/s (700C) chega a
+~72 minutos, com menos qualidade. A SF11 (o alcance do LongFast), 1 s de voz
+ocupa ~1,5 s no ar: ~4 minutos de voz por hora. As confirmações e os reenvios
+gastam um pouco mais.
 
 | Fala de 5 s, 1200 bit/s, 250 kHz | SF7 | SF9 | SF11 | SF12 |
 |---|---|---|---|---|
-| Gravada (4 pacotes) | 0,7 s | 2,2 s | 7,1 s | 15,6 s |
+| Gravada (4 pacotes) | 0,7 s | 2,3 s | 7,7 s | 16,7 s |
 | Em direto (5 pacotes) | 0,7 s | 2,3 s | 7,7 s | 16,6 s |
-| Gravada, codec 700C (2 pacotes) | 0,4 s | 1,2 s | 4,2 s | 9,0 s |
+| Gravada, codec 700C (3 pacotes) | 0,5 s | 1,4 s | 4,9 s | 10,5 s |
 
-A gravada gasta um pouco menos (menos pacotes, por isso menos cabeçalhos e
-preâmbulos). A grande diferença é deixar o canal livre entre pacotes.
+A gravada gasta o mesmo que em direto: tem menos pacotes, mas todos levam o
+nome (é o preço da intercalação). A grande diferença é deixar o canal livre
+entre pacotes.
 
 O perfil de 869,525 MHz partilha a banda com a rede Meshtastic europeia. A voz
 usa outro SF e outra palavra de sincronismo, por isso os nós da rede não a

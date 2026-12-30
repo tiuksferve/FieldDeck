@@ -972,6 +972,279 @@ static void testPosition() {
   free(pb);
 }
 
+// ── versão 2: intercalada, confirmações e reenvios ─────────────────────────
+static Engine* g_e3[3];
+static std::vector<std::vector<uint8_t>> g_sentBy[3];
+static bool (*g_drop3)(int from, int to, const std::vector<uint8_t>& b) = nullptr;
+static std::deque<std::pair<int, std::vector<uint8_t>>> g_q3;
+static bool send3(int i, const uint8_t* b, size_t n) {
+  g_sentBy[i].emplace_back(b, b + n);
+  g_q3.push_back({i, std::vector<uint8_t>(b, b + n)});
+  g_now += airtimeMs(g_e3[i]->settings().radio, n);
+  return true;
+}
+static bool send30(const uint8_t* b, size_t n) { return send3(0, b, n); }
+static bool send31(const uint8_t* b, size_t n) { return send3(1, b, n); }
+static bool send32(const uint8_t* b, size_t n) { return send3(2, b, n); }
+static void deliver3() {
+  while (!g_q3.empty()) {
+    auto p = g_q3.front();
+    g_q3.pop_front();
+    for (int to = 0; to < 3; to++)
+      if (to != p.first && g_e3[to] && !(g_drop3 && g_drop3(p.first, to, p.second)))
+        g_e3[to]->onPacket(p.second.data(), p.second.size(), -3.4f, -101);
+  }
+}
+static void run3(uint32_t ms) {
+  const uint32_t end = g_now + ms;
+  while (int32_t(g_now - end) < 0) {
+    for (Engine* e : g_e3)
+      if (e) e->service();
+    deliver3();
+    g_now += 5;
+  }
+}
+// Fala de n tramas de teste (trama i = i, i>>8, 0xA5…): dá para ver se cada uma chegou ao sítio certo.
+static void fakeFrame(int i, uint8_t* f, int bytes) {
+  for (int b = 0; b < bytes; b++) f[b] = uint8_t(b == 0 ? i : b == 1 ? i >> 8 : 0xA5 ^ b);
+}
+static void talk3(Engine& a, int n) {
+  const Codec& c = a.codec();
+  uint8_t f[16];
+  CHECK(a.talkStart());
+  for (int i = 0; i < n; i++) {
+    fakeFrame(i, f, c.bytes());
+    a.talkFrame(f);
+    g_now += c.ms;
+    a.service();
+  }
+  a.talkStop();
+  for (int i = 0; i < 200000 && a.sending(); i++) run3(5);
+}
+static bool sameFrames(const Message& m, int n) {
+  const Codec* c = codecById(m.mode);
+  uint8_t f[16];
+  for (int i = 0; i < n; i++) {
+    if (!m.has(i)) return false;
+    fakeFrame(i, f, c->bytes());
+    if (memcmp(m.data + size_t(i) * c->bytes(), f, c->bytes())) return false;
+  }
+  return true;
+}
+static int g_dropK = -1, g_dropTo = -1, g_dropped = 0;
+static bool dropOnce(int from, int to, const std::vector<uint8_t>& b) {
+  // a primeira vez que passa o pacote k da fala de A, para `to` (−1 = todos): os reenvios passam
+  if (from != 0 || (g_dropTo >= 0 && to != g_dropTo) || b.size() < HEADER || b[2] == MODE_CTRL) return false;
+  const int first = b[11] | b[12] << 8;
+  if (first != g_dropK) return false;
+  if (g_dropped >= (g_dropTo >= 0 ? 1 : 2)) return false;  // 2 receptores: o original perde-se nos dois
+  g_dropped++;
+  return true;
+}
+
+static void testInterleaveAndAcks() {
+  // ── protocolo ──
+  Key k;
+  keyFromPassphrase("teste-versao-dois", k);
+  const Codec& c = *codecById(MODE_1200);
+  uint8_t fr[40 * 6], out[MAX_PACKET * 8], buf[MAX_PACKET];
+  for (int i = 0; i < 40; i++) fakeFrame(i, fr + i * 6, 6);
+  Packet p;
+  p.enc = true;
+  p.mode = MODE_1200;
+  p.sender = 7;
+  p.stream = 9;
+  p.first = 3;
+  p.stride = 11;
+  p.nFrames = 30;
+  p.rec = true;
+  size_t n = buildPacket(p, fr, &k, buf, sizeof(buf));
+  Packet q;
+  CHECK(n == HEADER + 1 + 30 * 6 + TAG && buf[14] == 11 && (buf[1] >> 5) == 2);
+  CHECK(parsePacket(buf, n, &k, q, out, sizeof(out)) == PR_OK && q.stride == 11 && q.first == 3 && q.version == 2);
+  CHECK(!memcmp(out, fr, 30 * 6));
+  buf[14] = 12;  // o passo vai autenticado
+  CHECK(parsePacket(buf, n, &k, q, out, sizeof(out)) == PR_AUTH);
+  p.stride = 0;
+  CHECK(!buildPacket(p, fr, &k, buf, sizeof(buf)));
+  // versão 1 (sem o byte do passo): ainda se lê
+  p = Packet();
+  p.mode = MODE_1200;
+  p.sender = 7;
+  p.stream = 9;
+  p.nFrames = 4;
+  p.hasName = true;
+  snprintf(p.name, sizeof(p.name), "Velho");
+  n = buildPacket(p, fr, nullptr, buf, sizeof(buf));
+  CHECK(n);
+  memmove(buf + 14, buf + 15, n - 15);
+  buf[1] = uint8_t((buf[1] & 0x1F) | (1 << 5));
+  CHECK(parsePacket(buf, n - 1, nullptr, q, out, sizeof(out)) == PR_OK && q.version == 1 && q.stride == 1 && q.nFrames == 4);
+  CHECK(!strcmp(q.name, "Velho") && !memcmp(out, fr, 4 * 6));
+  // controlo: cifrado e às claras, com os pacotes em falta
+  Packet a;
+  a.enc = true;
+  a.mode = MODE_CTRL;
+  a.sender = 5;
+  a.stream = 77;
+  a.ctrlType = CTRL_HEARD;
+  a.ofSender = 0x31313131;
+  a.ofStream = 0x50001;
+  a.snr = -12;
+  a.nMiss = 3;
+  a.miss[0] = 1, a.miss[1] = 4, a.miss[2] = 200;
+  a.hasName = true;
+  snprintf(a.name, sizeof(a.name), "Rui");
+  n = buildPacket(a, nullptr, &k, buf, sizeof(buf));
+  CHECK(n == HEADER + 1 + 3 + 11 + 3 + TAG && buf[2] == MODE_CTRL && buf[14] == 0);
+  CHECK(parsePacket(buf, n, &k, q, out, sizeof(out)) == PR_OK && q.ctrl() && q.ctrlType == CTRL_HEARD);
+  CHECK(q.ofSender == 0x31313131 && q.ofStream == 0x50001 && q.snr == -12 && q.nMiss == 3 && q.miss[2] == 200);
+  CHECK(!strcmp(q.name, "Rui"));
+  a.enc = false;
+  snprintf(a.call, sizeof(a.call), "CT7BRA");
+  n = buildPacket(a, nullptr, nullptr, buf, sizeof(buf));
+  CHECK(n && parsePacket(buf, n, nullptr, q, out, sizeof(out)) == PR_OK && q.ctrl() && !strcmp(q.call, "CT7BRA"));
+  a.nMiss = MAX_MISS + 1;
+  CHECK(!buildPacket(a, nullptr, nullptr, buf, sizeof(buf)));
+  CHECK(ctrlAirMs(Radio(), true, 0, 0) < ctrlAirMs(Radio(), true, 0, 10) && ctrlAirMs(Radio(), true, 0, 0) < 80);
+  // tamanhos: gravada com P pacotes iguais
+  const int P = interleavePackets(c, true, 0, 1000, true);
+  CHECK(P == (1000 + framesPerPacket(c, true, true, 0, true, true) - 1) / framesPerPacket(c, true, true, 0, true, true));
+  int sum = 0, mx = 0, mn = 999;
+  for (int i = 0; i < P; i++) {
+    const int f = interleaveFrames(1000, P, i);
+    sum += f;
+    mx = f > mx ? f : mx;
+    mn = f < mn ? f : mn;
+  }
+  CHECK(sum == 1000 && mx - mn <= 1);
+  int pk = 0;
+  messageAirMs(Radio(), c, true, 0, true, 1000, &pk, true);
+  CHECK(pk == P);
+
+  // ── três T-Deck: A fala, B e C ouvem ──
+  uint8_t* pa = pool();
+  uint8_t* pb = pool();
+  uint8_t* pc = pool();
+  Store sa, sb, sc;
+  sa.begin(pa);
+  sb.begin(pb);
+  sc.begin(pc);
+  Engine A, B, C;
+  g_e3[0] = &A, g_e3[1] = &B, g_e3[2] = &C;
+  for (auto& v : g_sentBy) v.clear();
+  Hooks h;
+  h.nowMs = nowMs;
+  h.epoch = epochNow;
+  h.send = send30;
+  A.begin(h, &sa, 0x31313131, 11u << 16);
+  h.send = send31;
+  B.begin(h, &sb, 0x42424242, 12u << 16);
+  h.send = send32;
+  C.begin(h, &sc, 0x53535353, 13u << 16);
+  const char* pass = "grupo-de-teste-v2";
+  Settings s = baseSettings("CT7BRA", pass);
+  s.live = false;
+  A.configure(s);
+  B.configure(baseSettings("Rui", pass));
+  C.configure(baseSettings("Ana", pass));
+  g_q3.clear();
+
+  // 1) sem perdas: intercalada, chega toda, e A fica a saber que B e C a ouviram
+  g_drop3 = nullptr;
+  talk3(A, 600);  // 24 s a 1200
+  run3(6000);
+  const int P1 = sa.at(0)->stride;
+  CHECK(P1 > 2 && P1 == interleavePackets(c, true, 0, 600, false) && int(g_sentBy[0].size()) == P1);
+  for (int i = 0; i < P1; i++) {  // o pacote i leva as tramas i, i+P, i+2P…
+    CHECK(parsePacket(g_sentBy[0][i].data(), g_sentBy[0][i].size(), &s.key, q, out, sizeof(out)) == PR_OK);
+    CHECK(q.first == i && q.stride == P1 && q.hasName && q.nFrames == interleaveFrames(600, P1, i) && q.last == (i == P1 - 1));
+    uint8_t f[6];
+    fakeFrame(i + P1, f, 6);
+    CHECK(q.nFrames < 2 || !memcmp(out + 6, f, 6));
+  }
+  CHECK(sb.at(0)->done && sb.at(0)->got == 600 && sameFrames(*sb.at(0), 600));
+  CHECK(sc.at(0)->done && sameFrames(*sc.at(0), 600));
+  CHECK(sa.at(0)->nHeard == 2 && sa.at(0)->resent == 0);
+  {
+    bool rui = false, ana = false;
+    for (int i = 0; i < sa.at(0)->nHeard; i++) {
+      const Heard& hd = sa.at(0)->heardBy[i];
+      rui |= hd.id == 0x42424242 && !strcmp(hd.name, "Rui") && hd.snr == -3 && hd.miss == 0;
+      ana |= hd.id == 0x53535353 && !strcmp(hd.name, "Ana");
+    }
+    CHECK(rui && ana);
+  }
+  CHECK(B.stats().txAcks == 1 && C.stats().txAcks == 1 && A.stats().rxAcks == 2 && A.stats().txResent == 0);
+
+  // 2) B perde o pacote 2: pede-o, A reenvia-o igual, byte a byte, e B fica completa antes de tocar
+  g_drop3 = dropOnce;
+  g_dropK = 2, g_dropTo = 1, g_dropped = 0;
+  const size_t before = g_sentBy[0].size();
+  talk3(A, 600);
+  CHECK(sb.at(0)->closed && !sb.at(0)->done);  // à espera do reenvio
+  run3(12000);
+  CHECK(g_dropped == 1 && A.stats().txResent == 1 && B.stats().rxRecovered == 1);
+  CHECK(sb.at(0)->done && sb.at(0)->got == 600 && sameFrames(*sb.at(0), 600));
+  CHECK(g_sentBy[0].size() > before + size_t(P1) && g_sentBy[0][before + 2] == g_sentBy[0].back() ? true : false);
+  {
+    bool found = false;  // o reenvio é o mesmo pacote (o mesmo nonce, o mesmo conteúdo)
+    for (size_t i = before + P1; i < g_sentBy[0].size(); i++) found |= g_sentBy[0][i] == g_sentBy[0][before + 2];
+    CHECK(found);
+  }
+  CHECK(sa.at(0)->resent == 1);
+  {
+    int missB = -1;
+    for (int i = 0; i < sa.at(0)->nHeard; i++)
+      if (sa.at(0)->heardBy[i].id == 0x42424242) missB = sa.at(0)->heardBy[i].miss;
+    CHECK(missB == 1);
+  }
+
+  // 3) B e C perdem o mesmo pacote: um só reenvio serve os dois
+  g_dropK = 3, g_dropTo = -1, g_dropped = 0;
+  talk3(A, 600);
+  run3(12000);
+  CHECK(g_dropped == 2 && A.stats().txResent == 2);
+  CHECK(sb.at(0)->done && sameFrames(*sb.at(0), 600) && sc.at(0)->done && sameFrames(*sc.at(0), 600));
+
+  // 4) perde-se o último pacote: B só dá pela fala parada, pede-o, e A ainda o reenvia
+  g_dropK = P1 - 1, g_dropTo = 1, g_dropped = 0;
+  talk3(A, 600);
+  run3(20000);
+  CHECK(g_dropped == 1 && A.stats().txResent == 3 && sb.at(0)->done && sameFrames(*sb.at(0), 600));
+
+  // 5) B sem confirmações: não emite nada; a perda são cortes de uma trama espalhados, não um buraco
+  Settings sbs = baseSettings("Rui", pass);
+  sbs.confirm = false;
+  B.configure(sbs);
+  g_dropK = 1, g_dropTo = 1, g_dropped = 0;
+  const uint32_t acksB = B.stats().txAcks;
+  talk3(A, 600);
+  run3(12000);
+  const Message& mb = *sb.at(0);
+  CHECK(B.stats().txAcks == acksB && mb.done && mb.got == 600 - interleaveFrames(600, P1, 1));
+  bool scattered = true;
+  for (int i = 1; i + 1 < 600; i++)
+    if (!mb.has(i)) scattered &= mb.has(i - 1) && mb.has(i + 1);
+  CHECK(scattered && !mb.has(1) && !mb.has(1 + P1) && mb.has(2));
+  B.configure(baseSettings("Rui", pass));
+
+  // 6) em direto: passo 1, confirmação sem pedidos nem reenvios
+  Settings sl = s;
+  sl.live = true;
+  A.configure(sl);
+  g_drop3 = nullptr;
+  const uint32_t resent = A.stats().txResent;
+  talk3(A, 150);
+  run3(6000);
+  CHECK(sb.at(0)->done && sb.at(0)->stride == 1 && sa.at(0)->nHeard == 2 && A.stats().txResent == resent);
+  for (int i = 0; i < 3; i++) g_e3[i] = nullptr;
+  g_drop3 = nullptr;
+  free(pa);
+  free(pb);
+  free(pc);
+}
+
 int main() {
   testMic();
   testStreams();
@@ -985,6 +1258,7 @@ int main() {
   testPackets();
   testEngine();
   testPosition();
+  testInterleaveAndAcks();
   testC2File();
   printf("voice_tests: %d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

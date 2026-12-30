@@ -1,28 +1,37 @@
 // vproto.h — o protocolo do FieldDeck Voz: voz Codec2 em pacotes LoRa.
 //
-// Uma fala (premir, falar, largar) é um "fluxo": vários pacotes com as tramas
-// Codec2 seguidas, empacotadas bit a bit (no 700C, 28 bits por trama em vez dos
-// 4 bytes do codec2_encode). Cada pacote leva o índice da primeira trama, por
-// isso quem recebe sabe onde encaixar cada pedaço e onde houve perdas.
+// Uma fala (premir, falar, largar) é um "fluxo": vários pacotes com tramas
+// Codec2 empacotadas bit a bit (no 700C, 28 bits por trama em vez dos 4 bytes
+// do codec2_encode). Cada pacote leva a primeira trama e o passo: as tramas
+// first, first+passo, first+2·passo… Quem recebe sabe onde encaixar cada uma.
+//  · em direto: passo 1 (tramas seguidas); o nome e a posição no 1.º pacote e a cada 4.
+//  · gravada: intercalada. Com P pacotes, o pacote k leva as tramas k, k+P,
+//    k+2P… (passo P): um pacote perdido são cortes de uma trama espalhados, não
+//    um buraco. Todos os pacotes levam o mesmo n.º de tramas, o nome e a posição.
 //
 //  0     0xFD                   (FieldDeck Voz)
 //  1     bandeiras: b0 cifrado · b1 último · b2 leva nome · b3 gravada (enviada
 //        depois de acabar de falar: tocar só quando chegar toda) · b4 leva
-//        posição · b5–7 versão (1)
-//  2     modo Codec2 (CODEC2_MODE_*)
+//        posição · b5–7 versão (2)
+//  2     modo Codec2 (CODEC2_MODE_*); 0xFF = controlo (confirmação, sem voz)
 //  3–6   emissor (u32 LE, aleatório na 1.ª vez, fica no NVS)
-//  7–10  fluxo (u32 LE, cresce a cada fala)
+//  7–10  fluxo (u32 LE, cresce a cada fala e a cada confirmação)
 //  11–12 primeira trama (u16 LE)
 //  13    hash da chave (1.º byte do SHA-256; 0 sem cifra)
-//  sem cifra: 14  tamanho do indicativo (0–10) e o indicativo (radioamador)
-//  corpo: [nome: tamanho + UTF-8, só com b2] · [posição, só com b4: latitude e
-//  longitude (i32 LE, 1e-7 °), altitude (i16 LE, m; −32768 = sem altitude),
-//  idade do fix (u8, s)] · n.º de tramas · bits das tramas
-//  O nome e a posição vão no 1.º pacote e a cada 4. Quem tem uma versão sem a
-//  posição rejeita os pacotes que a levam: o grupo atualiza junto.
-//  cifrado: o corpo vai em AES-256-CCM, com o cabeçalho (0–13) autenticado e
-//  4 bytes de etiqueta no fim. Nonce = emissor · fluxo · primeira trama · 0…
-//  (único: o fluxo nunca se repete para o mesmo emissor e a mesma chave).
+//  14    passo (1 em direto; P na gravada; 0 no controlo)
+//  sem cifra: tamanho do indicativo (0–10) e o indicativo (radioamador)
+//  corpo de voz: [nome: tamanho + UTF-8, só com b2] · [posição, só com b4:
+//  latitude e longitude (i32 LE, 1e-7 °), altitude (i16 LE, m; −32768 = sem
+//  altitude), idade do fix (u8, s)] · n.º de tramas · bits das tramas
+//  corpo de controlo: [nome, b2] · tipo (1 = recebida) · emissor e fluxo da
+//  fala (u32 LE) · SNR (i8, dB) · n.º de pacotes em falta · os índices (u8)
+//  cifrado: o corpo vai em AES-256-CCM, com o cabeçalho (0–14) autenticado e
+//  4 bytes de etiqueta no fim. Nonce = emissor · fluxo · primeira trama · passo
+//  · versão · 0. Único: o fluxo nunca se repete para o mesmo emissor e a mesma
+//  chave, e numa fala cada pacote tem a sua primeira trama. Um reenvio é o
+//  mesmo pacote, byte a byte.
+//  Versão 1 (antes da intercalação): sem o byte 14, passo 1, sem controlo. Ainda
+//  se lê; as versões antigas não leem a 2: o grupo atualiza junto.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -71,8 +80,12 @@ void randomPassphrase(char* out, size_t cap, uint32_t (*rnd)());
 
 // ── pacote ──────────────────────────────────────────────────────────────────
 constexpr uint8_t MAGIC = 0xFD;
-constexpr uint8_t VERSION = 1;
-constexpr size_t HEADER = 14;
+constexpr uint8_t VERSION = 2;
+constexpr size_t HEADER = 15;      // versão 2 (a 1 tinha 14)
+constexpr size_t HEADER_V1 = 14;
+constexpr uint8_t MODE_CTRL = 0xFF;  // pacote de controlo
+constexpr uint8_t CTRL_HEARD = 1;    // "recebi a fala S de X; faltam estes pacotes"
+constexpr int MAX_MISS = 64;         // índices de pacotes em falta numa confirmação
 constexpr size_t TAG = 4;
 constexpr size_t MAX_PACKET = 255;
 constexpr size_t NAME_BYTES = 20;  // bytes UTF-8
@@ -100,6 +113,8 @@ struct Packet {
   uint8_t mode = MODE_1200;
   uint32_t sender = 0, stream = 0;
   uint16_t first = 0;      // índice da primeira trama
+  uint8_t stride = 1;      // passo entre as tramas (gravada: n.º de pacotes da fala)
+  uint8_t version = VERSION;
   uint8_t keyHash = 0;
   char call[CALL_MAX + 1] = "";  // só sem cifra
   char name[NAME_BYTES + 1] = "";  // só com PF_NAME
@@ -107,6 +122,13 @@ struct Packet {
   bool hasPos = false;     // PF_POS
   Position pos;
   uint8_t nFrames = 0;
+  // controlo (mode == MODE_CTRL)
+  bool ctrl() const { return mode == MODE_CTRL; }
+  uint8_t ctrlType = 0;
+  uint32_t ofSender = 0, ofStream = 0;  // a fala de que se fala
+  int8_t snr = 0;
+  uint8_t nMiss = 0;
+  uint8_t miss[MAX_MISS] = {};
 };
 
 // Quantos bytes ocupa o pacote (para escolher quantas tramas cabem).
@@ -126,11 +148,18 @@ void unpackBits(const uint8_t* in, int n, const Codec& c, uint8_t* frames);
 // Quantas tramas por pacote, sem passar dos 255 bytes. Em direto, até ~1 s de
 // voz (quem ouve não espera mais do que isso); gravada (full), o pacote vai
 // cheio: menos pacotes, menos cabeçalhos e preâmbulos. withName = um pacote com
-// o nome (o 1.º e a cada 4); withPos = esses pacotes levam também a posição.
+// o nome (em direto o 1.º e a cada 4; gravada, todos); withPos = esses pacotes
+// levam também a posição.
 int framesPerPacket(const Codec& c, bool enc, bool withName, size_t callLen, bool full = false, bool withPos = false);
 // Tempo no ar por segundo de voz (ms), com pacotes cheios.
 float airPerSecondMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full = false);
-// Tempo no ar de uma fala com `frames` tramas (o nome no 1.º e a cada 4 pacotes).
+// Tempo no ar de uma fala com `frames` tramas (em direto, o nome no 1.º e a cada
+// 4 pacotes; gravada, intercalada, com o nome em todos).
+// Gravada: quantos pacotes (o passo P) e quantas tramas leva o pacote k.
+int interleavePackets(const Codec& c, bool enc, size_t callLen, int frames, bool withPos);
+inline int interleaveFrames(int frames, int packets, int k) { return k < frames ? (frames - k + packets - 1) / packets : 0; }
+// Tempo no ar de um pacote de controlo com n índices em falta.
+uint32_t ctrlAirMs(const Radio& r, bool enc, size_t callLen, int nMiss);
 uint32_t messageAirMs(const Radio& r, const Codec& c, bool enc, size_t callLen, bool full, int frames, int* packets = nullptr,
                       bool withPos = false);
 // Dá para ouvir enquanto se fala? (cada pacote sai mais depressa do que dura,

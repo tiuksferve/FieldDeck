@@ -46,6 +46,7 @@ void toEngine(const Config& c, voice::Settings& s, const voice::Key& key) {
   s.autoPlay = c.autoPlay;
   s.live = c.live;
   s.sharePos = c.sharePos;
+  s.confirm = c.confirm;
 }
 
 }  // namespace vcfg
@@ -68,10 +69,14 @@ bool load() {
   if (len == sizeof(Config) || len == V2_SIZE) {
     Config tmp;
     ok = p.getBytes("cfg", &tmp, len) == len;
+    const Config d;
     if (ok && tmp.version == 2) {
-      const Config d;
       tmp.sharePos = d.sharePos;
       tmp.compass = d.compass;
+      tmp.version = 3;
+    }
+    if (ok && tmp.version == 3) {  // o byte da 4 era enchimento
+      tmp.confirm = d.confirm;
       tmp.version = VERSION;
     }
     ok = ok && tmp.version == VERSION;

@@ -119,6 +119,12 @@ static void talk(voice::Engine& e, double secs, double pitch, bool finish = true
   codec2_destroy(c2);
 }
 
+// os dois motores a correr um bocado: as confirmações saem e chegam
+static void settle(uint32_t ms) {
+  const uint32_t end = g_simMs + ms;
+  while (int32_t(g_simMs - end) < 0) { A.service(); B.service(); deliver(); g_simMs += 10; }
+}
+
 // A ouve até ao fim o que está a tocar
 static void drain() {
   uint8_t f[8];
@@ -354,7 +360,8 @@ int main() {
   drain();
   g_simMs += 95000;
   talk(A, 4.4, 150);
-  g_simMs += 60000;
+  settle(4000);  // o Rui confirma
+  g_simMs += 56000;
   asB("Ana \xF0\x9F\x8F\x95");
   g_drop = 3;
   talk(B, 8.6, 190, true, -116, -4.5f);
@@ -368,7 +375,8 @@ int main() {
   drain();
   g_simMs += 30000;
   talk(A, 2.2, 150);
-  g_simMs += 45000;
+  settle(4000);
+  g_simMs += 41000;
   {  // um que chegou com o ecrã apagado: fica por ouvir
     voice::Settings s = A.settings();
     s.autoPlay = false;
@@ -394,6 +402,7 @@ int main() {
   check(!g_sa.at(0)->hasPos, "a da Marta chegou sem posi\xC3\xA7\xC3\xA3o");
   check(g_sa.at(1)->mine && g_sa.at(1)->hasPos, "a nossa leva a posi\xC3\xA7\xC3\xA3o de Lisboa");
   check(g_sa.at(3)->lossPct() > 10, "a da Ana chegou com perdas");
+  check(g_sa.at(1)->nHeard == 1 && !strcmp(g_sa.at(1)->heardBy[0].name, "Rui"), "o Rui confirmou a nossa fala");
 
   // ── Falar ─────────────────────────────────────────────────────────────────
   ui::tab = ui::T_TALK;
@@ -419,7 +428,9 @@ int main() {
   for (int i = 0; i < 40000 && A.sending(); i++) { A.service(); g_simMs += 5; deliver(); }
   ui::levelMs = 0;
   g_mic = 0;
-  g_simMs += 9000;
+  asB("Rui");
+  settle(4000);
+  g_simMs += 5000;
   // a ouvir: o Rui fala; quando a fala chega toda, o A toca-a
   asB("Rui");
   talk(B, 2.3, 120, true, -94, 6.5f);

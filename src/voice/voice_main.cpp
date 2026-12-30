@@ -361,7 +361,7 @@ void loop() {
     input::noteActivity();
     ui::touch(tr.n, tr.x, tr.y);
   }
-  g_radio.poll(onRx, voice::HEADER + 2);
+  g_radio.poll(onRx, voice::HEADER_V1 + 2);
   // tramas do micro para o motor
   uint8_t f[8];
   while (audio::recFrame(f)) g_eng.talkFrame(f);

@@ -479,8 +479,21 @@ static void drawMsgs() {
     fit(b, right - 42 - 4, f, sizeof(f), F_SMALL);
     txt(42, y + 25, f, !m.done && !m.mine ? C_BLUE : (!m.mine && m.lossPct() >= 20 ? C_ORANGE : C_DIM), F_SMALL,
         textdatum_t::middle_left);
-    // 3.ª linha: a posição e, à direita, a seta e a distância até quem falou
-    if (const voice::Message* pm = posOf(m)) {
+    // 3.ª linha: as nossas, quem as ouviu; as dos outros, a posição e, à direita, a seta e a distância
+    if (m.mine && m.nHeard) {
+      int k = snprintf(b, sizeof(b), "%s", L("ouvida por ", "heard by "));
+      for (int h = 0; h < m.nHeard && k < int(sizeof(b)) - 1; h++) {
+        const voice::Heard& hd = m.heardBy[h];
+        char who[24];
+        if (hd.name[0]) snprintf(who, sizeof(who), "%s", hd.name);
+        else snprintf(who, sizeof(who), "%04X", unsigned(hd.id & 0xFFFF));
+        k += snprintf(b + k, sizeof(b) - k, "%s%s %+d dB", h ? " Â· " : "", who, int(hd.snr));
+      }
+      if (m.resent && k < int(sizeof(b)) - 1)
+        snprintf(b + k, sizeof(b) - k, L(" Â· %u reenviado%s", " Â· %u resent"), m.resent, m.resent > 1 ? "s" : "");
+      fit(b, W - 10 - 42, f, sizeof(f), F_SMALL);
+      txt(42, y + 40, f, C_ACCENT, F_SMALL, textdatum_t::middle_left);
+    } else if (const voice::Message* pm = posOf(m)) {
       const voice::Position& ps = pm->pos;
       int pr = W - 10;
       if (!m.mine && g.fix) {
@@ -648,7 +661,7 @@ static void handleAir(const InputEvent& ev) {
 // ── Configuração ────────────────────────────────────────────────────────────
 enum CfgField {
   CF_H_ID, CF_NAME, CF_CALL,
-  CF_H_CH, CF_PROFILE, CF_FREQ, CF_BW, CF_SF, CF_CODEC, CF_POWER, CF_DUTY, CF_SEND, CF_RT,
+  CF_H_CH, CF_PROFILE, CF_FREQ, CF_BW, CF_SF, CF_CODEC, CF_POWER, CF_DUTY, CF_SEND, CF_RT, CF_CONFIRM,
   CF_H_SEC, CF_ENC, CF_PASS, CF_NEWPASS, CF_FP,
   CF_H_POS, CF_SHAREPOS, CF_COMPASS,
   CF_H_SND, CF_VOL, CF_GAIN, CF_ROGER, CF_AUTO, CF_SAVE,
@@ -713,6 +726,7 @@ static void cfgGet(int i, FieldView& fv) {
       snprintf(fv.value, sizeof(fv.value), "%s",
                E().realtimeLink() ? L("d\xC3\xA1", "possible")
                : c.live ? L("n\xC3\xA3o d\xC3\xA1: vai gravada", "not possible: sent recorded") : L("n\xC3\xA3o d\xC3\xA1", "not possible")); break;
+    case CF_CONFIRM: lab("Confirmar as falas recebidas", "Confirm received messages"); yes(c.confirm); break;
     case CF_H_SEC: fv.type = FT_HEADER; lab("Cifra", "Encryption"); break;
     case CF_ENC:
       lab("Cifrar a voz (AES-256)", "Encrypt voice (AES-256)");
@@ -855,6 +869,7 @@ static void handleConfig(const InputEvent& ev) {
     case CF_POWER: clampAdd(c.powerDbm, delta, -9, vcfg::profile(c.profile).maxDbm); break;
     case CF_ENC: c.enc = !c.enc; break;
     case CF_SEND: c.live = !c.live; break;
+    case CF_CONFIRM: c.confirm = !c.confirm; break;
     case CF_SHAREPOS: c.sharePos = !c.sharePos; break;
     case CF_COMPASS: c.compass = c.compass ? 0 : 1; break;
     case CF_NEWPASS:

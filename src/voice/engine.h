@@ -11,6 +11,9 @@
 // Receber: onPacket() encaixa as tramas na mensagem do emissor; a reprodução
 // (pull()) começa logo, com uma pequena reserva, se a fala vem em direto, ou
 // quando chega toda, se vem gravada.
+// Confirmações (Settings::confirm): no fim de cada fala ouvida, um pacote curto
+// diz a quem falou "recebi" e, na gravada, que pacotes faltaram. Quem falou
+// mostra quem a ouviu e reenvia uma vez, byte a byte, os pacotes pedidos.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -26,6 +29,17 @@ constexpr size_t SLOT_MAP = 3000 / 8;       // um bit por trama (máx. 3000 tram
 constexpr size_t POOL_BYTES = MAX_MSGS * (SLOT_BYTES + SLOT_MAP);
 // Fala gravada: pausa entre pacotes (≥ o tempo do pacote) e espera máxima pelo canal livre.
 constexpr uint32_t REC_GAP_MIN_MS = 250, REC_GAP_MAX_MS = 2500, REC_WAIT_MS = 4000;
+// Confirmações: saem 0,3–3 s depois de a fala acabar; quem falou junta os pedidos
+// durante 1,5 s e aceita-os até 15 s depois do último pacote.
+constexpr uint32_t ACK_MIN_MS = 300, ACK_MAX_MS = 3000, RESEND_GATHER_MS = 1500, RESEND_HOLD_MS = 15000;
+constexpr int MAX_HEARD = 6;
+
+struct Heard {          // quem confirmou uma fala nossa
+  uint32_t id = 0;
+  char name[NAME_BYTES + 1] = "";
+  int8_t snr = 0;
+  uint8_t miss = 0;     // pacotes que lhe faltaram (antes do reenvio)
+};
 
 struct Message {
   uint32_t id = 0;  // local, cresce
@@ -46,6 +60,13 @@ struct Message {
   bool hasPos = false;         // a posição do emissor (a nossa, nas que enviámos)
   Position pos;
   uint32_t posMs = 0;          // quando foi o fix (millis local: chegada − idade)
+  uint8_t stride = 1;          // gravada intercalada: n.º de pacotes (o passo)
+  uint8_t proto = VERSION;     // versão do protocolo de quem falou
+  bool closed = false;         // a receber: acabou de chegar (pode esperar reenvios)
+  uint32_t waitUntil = 0;      // até quando espera pelos reenvios
+  Heard heardBy[MAX_HEARD];    // as nossas: quem a ouviu
+  uint8_t nHeard = 0;
+  uint8_t resent = 0;          // as nossas: pacotes reenviados
   uint8_t* data = nullptr;     // tramas no formato do codec2 (bytes() cada)
   uint8_t* have = nullptr;     // um bit por trama
   uint16_t cap = 0;            // tramas que cabem
@@ -63,6 +84,7 @@ class Store {
   const Message* at(int i) const;
   Message* byId(uint32_t id);
   Message* find(uint32_t sender, uint32_t stream);
+  Message* findMine(uint32_t stream);
   void remove(uint32_t id);
   uint32_t version() const { return ver_; }
   void touch() { ver_++; }
@@ -86,7 +108,8 @@ struct Settings {
   float dutyPct = 10;      // limite por hora (100 = sem limite)
   bool autoPlay = true;
   bool live = false;       // em direto (se o canal der); senão, gravada
-  bool sharePos = false;   // a posição do GPS no 1.º pacote e a cada 4
+  bool sharePos = false;   // a posição do GPS (gravada: em todos os pacotes; em direto: no 1.º e a cada 4)
+  bool confirm = true;     // confirmar as falas ouvidas e reenviar o que os outros pedem
 };
 
 struct Hooks {
@@ -107,6 +130,7 @@ enum Pull : uint8_t { PULL_FRAME, PULL_GAP, PULL_WAIT, PULL_END };
 
 struct Stats {
   uint32_t txPackets = 0, rxPackets = 0, rxOtherKey = 0, rxAuth = 0, rxBad = 0, rxClear = 0;
+  uint32_t txAcks = 0, rxAcks = 0, txResent = 0, rxRecovered = 0;
 };
 
 class Engine {
@@ -177,12 +201,40 @@ class Engine {
   bool txLive_ = false;        // esta fala sai em direto
   uint32_t busySince_ = 0, nextAt_ = 0, rnd_ = 1;
   uint32_t lastRx_ = 0;        // quando chegou o último pacote da Voz (0 = nenhum)
+  // gravada: o que é preciso para refazer cada pacote byte a byte (reenvios)
+  struct RecTx {
+    bool active = false;
+    uint32_t msg = 0, stream = 0;
+    uint8_t stride = 0, mode = MODE_1200;
+    bool enc = true, hasPos = false;
+    Position pos;
+    char name[NAME_BYTES + 1] = "";
+    char call[CALL_MAX + 1] = "";
+    uint32_t until = 0, notBefore = 0;
+    uint8_t req[32] = {}, done[32] = {};  // pacotes pedidos / já reenviados
+  } rec_;
+  struct PendingAck {
+    bool used = false;
+    uint32_t msg = 0, at = 0, since = 0;
+    uint8_t req[32] = {};  // já pedidos por outros: não se repetem
+  } acks_[3];
   // ouvir
   uint32_t playId_ = 0;
   uint16_t playAt_ = 0;
   bool primed_ = false;
   uint32_t now() const { return h_.nowMs ? h_.nowMs() : 0; }
   void sendNext();
+  void sendRec(Message& m);
+  size_t buildRec(const Message& m, int k, uint8_t* out);
+  uint32_t emit(const uint8_t* buf, size_t len);
+  void serviceResend();
+  void serviceAcks();
+  void sendAck(PendingAck& a, Message& m);
+  void onCtrl(const Packet& p);
+  void closeRx(Message& m);
+  void finishRx(Message& m);
+  int missing(const Message& m, uint8_t* out, int cap, const uint8_t* skip = nullptr) const;
+  uint32_t rnd();
   void finish(Message& m);
   uint32_t stallMs(const Message& m) const;
   bool channelBusy() const;
