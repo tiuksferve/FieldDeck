@@ -23,6 +23,7 @@
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/storage.h"
+#include "hw/tilenet.h"
 #include "mesh/pb.h"
 #include "mesh/pki.h"
 #include "mesh/router.h"
@@ -705,10 +706,26 @@ int main() {
   step(31000);
   shot("mapa-radar");
   g_sdMaps = true;
+  step(31000);  // o mapa volta a ver os mosaicos (procura de 30 em 30 s)
   selectNode(peers[2].num);
   key('t');
   step(6000);
   shot("traceroute");
+  key('m');  // a rota no mapa: ida e volta, com o SNR de cada salto
+  shot("mapa-traceroute");
+  if (const char* osm = getenv("FIELDDECK_SD_OSM")) {  // mapa online: mosaicos OSM guardados no cartão
+    const std::string keep = g_sdRoot;
+    g_sdRoot = osm;
+    tilenet::Prefs& tp = tilenet::prefs();
+    tp.online = true;
+    snprintf(tp.ssid, sizeof(tp.ssid), "Casa");
+    tilenet::simState() = tilenet::ST_IDLE;
+    shot("mapa-online-escuro");
+    tp.style = tilenet::STYLE_LIGHT;
+    shot("mapa-online-claro");
+    tp = tilenet::Prefs();
+    g_sdRoot = keep;
+  }
 
   key('6');
   for (int pg = 0; pg < 8; pg++) {
@@ -724,7 +741,7 @@ int main() {
     snprintf(c.word, sizeof(c.word), "ola");
     snprintf(c.reply, sizeof(c.reply), "Ol\xC3\xA1 $short, ouvi-te a $signal ($hops)");
     c.enabled = true;
-    press(IN_DOWN, 22);  // até à 1.ª resposta personalizada (os títulos saltam-se)
+    press(IN_DOWN, 21);  // até à 1.ª resposta personalizada (os títulos saltam-se)
     shot("automacoes-personalizada");
     press(IN_DOWN);
     shot("automacoes-variaveis");
@@ -803,6 +820,17 @@ int main() {
   g_bleState = 3;  // app Meshtastic ligada por Bluetooth
   press(IN_DOWN, 8);
   shot("configuracao-app");
+  {  // o mapa online (comum às apps): rede Wi-Fi e estilo
+    tilenet::Prefs& tp = tilenet::prefs();
+    tp.online = true;
+    snprintf(tp.ssid, sizeof(tp.ssid), "Casa");
+    snprintf(tp.pass, sizeof(tp.pass), "palavra-passe");
+    tilenet::simState() = tilenet::ST_IDLE;
+    press(IN_DOWN, 21);
+    shot("configuracao-mapa");
+    tp = tilenet::Prefs();
+    press(IN_UP, 21);
+  }
 
   // ── modo de ajuste: ←→ só mudam o valor depois de OK ──
   press(IN_UP, 100);

@@ -13,7 +13,8 @@
 // A Cobertura lê (sem alterar) as definições das outras duas: rádio, canais e
 // identidade MeshCore são os mesmos (MD_MT_NVS_NS e MD_MC_NVS_NS).
 //
-// Os mosaicos do mapa (/maps) são comuns a todas.
+// Os mosaicos do mapa (/maps, e /maps/osm os do mapa online) são comuns a
+// todas, tal como a rede Wi-Fi e o estilo do mapa (NVS "fd-shared", tilenet).
 // Uma build pode mudar estes valores com -DMD_NVS_NS=... e -DMD_SD_DIR=...
 #pragma once
 

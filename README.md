@@ -68,9 +68,9 @@ partições do Launcher. Em *Configuração → Voltar ao Launcher* reinicia par
 |---|---|
 | 📋 Nós: cartões, favoritos, SNR, saltos, bateria, frescura | **Nós**: lista ordenável (recentes/SNR/distância/nome), ★ favoritos, menu de acções por nó |
 | 💬 Mensagens: canais 0–7, DMs, respostas `reply_id`, ACK/NAK, "⚠ enviada, não confirmada" | **Mensagens**: o mesmo, incluindo respostas e a confirmação por retransmissão ouvida |
-| 🗺 Mapa Leaflet | **Mapa** com mosaicos offline do cartão SD (zoom automático ou manual); sem mosaicos, um radar com anéis de distância. Ambos mostram traceroute e ligações NeighborInfo |
+| 🗺 Mapa Leaflet | **Mapa** online pelo Wi-Fi (OpenStreetMap, escuro ou claro e menos colorido) que fica guardado no cartão SD para usar sem rede, como a cache de mosaicos do MeshDeckWeb; sem mosaicos, um radar com anéis de distância. Mostra a rota do traceroute (ida e volta, SNR por salto, tracejado onde falta a posição) e as ligações NeighborInfo |
 | 🧭 Navegação + bússola | **Navegação**: rosa dos ventos (cima = curso GPS em movimento, ou norte em cima à escolha), distância e rumo, nós por distância, estado do GPS |
-| 📡 Traceroute | **Traceroute**: ida e volta com SNR por salto, 30 s entre pedidos |
+| 📡 Traceroute | **Traceroute**: ida e volta com SNR por salto, 30 s entre pedidos; `M` mostra a rota no mapa |
 | ⚙️ Configuração (21 secções do nó) | **Configuração**: utilizador, LoRa, 8 canais, posição, sistema. **Importa o URL de canais** |
 | 📊 Métricas (13 secções) | **Métricas** (8 páginas): visão geral, nó local, canal e airtime (duty cycle vs 10 %), RF, tráfego, fiabilidade e latência, vizinhança e alcance, bateria |
 | 🤖 Automações | **Automações**: porte do `core/automations.py`, com os mesmos comandos, modelos, travões e registo |
@@ -438,7 +438,7 @@ canais de `fd-meshtastic`, e rádio, identidade e contactos de `fd-meshcore` e
 `/fielddeck/meshcore/contacts.bin`. A única excepção: se a app MeshCore ainda não
 tiver identidade, a Cobertura cria-a e guarda-a lá, para as duas usarem a mesma.
 
-Os mosaicos do mapa em `/maps` são comuns.
+Os mosaicos do mapa em `/maps` (e a cache do mapa online em `/maps/osm`) são comuns, tal como a rede Wi-Fi e o estilo do mapa (NVS `fd-shared`).
 
 ## FieldDeck Cobertura
 
@@ -729,21 +729,66 @@ Consola série: `info`, `contacts`, `send [canal] texto`, `dm <8 hex> texto`,
 > Ainda não correu no hardware. Primeiro teste: arrancar, ver o advert dos
 > vizinhos em *Contactos*, enviar no canal Public e uma DM a um nó conhecido.
 
-### Mapa offline (cartão SD)
+### Mapa online, guardado no cartão SD
 
-O separador *Mapa* lê mosaicos de `/maps/{z}/{x}/{y}.jpg` (ou `.png`) no cartão,
-256×256 em Web Mercator, como os do OpenStreetMap. Sem a pasta `/maps`, mostra o radar.
-Os zooms presentes detectam-se sozinhos; ↑↓ muda o zoom e `0` volta ao automático.
-Os mosaicos ficam numa cache de 6 em PSRAM.
+O separador *Mapa* de todas as apps (M-Powered, MeshCore, Cobertura e Voz) usa
+mosaicos 256×256 em Web Mercator, como os do OpenStreetMap, nesta ordem:
 
-`tools/maptiles.py` converte uma pasta de mosaicos para o estilo escuro da interface:
+1. `/maps/osm/{z}/{x}/{y}.png`: a cache do **mapa online**. Com *Configuração →
+   Mapa → Mapa online* ligado e uma rede Wi-Fi, o que falta no ecrã descarrega-se
+   de `tile.openstreetmap.org` em segundo plano e fica no cartão. Só se descarrega
+   o que se vê (ao navegar e ao mudar de zoom), nunca zonas inteiras. Da próxima
+   vez, mesmo sem rede, o mapa já lá está. É a mesma ideia da cache do MeshDeckWeb
+   (`server/tile_cache.py`).
+2. `/maps/{z}/{x}/{y}.jpg` (ou `.png`): um pacote preparado antes no PC (ver em
+   baixo), já no estilo escuro.
+3. Sem nenhum dos dois, um radar com anéis de distância.
+
+A cache é **comum a todas as apps**: o que uma descarrega, as outras usam. A
+rede Wi-Fi, o mapa online e o estilo também (NVS `fd-shared`): configuram-se uma
+vez, em qualquer app, e o Rádio usa a mesma rede.
+
+**Estilo:** *escuro* ou *claro*, à escolha, sem depender do tema da app. Os dois
+são menos coloridos do que o OpenStreetMap, para os nós, as rotas e as amostras
+se verem bem. O cartão guarda o mosaico original e o estilo aplica-se no
+T-Deck, por isso mudar de estilo não volta a descarregar nada.
+
+**Wi-Fi:** liga-se no primeiro mosaico que falta e desliga-se sozinho 90 s
+depois do último. A descarga corre numa tarefa à parte (núcleo 0) e nunca mexe
+no cartão: o cartão partilha o SPI com o rádio LoRa e o ecrã, e quem grava é o
+ciclo principal. Sem rede, tenta de novo um minuto depois. Uma falha da
+internet ou do servidor espera 30 s. O estado aparece no mapa ("a
+descarregar", "sem Wi-Fi") e em *Configuração → Mapa → Estado*.
+
+**Zoom:** com o mapa online ligado há zoom de 1 a 18 (↑↓; `0` volta ao
+automático, que vai até 16). Sem ele, só os zooms que existem no cartão. Os
+mosaicos em uso ficam numa cache de 6 em PSRAM.
+
+**Regras do OpenStreetMap** (operations.osmfoundation.org/policies/tiles): o
+FieldDeck identifica-se com um User-Agent próprio, sem dados pessoais. Só pede
+o que alguém está a ver, guarda tudo no cartão e não volta a pedir o que já lá
+está. Para renovar, apague `/maps/osm`. A atribuição "© OpenStreetMap" fica
+sempre no canto do mapa.
+
+**Rotas:** a rota de um traceroute (M-Powered), o caminho de um contacto
+(MeshCore) e a rota da última sonda (Cobertura) desenham-se salto a salto, como
+no MeshDeckWeb. A ida vai a verde vivo e grossa, a volta a verde escuro e fina,
+lado a lado e com o SNR de cada salto. Um nó sem posição salta-se, e a linha
+até ao seguinte fica tracejada. A Voz não tem rotas: as falas não passam por
+repetidores.
+
+#### Pacote offline preparado no PC
+
+Para zonas sem rede, os mosaicos também se preparam de antemão.
+`tools/maptiles.py` converte uma pasta de mosaicos para o estilo escuro da
+interface:
 
 ```bash
 python3 tools/maptiles.py origem/ /media/SD/maps   # JPEG escuro; --png, --light
 ```
 
-**Gerar os mosaicos a partir do OpenStreetMap (recomendado):** `tools/vecmap.py`
-desenha-os já no estilo escuro, a partir de um extracto vectorial
+**A partir do OpenStreetMap (recomendado):** `tools/vecmap.py` desenha-os já no
+estilo escuro, a partir de um extracto vectorial
 [Protomaps](https://docs.protomaps.com/basemaps/downloads) (dados OSM, ODbL; o
 download dos extractos é livre). Exemplo: Europa até z7 e Portugal até z14.
 
@@ -759,8 +804,9 @@ python3 tools/vecmap.py portugal.pmtiles maps --minzoom 8 --maxzoom 14
 
 Fora da zona com mais detalhe, o zoom automático usa o maior zoom que existe ali.
 
-Outra fonte de mosaicos tem de permitir descarregá-los em lote: a política de uso do
-`tile.openstreetmap.org` proíbe-o. Boas opções são um extracto próprio com
+Outra fonte de pacotes tem de permitir descarregá-los em lote: a política de
+uso do `tile.openstreetmap.org` proíbe-o (o mapa online não é um descarregamento
+em lote: só pede o que se vê). Boas opções são um extracto próprio com
 OpenMapTiles/TileMill, ou um fornecedor com plano para uso offline. Para uma
 cidade, z10–z14 cabe em poucas dezenas de MB.
 

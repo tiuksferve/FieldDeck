@@ -111,13 +111,37 @@ linha fica escolhida. Depois, tocar numa linha escolhe-a, e mexer no trackball
 escolhe a primeira linha à vista. Quando há mais linhas, a seguinte aparece
 cortada em baixo.
 
-## Mapas offline
+## Mapas
 
-As apps com mapa leem mosaicos do cartão em `/maps/{z}/{x}/{y}.jpg` (ou
-`.png`), como os do OpenStreetMap. Sem essa pasta, o mapa é um radar com anéis
-de distância. A ferramenta `tools/maptiles.py` converte mosaicos para o estilo
-escuro da interface. Use uma fonte que permita descarregar mosaicos em lote: a
-do openstreetmap.org não o permite.
+O mapa das apps (M-Powered, MeshCore, Cobertura e Voz) vem do OpenStreetMap
+pelo Wi-Fi e fica guardado no cartão, para se usar depois sem rede.
+
+1. Em *Configuração → Mapa*, ligue **Mapa online (Wi-Fi)**.
+2. Escreva a **Rede Wi-Fi** e a **Palavra-passe**.
+3. Abra o mapa e navegue: o que falta no ecrã descarrega-se em segundo plano e
+   aparece ao fim de um momento. Ao mudar de zoom, o mesmo.
+
+O que se viu fica em `/maps/osm` no cartão. Da próxima vez, mesmo no campo e
+sem rede, o mapa já lá está. O Wi-Fi liga-se só quando falta algum mosaico e
+desliga-se sozinho um minuto e meio depois.
+
+**Tudo é comum às apps.** O mapa guardado, a rede Wi-Fi e o estilo servem em
+todas as apps: configure numa e já está nas outras. O Rádio usa a mesma rede.
+
+**Estilo do mapa:** *escuro* ou *claro*, sem depender do tema da app. Os dois
+têm menos cor do que o OpenStreetMap, para se verem bem os nós e as rotas.
+
+**Rotas:** o traceroute do M-Powered (tecla `M` no separador *Traceroute*), o
+caminho de um contacto no MeshCore e a última sonda da Cobertura aparecem no
+mapa salto a salto. A ida vai a verde vivo e a volta a verde escuro, cada uma
+com o sinal (SNR) de cada salto. Onde falta a posição de um nó, a linha fica
+tracejada.
+
+Sem mapa online nem mosaicos no cartão, o mapa é um radar com anéis de
+distância. Para zonas sem rede também pode preparar um pacote no PC e copiá-lo
+para `/maps` (ferramentas `tools/vecmap.py` e `tools/maptiles.py`). Os pacotes
+têm de vir de uma fonte que permita descarregar mosaicos em lote: o
+openstreetmap.org não o permite.
 
 Sugestões e problemas: ct7bra.radio@gmail.com.
 

@@ -57,6 +57,7 @@ bool McPort::startProbe(uint32_t target) {
   } else {
     path[n++] = c->id.pub_key[0];  // sem caminho: tenta como vizinho direto
   }
+  memcpy(path_, path, n);
   tag_ = platform::random32();
   const uint32_t timeout = node_.sendTrace(path, n, tag_);
   if (!timeout) return false;
@@ -69,9 +70,14 @@ bool McPort::startProbe(uint32_t target) {
 }
 
 void McPort::onTrace(const mesh::Packet* pkt, uint32_t tag, uint32_t, uint8_t, const uint8_t* snrs, const uint8_t*,
-                     uint8_t) {
+                     uint8_t pathLen) {
   if (!probing_ || done_ || tag != tag_) return;
   done_ = true;
+  routeOk_ = true;
+  routeN_ = pathN_;
+  memcpy(routePath_, path_, pathN_);
+  for (int i = 0; i < pathN_; i++) routeSnr_[i] = i < pathLen ? int8_t(snrs[i]) : INT8_MIN;
+  routeSnr_[pathN_] = int8_t(pkt->getSNR() * 4);
   result_ = ProbeResult();
   result_.ok = true;
   result_.target = target_;
@@ -132,6 +138,43 @@ bool McPort::nameOf(uint32_t id, char* out, size_t cap) {
   if (c) snprintf(out, cap, "%s", c->name);
   else snprintf(out, cap, "%08x", unsigned(id));
   return c != nullptr;
+}
+
+// O repetidor com posição cujo primeiro byte da chave é hash.
+bool McPort::hopPos(uint8_t hash, double& lat, double& lon) {
+  ContactInfo c;
+  for (int k = 0; k < node_.contactCount(); k++)
+    if (node_.contactAt(k, c) && c.type != ADV_TYPE_CHAT && c.id.pub_key[0] == hash && (c.gps_lat || c.gps_lon)) {
+      lat = c.gps_lat / 1e6;
+      lon = c.gps_lon / 1e6;
+      return true;
+    }
+  return false;
+}
+
+// O caminho vai e volta pelos mesmos repetidores: [r1 … rk, alvo, rk … r1].
+// A ida é nós → r1 … rk → alvo; a volta, alvo → rk … r1 → nós.
+int McPort::lastRoute(bool back, RouteHop* out, int cap) {
+  if (!routeOk_ || !routeN_) return 0;
+  const int mid = routeN_ / 2;  // índice do alvo no caminho
+  int n = 0;
+  auto add = [&](int pi, int si, bool me) {  // pi: posição no caminho; si: o SNR com que ouviu
+    if (n >= cap) return;
+    RouteHop& h = out[n++];
+    h = RouteHop();
+    h.me = me;
+    if (!me) h.hasPos = hopPos(routePath_[pi], h.lat, h.lon);
+    if (si >= 0 && routeSnr_[si] != INT8_MIN) { h.snr = routeSnr_[si] / 4.0f; h.hasSnr = true; }
+  };
+  if (!back) {
+    add(0, -1, true);
+    for (int i = 0; i <= mid; i++) add(i, i, false);
+  } else {
+    add(mid, -1, false);
+    for (int i = mid + 1; i < routeN_; i++) add(i, i, false);
+    add(0, routeN_, true);
+  }
+  return n;
 }
 
 bool McPort::positionOf(uint32_t id, double& lat, double& lon) {

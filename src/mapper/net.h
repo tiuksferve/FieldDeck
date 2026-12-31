@@ -37,6 +37,14 @@ struct Candidate {
   double lat = 0, lon = 0;
 };
 
+// Um nó da rota da última sonda (para o mapa). me = nós (a posição vem do GPS).
+struct RouteHop {
+  bool me = false, hasPos = false;
+  double lat = 0, lon = 0;
+  float snr = 0;      // como este nó ouviu o anterior
+  bool hasSnr = false;
+};
+
 enum ProbeStatus : uint8_t { PS_IDLE, PS_WAITING, PS_DONE };
 
 class NetPort {
@@ -53,6 +61,9 @@ class NetPort {
   virtual int candidates(Candidate* out, int cap) = 0;  // mais recentes primeiro
   virtual bool nameOf(uint32_t id, char* out, size_t cap) = 0;
   virtual bool positionOf(uint32_t id, double& lat, double& lon) = 0;
+  // A rota da última sonda com resposta, nó a nó: a ida (back = false, de nós
+  // ao alvo) ou a volta. 0 = não há.
+  virtual int lastRoute(bool back, RouteHop* out, int cap) { return 0; }
 };
 
 }  // namespace cov

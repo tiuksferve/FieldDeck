@@ -24,6 +24,8 @@ guardados.
 1. Em **Configuração**, escreva o seu **indicativo**. Escreva também o
    **locator**, para usar quando não houver GPS.
 2. Configure o **Wi-Fi** (nome da rede e palavra-passe) e o **fuso horário**.
+   A rede Wi-Fi é comum às apps FieldDeck: se já a escreveu noutra app (no
+   mapa online), já está aqui, e o que mudar aqui também muda nas outras.
 3. Em **Configuração › Actualizar pela Internet**, descarregue os dados: satélites (CelesTrak),
    repetidores (REP) e propagação (hamqsl.com). Também pode carregar em `U`
    nos separadores.
@@ -116,7 +118,8 @@ Na pasta `/fielddeck/radio/` do cartão:
 | `solar.xml` | a última leitura da propagação |
 | `satelites.csv` | opcional: a sua tabela de frequências. Copie `satelites-exemplo.csv` e altere-o |
 
-O Wi-Fi e a chave do QRZ ficam só na memória do T-Deck, nunca no cartão.
+O Wi-Fi e a chave do QRZ ficam só na memória do T-Deck, nunca no cartão. A
+rede Wi-Fi fica num espaço comum a todas as apps FieldDeck.
 
 ## Problemas
 

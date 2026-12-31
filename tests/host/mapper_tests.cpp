@@ -347,6 +347,14 @@ int main() {
     CHECK(pr->snr == 6.0f);                // ouvimos o B a 6,0
   }
   CHECK(engine.lastProbe(cov::NET_MT).ok == 1);
+  {  // a rota para o mapa: nós → B → C e a volta C → B → nós, com o SNR de cada salto
+    cov::RouteHop r[8];
+    const int n = mt.lastRoute(false, r, 8);
+    CHECK(n == 3 && r[0].me && !r[1].me && !r[2].me);
+    CHECK(n == 3 && r[1].hasSnr && r[1].snr == 7.5f && !r[0].hasSnr);
+    const int nb = mt.lastRoute(true, r, 8);
+    CHECK(nb == 3 && !r[0].me && r[2].me && r[2].hasSnr && r[2].snr == 6.0f);
+  }
   // O eco do nosso próprio traceroute (retransmitido pelo B) não é amostra.
   for (size_t i = 0; i < store.count(); i++) CHECK(store.at(i).from != 0xA1A1A1A1);
   // O C só chega por B: quem ouvimos foi o B.
@@ -385,6 +393,13 @@ int main() {
     CHECK(mp->hasUp && mp->snrUp == 8.0f);   // Monsanto ouviu-nos a 8 (×4 inteiro)
     CHECK(mp->snr > 7.2f && mp->snr < 7.4f);  // nós ouvimo-lo a 7,3
     CHECK(!strcmp(mp->name, "Monsanto"));
+  }
+  {  // a rota: nós → Monsanto (com posição) e a volta
+    cov::RouteHop r[8];
+    const int n = mc.lastRoute(false, r, 8);
+    CHECK(n == 2 && r[0].me && r[1].hasPos && fabs(r[1].lat - 38.73) < 1e-4 && r[1].hasSnr && r[1].snr == 8.0f);
+    const int nb = mc.lastRoute(true, r, 8);
+    CHECK(nb == 2 && r[0].hasPos && r[1].me && r[1].hasSnr && r[1].snr > 7.2f && r[1].snr < 7.4f);
   }
   // A resposta ao trace não conta como "ouvido" (o caminho dela são SNRs).
   CHECK(!strcmp(engine.lastHeard(cov::NET_MC).heard.name, "Monsanto"));

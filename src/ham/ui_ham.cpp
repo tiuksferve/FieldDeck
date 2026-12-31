@@ -1988,7 +1988,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_LOC: lab("Locator (sem GPS)", "Locator (no GPS)"); text(c.locator); break;
     case CF_GPS: lab("Usar o GPS", "Use GPS"); yes(c.useGps); break;
     case CF_ALT: lab("  Altitude sem GPS (m)", "  Altitude without GPS (m)"); num(c.altM); break;
-    case CF_H_WIFI: fv.type = FT_HEADER; lab("Wi-Fi", "Wi-Fi"); break;
+    case CF_H_WIFI: fv.type = FT_HEADER; lab("Wi-Fi (comum \xC3\xA0s apps)", "Wi-Fi (shared by the apps)"); break;
     case CF_SSID: lab("Rede", "Network"); text(c.ssid); break;
     case CF_PASS: lab("Palavra-passe", "Password"); text(c.pass, true); break;
     case CF_WSTATE: fv.type = FT_INFO; lab("  Estado", "  Status");
@@ -2069,8 +2069,16 @@ static void cfgCommitEdit() {
       if (editBuf[0] && !loc::valid(editBuf)) { toast(L("Locator inv\xC3\xA1lido", "Invalid locator")); return; }
       snprintf(c.locator, sizeof(c.locator), "%s", editBuf);
       break;
-    case CF_SSID: snprintf(c.ssid, sizeof(c.ssid), "%s", editBuf); break;
-    case CF_PASS: snprintf(c.pass, sizeof(c.pass), "%s", editBuf); break;
+    case CF_SSID:  // a rede é comum a todas as apps (o mapa online usa-a)
+      snprintf(c.ssid, sizeof(c.ssid), "%s", editBuf);
+      snprintf(tilenet::prefs().ssid, sizeof(tilenet::prefs().ssid), "%s", editBuf);
+      tilenet::savePrefs();
+      break;
+    case CF_PASS:
+      snprintf(c.pass, sizeof(c.pass), "%s", editBuf);
+      snprintf(tilenet::prefs().pass, sizeof(tilenet::prefs().pass), "%s", editBuf);
+      tilenet::savePrefs();
+      break;
     case CF_QRZKEY: snprintf(c.qrzKey, sizeof(c.qrzKey), "%s", editBuf); break;
     case CF_CLUSTER: snprintf(c.cluster, sizeof(c.cluster), "%s", editBuf); break;
     case CF_MYREF: snprintf(c.myRef, sizeof(c.myRef), "%s", editBuf); hamlog::upper(c.myRef); break;

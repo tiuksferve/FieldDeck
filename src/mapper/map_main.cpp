@@ -29,6 +29,7 @@
 #include "app/tz.h"
 #include "board.h"
 #include "hw/gps.h"
+#include "hw/tilenet.h"
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/airguard.h"
@@ -426,6 +427,7 @@ void setup() {
   const bool hadMap = mapcfg::load();
   const bool hadMt = config::load();
   const bool hadMc = mc::load();
+  tilenet::loadPrefs();  // mapa online e Wi-Fi: comuns a todas as apps
   if (!hadMap) {  // primeira vez: idioma, fuso e brilho como na app Meshtastic
     const Config& c = config::get();
     mapcfg::Config& m = mapcfg::get();

@@ -20,6 +20,7 @@ class McPort : public NetPort, public mc::NodeListener {
   int candidates(Candidate* out, int cap) override;  // repetidores
   bool nameOf(uint32_t id, char* out, size_t cap) override;
   bool positionOf(uint32_t id, double& lat, double& lon) override;
+  int lastRoute(bool back, RouteHop* out, int cap) override;
 
   void onTrace(const mesh::Packet* pkt, uint32_t tag, uint32_t auth, uint8_t flags, const uint8_t* snrs,
                const uint8_t* hashes, uint8_t pathLen) override;
@@ -31,7 +32,13 @@ class McPort : public NetPort, public mc::NodeListener {
   bool probing_ = false, done_ = false;
   uint32_t tag_ = 0, target_ = 0, deadline_ = 0;
   uint8_t pathN_ = 0;
+  uint8_t path_[64];  // o caminho da sonda em curso (1 byte por repetidor)
   ProbeResult result_;
+  // a última sonda com resposta: o caminho e o SNR de cada salto
+  uint8_t routePath_[64], routeN_ = 0;
+  int8_t routeSnr_[65];  // × 4; o último é como nós ouvimos a resposta
+  bool routeOk_ = false;
+  bool hopPos(uint8_t hash, double& lat, double& lon);
 };
 
 }  // namespace cov

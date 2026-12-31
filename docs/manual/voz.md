@@ -10,9 +10,9 @@ fala-se para o microfone do T-Deck e larga-se. A voz é comprimida com o
 Toca no altifalante dos outros T-Decks do grupo e fica guardada numa lista,
 para ouvir outra vez. Também há um modo **em direto**, como num walkie-talkie.
 
-> É um **protótipo**: corre no simulador e nos testes do PC, com o Codec2
-> verdadeiro, mas ainda não foi experimentado no T-Deck. O microfone, o volume
-> e o ganho podem precisar de acerto.
+> É um **protótipo**, incluído na versão beta. Já foi experimentado entre
+> T-Decks e com o VoxDeck, mas o microfone, o volume, o ganho e o alcance ainda
+> estão a ser afinados. Todos no grupo têm de ter a mesma versão.
 
 ## Como funciona
 
@@ -149,9 +149,10 @@ Com o norte em cima, um ponto vermelho no círculo da seta marca o norte.
 
 ### 3. Mapa
 Quem falou, cada pessoa na última posição que mandou, e a sua posição (o ponto
-azul). Usa os mesmos mapas do cartão SD que as outras apps (`/maps`, ver
-*Mapas offline* no manual do FieldDeck); sem eles, mostra um radar com
-distâncias. A cor fica azul-clara enquanto essa pessoa está a falar ou a tocar.
+azul). Usa o mesmo mapa que as outras apps: online pelo Wi-Fi e guardado
+no cartão para usar sem rede (*Configuração › Mapa*, ver *Mapas* no manual do
+FieldDeck). Sem mapa, mostra um radar com distâncias. As falas vão diretas
+(não passam por repetidores), por isso aqui não há rotas. A cor fica azul-clara enquanto essa pessoa está a falar ou a tocar.
 
 O cartão em cima mostra a pessoa escolhida: distância, direção, a idade da
 posição e a hora da última fala. `OK` passa à pessoa seguinte, `Enter` ouve a
@@ -196,7 +197,7 @@ combine com os outros antes. O mínimo é −7,5 dB no SF7 e desce 2,5 dB por SF
 Nome e indicativo, perfil do canal, SF, codec, potência, envio (gravada ou em
 direto), confirmações, cifra e senha, posição, volume,
 ganho do microfone, bip no fim de cada fala, tocar logo o que chega, guardar no
-cartão, idioma, tema, fuso e ecrã.
+cartão, mapa online (Wi-Fi e estilo, comuns às apps), idioma, tema, fuso e ecrã.
 
 **Confirmar as falas recebidas** (ligado por defeito): responde a cada fala
 ouvida com um pacote curto (~50 ms no ar a SF7) e reenvia os pacotes que os

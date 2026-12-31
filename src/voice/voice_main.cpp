@@ -20,6 +20,7 @@
 #include "app/tz.h"
 #include "board.h"
 #include "hw/clock.h"
+#include "hw/tilenet.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/power.h"
@@ -469,6 +470,7 @@ void setup() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
   const bool hadCfg = vcfg::load();
+  tilenet::loadPrefs();  // mapa online e Wi-Fi: comuns a todas as apps
   vcfg::Config& c = vcfg::get();
   if (!c.selfId) {
     do c.selfId = esp_random(); while (!c.selfId);

@@ -993,6 +993,7 @@ enum CfgField {
   CF_H_SEC, CF_ENC, CF_PASS, CF_NEWPASS, CF_FP,
   CF_H_POS, CF_SHAREPOS, CF_COMPASS, CF_SOS,
   CF_H_SND, CF_VOL, CF_GAIN, CF_ROGER, CF_AUTO, CF_SAVE, CF_CLEAR,
+  CF_MAP, CF_MAP_LAST = CF_MAP + MAPCF_ROWS - 1,
   CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -1016,6 +1017,7 @@ static void cfgGet(int i, FieldView& fv) {
   };
   if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
   if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
+  if (i >= CF_MAP && i <= CF_MAP_LAST) { mapCfgGet(i - CF_MAP, fv); return; }
   char a[16];
   switch (i) {
     case CF_H_ID: fv.type = FT_HEADER; lab("Identidade", "Identity"); break;
@@ -1133,6 +1135,8 @@ static void cfgCommitEdit() {
 
 static void handleConfig(const InputEvent& ev) {
   vcfg::Config& c = vcfg::get();
+  const bool mapRow = cfgSel >= CF_MAP && cfgSel <= CF_MAP_LAST;  // o bloco do mapa (kit)
+  if (editing && mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   if (editing) {
     if (ev.kind == IN_KEY && ev.key == '\r') { editing = false; cfgCommitEdit(); }
     else if (ev.kind == IN_KEY && ev.key == 0x08) backspaceUtf8(editBuf);
@@ -1151,6 +1155,7 @@ static void handleConfig(const InputEvent& ev) {
   };
   if (ev.kind == IN_UP) { step(-1); return; }
   if (ev.kind == IN_DOWN) { step(1); return; }
+  if (mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;

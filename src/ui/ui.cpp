@@ -821,9 +821,8 @@ static void handleMsgs(const InputEvent& ev) {
 }
 
 // ── Mapa ────────────────────────────────────────────────────────────────────
-// Com mosaicos no cartão (/maps/{z}/{x}/{y}.jpg, ver tools/maptiles.py) desenha
-// o mapa; sem eles, um radar à volta da nossa posição.
-// O mapa e o radar vêm do kit; aqui só se diz o que desenhar.
+// O mapa (online, guardado no cartão, ou o radar) vem do kit; aqui só se diz o
+// que desenhar.
 static MapPt mapPts[MAX_NODES];
 static MapSeg mapSegs[48];
 
@@ -862,26 +861,37 @@ static MapScene buildScene() {
     sg = MapSeg();
     sg.la1 = a->lat(); sg.lo1 = a->lon(); sg.la2 = b->lat(); sg.lo2 = b->lon();
   }
+  // Último traceroute, como no MeshDeckWeb: a ida e a volta salto a salto, com
+  // o SNR de cada um; os nós sem posição saltam-se (linha tracejada).
   const TraceState& tr = D.mesh->trace();
   if (tr.phase == TraceState::DONE) {
-    uint32_t path[mesh::MAX_ROUTE + 2];
-    int pn = 0;
-    path[pn++] = D.mesh->localNum();
-    for (int i = 0; i < tr.rd.routeLen; i++) path[pn++] = tr.rd.route[i];
-    path[pn++] = tr.target;
-    for (int i = 0; i + 1 < pn && ns < 48; i++) {
-      const Node* a = D.nodes->get(path[i]);
-      const Node* b = D.nodes->get(path[i + 1]);
-      double la1, lo1;
-      if (path[i] == D.mesh->localNum() && g.fix) { la1 = g.lat; lo1 = g.lon; }
-      else if (a && a->hasPos) { la1 = a->lat(); lo1 = a->lon(); }
-      else continue;
-      if (!b || !b->hasPos) continue;
-      MapSeg& sg = mapSegs[ns++];
-      sg.la1 = la1; sg.lo1 = lo1; sg.la2 = b->lat(); sg.lo2 = b->lon();
-      sg.color = C_CYAN;
-      sg.thick = true;
+    const uint32_t me = D.mesh->localNum();
+    auto posOf = [&](uint32_t num, double& la, double& lo) {
+      if (num == me && g.fix) { la = g.lat; lo = g.lon; return true; }
+      const Node* nd = D.nodes->get(num);
+      if (!nd || !nd->hasPos) return false;
+      la = nd->lat();
+      lo = nd->lon();
+      return true;
+    };
+    auto snrOf = [](const int8_t* v, uint8_t len, int i) {  // SNR × 4; -128 = desconhecido
+      return i < len && v[i] != INT8_MIN ? v[i] / 4.0f : NAN;
+    };
+    uint32_t chain[mesh::MAX_ROUTE + 2];
+    float snr[mesh::MAX_ROUTE + 2];
+    // volta primeiro: a ida (mais grossa) fica por cima quando coincidem
+    if (tr.rd.snrBackLen) {
+      int cn = 0;
+      chain[cn] = tr.target; snr[cn++] = NAN;
+      for (int i = 0; i < tr.rd.routeBackLen; i++) { chain[cn] = tr.rd.routeBack[i]; snr[cn] = snrOf(tr.rd.snrBack, tr.rd.snrBackLen, cn - 1); cn++; }
+      chain[cn] = me; snr[cn] = snrOf(tr.rd.snrBack, tr.rd.snrBackLen, cn - 1); cn++;
+      ns += routeSegs(mapSegs + ns, 48 - ns, cn, [&](int i, double& la, double& lo) { return posOf(chain[i], la, lo); }, snr, false);
     }
+    int cn = 0;
+    chain[cn] = me; snr[cn++] = NAN;
+    for (int i = 0; i < tr.rd.routeLen; i++) { chain[cn] = tr.rd.route[i]; snr[cn] = snrOf(tr.rd.snrTowards, tr.rd.snrTowardsLen, cn - 1); cn++; }
+    chain[cn] = tr.target; snr[cn] = snrOf(tr.rd.snrTowards, tr.rd.snrTowardsLen, cn - 1); cn++;
+    ns += routeSegs(mapSegs + ns, 48 - ns, cn, [&](int i, double& la, double& lo) { return posOf(chain[i], la, lo); }, snr, true);
   }
   s.segs = mapSegs;
   s.ns = ns;
@@ -1092,7 +1102,7 @@ static void drawTrace() {
          D.mesh->localNum(), tr.target, 0, false);
   column(166, L("Volta", "Back"), tr.rd.routeBack, tr.rd.routeBackLen, tr.rd.snrBack, tr.rd.snrBackLen, tr.target,
          D.mesh->localNum(), tr.snrBackLocal, true);
-  drawHint(L("OK|repetir;30 s entre cada;nos N\xC3\xB3s: T", "OK|again;30 s apart;in Nodes: T"));
+  drawHint(L("OK|repetir;M|ver no mapa;30 s entre cada", "OK|again;M|show on map;30 s apart"));
 }
 
 static void handleTrace(const InputEvent& ev) {
@@ -1100,6 +1110,12 @@ static void handleTrace(const InputEvent& ev) {
     if (!focusNode) { toast(L("Escolhe um n\xC3\xB3 primeiro", "Pick a node first")); return; }
     if (D.mesh->startTraceroute(focusNode)) toast(L("Traceroute enviado", "Traceroute sent"));
     else toast(L("Espera 30 s entre traceroutes", "Wait 30 s between traceroutes"));
+  } else if (ev.kind == IN_KEY && (ev.key == 'm' || ev.key == 'M')) {  // a rota no mapa, como no MeshDeckWeb
+    const TraceState& tr = D.mesh->trace();
+    if (tr.target) focusNode = tr.target;
+    mapZoom = 0;  // zoom automático: cabe a rota toda
+    mapKmPerPx = 0;
+    tab = T_MAP;
   }
 }
 
@@ -1630,6 +1646,7 @@ enum CfgField {
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_CH_FIRST, CF_SND_CH_LAST = CF_SND_CH_FIRST + MAX_CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_H_SEC, CF_SEC_STATE, CF_SEC_PUB, CF_SEC_EXPORT, CF_SEC_IMPORT, CF_SEC_NEW,
+  CF_MAP, CF_MAP_LAST = CF_MAP + MAPCF_ROWS - 1,
   CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
   CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_DEL_DMS, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
@@ -1667,6 +1684,7 @@ static void cfgGet(int i, FieldView& fv) {
   auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
   if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
   if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
+  if (i >= CF_MAP && i <= CF_MAP_LAST) { mapCfgGet(i - CF_MAP, fv); return; }
   switch (i) {
     case CF_H_USER: fv.type = FT_HEADER; lab("Utilizador", "User"); break;
     case CF_LONG: fv.type = FT_TEXT; lab("Nome longo", "Long name");
@@ -1838,6 +1856,8 @@ static void cfgCommitEdit() {
 
 static void handleConfig(const InputEvent& ev) {
   Config& c = config::get();
+  const bool mapRow = cfgSel >= CF_MAP && cfgSel <= CF_MAP_LAST;  // o bloco do mapa (kit)
+  if (editing && mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   if (editing) {
     if (ev.kind == IN_KEY && ev.key == '\r') { cfgCommitEdit(); editing = false; }
     else if (ev.kind == IN_KEY && ev.key == 0x08) backspaceUtf8(editBuf);
@@ -1854,6 +1874,7 @@ static void handleConfig(const InputEvent& ev) {
   };
   if (ev.kind == IN_UP) { step(-1); return; }
   if (ev.kind == IN_DOWN) { step(1); return; }
+  if (mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;

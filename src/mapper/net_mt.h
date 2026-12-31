@@ -24,6 +24,7 @@ class MtPort : public NetPort {
   int candidates(Candidate* out, int cap) override;
   bool nameOf(uint32_t id, char* out, size_t cap) override;
   bool positionOf(uint32_t id, double& lat, double& lon) override;
+  int lastRoute(bool back, RouteHop* out, int cap) override;
 
  private:
   Mesh& mesh_;

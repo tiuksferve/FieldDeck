@@ -23,6 +23,7 @@
 #include "app/tz.h"
 #include "board.h"
 #include "hw/ble.h"
+#include "hw/tilenet.h"
 #include "hw/clock.h"
 #include "hw/sdpersist.h"
 #include "hw/gps.h"
@@ -501,6 +502,7 @@ void setup() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
   config::load();
+  tilenet::loadPrefs();  // mapa online e Wi-Fi: comuns a todas as apps
   g_nodes = psramNew<NodeDB>();
   g_msgs = psramNew<MessageStore>();
   g_nodes->setKeep(keepNode);

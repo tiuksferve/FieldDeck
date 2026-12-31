@@ -55,11 +55,11 @@ sonda sem resposta. Assim pode andar sem olhar para o ecrã.
 
 | | O que mostra |
 |---|---|
-| **Mapa** | as amostras coloridas pelo sinal (verde 5 dB ou mais, depois amarelo, laranja e vermelho abaixo de −10 dB). Círculo = Meshtastic, quadrado = MeshCore, anel = sonda. `F` filtra por rede |
+| **Mapa** | as amostras coloridas pelo sinal (verde 5 dB ou mais, depois amarelo, laranja e vermelho abaixo de −10 dB). Círculo = Meshtastic, quadrado = MeshCore, anel = sonda. A rota da última sonda de cada rede aparece salto a salto, com o SNR: ida a verde vivo, volta a verde escuro, tracejado onde falta a posição. `F` filtra por rede |
 | **Medição** | as duas redes lado a lado: último pacote ouvido, última sonda, respostas |
 | **Amostras** | a lista de amostras; OK mostra a escolhida no mapa |
 | **Espectro** | o analisador de espectro (abaixo) |
-| **Configuração** | rede, alternar, alvos, distância e tempo entre sondas, som, exportar KML, apagar |
+| **Configuração** | rede, alternar, alvos, distância e tempo entre sondas, som, exportar KML, apagar, mapa online (Wi-Fi e estilo, comuns às apps) |
 
 ## Espectro
 

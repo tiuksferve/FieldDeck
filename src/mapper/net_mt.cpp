@@ -123,6 +123,31 @@ bool MtPort::nameOf(uint32_t id, char* out, size_t cap) {
   return nd != nullptr;
 }
 
+// A rota do último traceroute com resposta (o que o router guarda).
+int MtPort::lastRoute(bool back, RouteHop* out, int cap) {
+  const TraceState& t = mesh_.trace();
+  if (t.phase != TraceState::DONE) return 0;
+  const mesh::RouteDiscovery& rd = t.rd;
+  if (back && !rd.snrBackLen) return 0;  // firmware antigo: sem a volta
+  const uint32_t* via = back ? rd.routeBack : rd.route;
+  const int vn = back ? rd.routeBackLen : rd.routeLen;
+  const int8_t* snr = back ? rd.snrBack : rd.snrTowards;
+  const int sn = back ? rd.snrBackLen : rd.snrTowardsLen;
+  int n = 0;
+  auto add = [&](uint32_t num, bool me, int si) {
+    if (n >= cap) return;
+    RouteHop& h = out[n++];
+    h = RouteHop();
+    h.me = me;
+    if (!me) h.hasPos = positionOf(num, h.lat, h.lon);
+    if (si >= 0 && si < sn && snr[si] != INT8_MIN) { h.snr = snr[si] / 4.0f; h.hasSnr = true; }
+  };
+  add(back ? t.target : 0, !back, -1);
+  for (int i = 0; i < vn; i++) add(via[i], false, i);
+  add(back ? 0 : t.target, back, vn);
+  return n;
+}
+
 bool MtPort::positionOf(uint32_t id, double& lat, double& lon) {
   const ::Node* nd = db_.get(id);
   if (!nd || !nd->hasPos) return false;

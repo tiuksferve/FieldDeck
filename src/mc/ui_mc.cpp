@@ -1292,37 +1292,24 @@ static MapScene buildScene() {
   }
   s.pts = mapPts;
   s.n = n;
-  // O caminho do contacto escolhido, pelos repetidores com posição: o de saída
-  // (rota direta, grosso) ou, sem ele, o que o último advert fez (fino).
+  // O caminho do contacto escolhido, repetidor a repetidor: o de saída (rota
+  // direta, verde vivo e grosso) ou, sem ele, o que o último advert fez (verde
+  // escuro, fino). Um repetidor que não se sabe onde está salta-se e a linha
+  // até ao seguinte fica tracejada.
   int ns = 0;
-  auto seg = [&](double la1, double lo1, double la2, double lo2, bool thick) {
-    if (ns >= int(sizeof(mapSegs) / sizeof(mapSegs[0]))) return;
-    MapSeg& sg = mapSegs[ns++];
-    sg = MapSeg();
-    sg.la1 = la1; sg.lo1 = lo1; sg.la2 = la2; sg.lo2 = lo2;
-    sg.color = thick ? C_CYAN : C_DIM;
-    sg.thick = thick;
-  };
-  // pontos[0] = nós … pontos[last] = o contacto; os que não se sabem onde estão quebram a linha
   auto walk = [&](const uint8_t* path, int hops, int hs, bool fromMe, bool thick) {
-    double la = g.lat, lo = g.lon;
-    bool have = g.fix;
-    if (!fromMe) { la = latOf(*focus); lo = lonOf(*focus); have = true; }
-    for (int i = 0; i <= hops; i++) {
-      double la2, lo2;
-      if (i == hops) {
-        if (fromMe) { la2 = latOf(*focus); lo2 = lonOf(*focus); }
-        else if (g.fix) { la2 = g.lat; lo2 = g.lon; }
-        else break;
-      } else {
-        ContactInfo* r = repeaterAt(&path[i * hs], hs);
-        if (!r) { have = false; continue; }
-        la2 = latOf(*r);
-        lo2 = lonOf(*r);
-      }
-      if (have) seg(la, lo, la2, lo2, thick);
-      la = la2; lo = lo2; have = true;
-    }
+    // cadeia: 0 = quem começa, 1 … hops = repetidores, hops + 1 = quem acaba
+    auto pos = [&](int i, double& la, double& lo) {
+      const bool me = fromMe ? i == 0 : i == hops + 1;
+      if (me) { la = g.lat; lo = g.lon; return g.fix; }
+      if (i == 0 || i == hops + 1) { la = latOf(*focus); lo = lonOf(*focus); return true; }
+      ContactInfo* r = repeaterAt(&path[(i - 1) * hs], hs);
+      if (!r) return false;
+      la = latOf(*r);
+      lo = lonOf(*r);
+      return true;
+    };
+    ns += routeSegs(mapSegs + ns, int(sizeof(mapSegs) / sizeof(mapSegs[0])) - ns, hops + 2, pos, nullptr, thick);
   };
   if (focus && hasPos(*focus)) {
     if (focus->out_path_len != OUT_PATH_UNKNOWN) {
@@ -2033,6 +2020,7 @@ enum CfgField {
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_ROOM, CF_SND_CH_FIRST,
   CF_SND_CH_LAST = CF_SND_CH_FIRST + mc::CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
+  CF_MAP, CF_MAP_LAST = CF_MAP + MAPCF_ROWS - 1,
   CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG, CF_NVS,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
@@ -2055,6 +2043,7 @@ static void cfgGet(int i, FieldView& fv) {
   auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
   if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
   if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
+  if (i >= CF_MAP && i <= CF_MAP_LAST) { mapCfgGet(i - CF_MAP, fv); return; }
   switch (i) {
     case CF_H_ID: fv.type = FT_HEADER; lab("Identidade", "Identity"); break;
     case CF_NAME:  // o que está nas definições (ainda por guardar), senão o nome em uso
@@ -2260,6 +2249,8 @@ static void setPreset(int i) {
 
 static void handleConfig(const InputEvent& ev) {
   mc::Config& c = mc::config();
+  const bool mapRow = cfgSel >= CF_MAP && cfgSel <= CF_MAP_LAST;  // o bloco do mapa (kit)
+  if (editing && mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   if (editing) {
     if (ev.kind == IN_KEY && ev.key == '\r') { cfgCommitEdit(); editing = false; }
     else if (ev.kind == IN_KEY && ev.key == 0x08) backspaceUtf8(editBuf);
@@ -2276,6 +2267,7 @@ static void handleConfig(const InputEvent& ev) {
   };
   if (ev.kind == IN_UP) { step(-1); return; }
   if (ev.kind == IN_DOWN) { step(1); return; }
+  if (mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;

@@ -22,6 +22,7 @@
 #include "hw/input.h"
 #include "hw/power.h"
 #include "hw/storage.h"
+#include "hw/tilenet.h"
 #include "ui/display.h"
 #include "ui/gesture.h"
 #include "ui/fonts/inter_10.h"
@@ -1435,10 +1436,15 @@ static void keepVisible(int sel, int& top, int visible) {
 }
 
 // ── mapa: mosaicos ──────────────────────────────────────────────────────────
-// Com mosaicos no cartão (/maps/{z}/{x}/{y}.jpg, ver tools/maptiles.py) desenha
-// o mapa; sem eles, um radar à volta da nossa posição.
+// Os mosaicos vêm do cartão: primeiro os do mapa online, guardados em
+// /maps/osm/{z}/{x}/{y}.png (OpenStreetMap, com o estilo escuro ou claro
+// aplicado aqui); depois um pacote antigo em /maps/{z}/{x}/{y}.jpg (já no
+// estilo escuro, ver tools/vecmap.py). Com o mapa online ligado, o que falta
+// pede-se ao tilenet, que o descarrega pelo Wi-Fi e o grava no cartão.
+// Sem mosaicos nenhuns, um radar à volta da nossa posição.
 static constexpr int MAP_TOP = TOP, MAP_BOTTOM = BOTTOM;
-static uint32_t mapZoomsMask = 0;  // bit z = existe /maps/z
+static constexpr int MAP_AUTO_MAX_Z = 16;  // o zoom automático não passa daqui (↑ vai até 18)
+static uint32_t mapZoomsMask = 0;  // bit z = existe /maps/z ou /maps/osm/z (online: todos)
 static uint32_t mapZoomsCheckedMs = 0;
 static bool mapZoomsChecked = false;
 
@@ -1446,6 +1452,8 @@ struct TileSlot {
   int8_t z = -1;
   uint32_t x = 0, y = 0;
   bool ok = false;
+  bool missing = false;  // não há no cartão (com o mapa online: pedido)
+  int8_t style = -1;     // com que estilo e modo (mapStyleKey) se desenhou
   uint32_t used = 0;
   LGFX_Sprite* spr = nullptr;
 };
@@ -1460,18 +1468,94 @@ static void checkMapZooms() {
   mapZoomsCheckedMs = now;
   mapZoomsMask = 0;
   if (!storage::ok()) return;
-  char p[16];
+  char p[24];
   for (int z = 1; z <= 18; z++) {
     snprintf(p, sizeof(p), MD_MAPS_DIR "/%d", z);
     if (storage::exists(p)) mapZoomsMask |= 1UL << z;
+    snprintf(p, sizeof(p), MD_TILES_DIR "/%d", z);
+    if (storage::exists(p)) mapZoomsMask |= 1UL << z;
+  }
+}
+// Zooms que se podem escolher: com o mapa online, todos (o que falta descarrega-se).
+static uint32_t mapZooms() {
+  checkMapZooms();
+  return tilenet::active() ? 0x7FFFEu : mapZoomsMask;  // 1 … 18
+}
+
+// Estilo do mapa online, menos colorido do que o OpenStreetMap para os nós e as
+// rotas se verem bem: escuro (claro ↔ escuro, como o tools/maptiles.py) ou
+// claro. Uma tabela de 64 K cores (RGB565, na ordem de bytes do sprite).
+static uint16_t* mapStyleLut = nullptr;
+static int8_t mapStyleLutOf = -1;
+static void buildMapStyle(uint8_t style) {
+  if (mapStyleLutOf == int8_t(style) && mapStyleLut) return;
+  if (!mapStyleLut) mapStyleLut = (uint16_t*)malloc(65536 * sizeof(uint16_t));
+  if (!mapStyleLut) return;
+  for (uint32_t raw = 0; raw < 65536; raw++) {
+    const uint16_t c = uint16_t((raw >> 8) | (raw << 8));  // o sprite guarda big-endian
+    float r = ((c >> 11) & 31) / 31.0f, g = ((c >> 5) & 63) / 63.0f, b = (c & 31) / 31.0f;
+    // HLS
+    const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
+    float l = (mx + mn) / 2, h = 0, sat = 0;
+    if (mx > mn) {
+      const float d = mx - mn;
+      sat = l > 0.5f ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx == r ? (g - b) / d + (g < b ? 6 : 0) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h /= 6;
+    }
+    if (style == tilenet::STYLE_DARK) {
+      l = 0.06f + (1 - l) * 0.60f;
+      sat *= 0.35f;
+    } else {
+      l = 0.10f + l * 0.84f;
+      sat *= 0.35f;
+    }
+    auto hue = [](float p, float q, float t) {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6.0f) return p + (q - p) * 6 * t;
+      if (t < 0.5f) return q;
+      if (t < 2 / 3.0f) return p + (q - p) * (2 / 3.0f - t) * 6;
+      return p;
+    };
+    if (sat <= 0) r = g = b = l;
+    else {
+      const float q = l < 0.5f ? l * (1 + sat) : l + sat - l * sat, pp = 2 * l - q;
+      r = hue(pp, q, h + 1 / 3.0f);
+      g = hue(pp, q, h);
+      b = hue(pp, q, h - 1 / 3.0f);
+    }
+    if (style == tilenet::STYLE_DARK) {  // um toque do fundo da interface
+      r = r * 0.85f + 13 / 255.0f * 0.15f;
+      g = g * 0.85f + 16 / 255.0f * 0.15f;
+      b = b * 0.85f + 21 / 255.0f * 0.15f;
+    }
+    const uint16_t o = uint16_t((uint16_t(r * 31 + 0.5f) << 11) | (uint16_t(g * 63 + 0.5f) << 5) | uint16_t(b * 31 + 0.5f));
+    mapStyleLut[raw] = uint16_t((o >> 8) | (o << 8));
+  }
+  mapStyleLutOf = int8_t(style);
+}
+static void styleTile(LGFX_Sprite* spr) {
+  buildMapStyle(tilenet::prefs().style);
+  uint16_t* px = (uint16_t*)spr->getBuffer();
+  if (!mapStyleLut || !px) return;
+  for (int i = 0; i < 256 * 256; i++) {
+    px[i] = mapStyleLut[px[i]];
+    if ((i & 8191) == 8191) rxpump::run();
   }
 }
 
+// Muda o estilo ou liga-se o mapa online: os mosaicos guardados em memória não servem.
+static int8_t mapStyleKey() { return int8_t(tilenet::prefs().style | (tilenet::active() ? 2 : 0)); }
 static TileSlot* tile(int z, uint32_t x, uint32_t y) {
   const uint32_t now = millis();
   TileSlot* victim = &tileCache[0];
   for (TileSlot& t : tileCache) {
-    if (t.z == z && t.x == x && t.y == y) { t.used = now; return &t; }
+    if (t.z == z && t.x == x && t.y == y && t.style == mapStyleKey()) {
+      t.used = now;
+      if (t.missing) tilenet::want(z, x, y);  // ainda no ecrã: o pedido continua de pé
+      return &t;
+    }
     if (t.used < victim->used) victim = &t;
   }
   TileSlot& t = *victim;
@@ -1480,18 +1564,29 @@ static TileSlot* tile(int z, uint32_t x, uint32_t y) {
   t.y = y;
   t.used = now;
   t.ok = false;
+  t.missing = false;
+  t.style = mapStyleKey();
   if (!tileBuf) tileBuf = (uint8_t*)malloc(TILE_BUF);
   if (!tileBuf) return &t;
   char p[48];
-  snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
+  // 1.º o mapa online guardado (o original do OSM: leva o estilo), depois o pacote antigo
+  snprintf(p, sizeof(p), MD_TILES_DIR "/%d/%u/%u.png", z, unsigned(x), unsigned(y));
   size_t n = storage::readFile(p, tileBuf, TILE_BUF);
-  bool png = false;
+  bool png = n > 0, osm = n > 0;
+  if (!n) {
+    snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
+    n = storage::readFile(p, tileBuf, TILE_BUF);
+  }
   if (!n) {
     snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.png", z, unsigned(x), unsigned(y));
     n = storage::readFile(p, tileBuf, TILE_BUF);
     png = n > 0;
   }
-  if (!n) return &t;
+  if (!n) {
+    tilenet::want(z, x, y);  // com o mapa online, descarrega-se (e volta a pedir-se no desenho seguinte)
+    t.missing = true;
+    return &t;
+  }
   if (!t.spr) {
     t.spr = new LGFX_Sprite(&cv);
     t.spr->setColorDepth(16);
@@ -1502,7 +1597,14 @@ static TileSlot* tile(int z, uint32_t x, uint32_t y) {
   t.spr->fillScreen(C_BG);
   t.ok = png ? t.spr->drawPng(tileBuf, n, 0, 0) : t.spr->drawJpg(tileBuf, n, 0, 0);
   rxpump::run();
+  if (t.ok && osm) styleTile(t.spr);
   return &t;
+}
+
+// Um mosaico novo chegou ao cartão (ou mudou o estilo): esquece o que se guardou dele.
+static void forgetTile(int z, uint32_t x, uint32_t y) {
+  for (TileSlot& t : tileCache)
+    if (t.z == z && t.x == x && t.y == y) t.z = -1;
 }
 
 static void mercator(double lat, double lon, int z, double& px, double& py) {
@@ -1746,6 +1848,89 @@ static void drawFieldList(int count, int& sel, int& top, void (*get)(int, FieldV
   scrollEnd(sr);
 }
 
+// ── definições do mapa (as mesmas em todas as apps com mapa) ────────────────
+// Ficam no NVS comum (tilenet): a rede Wi-Fi e o estilo configuram-se numa app
+// e valem em todas. Cada app põe estas linhas na sua lista (antes de Sistema) e
+// passa-lhes os eventos quando a linha escolhida é uma delas.
+enum MapCfgRow : uint8_t { MAPCF_H, MAPCF_ONLINE, MAPCF_STYLE, MAPCF_SSID, MAPCF_PASS, MAPCF_STATE, MAPCF_ROWS };
+static void mapCfgGet(int r, FieldView& fv) {
+  const tilenet::Prefs& p = tilenet::prefs();
+  fv.type = FT_INFO;
+  auto lab = [&](const char* pt, const char* en) { snprintf(fv.label, sizeof(fv.label), "%s", L(pt, en)); };
+  switch (r) {
+    case MAPCF_H: fv.type = FT_HEADER; lab("Mapa (comum \xC3\xA0s apps)", "Map (shared by the apps)"); break;
+    case MAPCF_ONLINE:
+      fv.type = FT_BOOL;
+      lab("Mapa online (Wi-Fi)", "Online map (Wi-Fi)");
+      snprintf(fv.value, sizeof(fv.value), "%s", p.online ? L("sim", "on") : L("n\xC3\xA3o", "off"));
+      break;
+    case MAPCF_STYLE:
+      fv.type = FT_ENUM;
+      lab("Estilo do mapa", "Map style");
+      snprintf(fv.value, sizeof(fv.value), "%s", p.style == tilenet::STYLE_LIGHT ? L("claro", "light") : L("escuro", "dark"));
+      break;
+    case MAPCF_SSID:
+      fv.type = FT_TEXT;
+      lab("  Rede Wi-Fi", "  Wi-Fi network");
+      snprintf(fv.value, sizeof(fv.value), "%s", p.ssid[0] ? p.ssid : L("(vazio)", "(empty)"));
+      break;
+    case MAPCF_PASS: {
+      fv.type = FT_TEXT;
+      lab("  Palavra-passe", "  Password");
+      const size_t n = strlen(p.pass);
+      if (!n) snprintf(fv.value, sizeof(fv.value), "%s", L("(vazio)", "(empty)"));
+      else snprintf(fv.value, sizeof(fv.value), "%.*s\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2", n > 8 ? 2 : 0, p.pass);
+      break;
+    }
+    case MAPCF_STATE: {
+      lab("  Estado", "  Status");
+      if (p.online && !p.ssid[0]) snprintf(fv.value, sizeof(fv.value), "%s", L("falta a rede Wi-Fi", "Wi-Fi network missing"));
+      else if (tilenet::savedThisSession())
+        snprintf(fv.value, sizeof(fv.value), "%s \xC2\xB7 %u %s", tilenet::stateText(langEn), unsigned(tilenet::savedThisSession()),
+                 L("novos", "new"));
+      else snprintf(fv.value, sizeof(fv.value), "%s", tilenet::stateText(langEn));
+      break;
+    }
+  }
+}
+// true = tratado. Usa a edição de texto do kit (editing, editBuf).
+static bool mapCfgHandle(int r, const InputEvent& ev) {
+  tilenet::Prefs& p = tilenet::prefs();
+  if (editing) {
+    if (ev.kind == IN_KEY && ev.key == '\r') {
+      editing = false;
+      if (r == MAPCF_SSID) snprintf(p.ssid, sizeof(p.ssid), "%s", editBuf);
+      else if (r == MAPCF_PASS) snprintf(p.pass, sizeof(p.pass), "%s", editBuf);
+      tilenet::savePrefs();
+    } else if (ev.kind == IN_KEY && ev.key == 0x1B) editing = false;
+    else if (ev.kind == IN_KEY && ev.key == 0x08) backspaceUtf8(editBuf);
+    else if (ev.kind == IN_KEY) appendKey(editBuf, sizeof(editBuf), ev.key, r == MAPCF_SSID ? 32 : 64);
+    return true;
+  }
+  const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
+  const bool lr = ev.kind == IN_LEFT || ev.kind == IN_RIGHT;
+  switch (r) {
+    case MAPCF_ONLINE:
+      if (!click && !lr) return false;
+      p.online = !p.online;
+      tilenet::savePrefs();
+      if (p.online && !p.ssid[0]) toastSet(L("Escreva a rede Wi-Fi em baixo", "Enter the Wi-Fi network below"), 2500);
+      return true;
+    case MAPCF_STYLE:
+      if (!lr && !(click && touchAdjust)) return false;
+      p.style = p.style == tilenet::STYLE_LIGHT ? tilenet::STYLE_DARK : tilenet::STYLE_LIGHT;
+      tilenet::savePrefs();
+      return true;
+    case MAPCF_SSID:
+    case MAPCF_PASS:
+      if (!click) return false;
+      editing = true;
+      snprintf(editBuf, sizeof(editBuf), "%s", r == MAPCF_SSID ? p.ssid : "");  // a palavra-passe escreve-se de novo
+      return true;
+  }
+  return false;
+}
+
 // ── barra de topo ───────────────────────────────────────────────────────────
 struct TopBarInfo {
   const char* title = "";
@@ -1893,7 +2078,40 @@ struct MapSeg {
   double la1 = 0, lo1 = 0, la2 = 0, lo2 = 0;
   uint16_t color = C_FAINT;
   bool thick = false;
+  bool dashed = false;  // passa por cima de nós sem posição (não se sabe por onde vai)
+  char label[10] = "";  // p. ex. o SNR do salto, a meio da linha
+  int8_t side = 0;      // desvio (px) à direita do sentido: a ida e a volta lado a lado
 };
+
+// Rota de um traceroute (ou de um trace) no mapa, como no MeshDeckWeb: a ida
+// (verde vivo, grossa) e a volta (verde escuro, fina), salto a salto, com o SNR
+// de cada um. Os nós sem posição saltam-se e a linha até ao seguinte com
+// posição fica tracejada. pos(i) dá a posição do i-ésimo nó da cadeia.
+static constexpr uint16_t ROUTE_FWD = 0x3EAA;   // ≈ #39d353
+static constexpr uint16_t ROUTE_BACK = 0x1C47;  // ≈ #1f8a3a
+template <typename PosFn>
+static int routeSegs(MapSeg* out, int cap, int chainLen, PosFn pos, const float* snr, bool forward) {
+  int n = 0, prev = -1;
+  double pla = 0, plo = 0;
+  for (int i = 0; i < chainLen && n < cap; i++) {
+    double la, lo;
+    if (!pos(i, la, lo)) continue;
+    if (prev >= 0) {
+      MapSeg& g = out[n++];
+      g = MapSeg();
+      g.la1 = pla; g.lo1 = plo; g.la2 = la; g.lo2 = lo;
+      g.color = forward ? ROUTE_FWD : ROUTE_BACK;
+      g.thick = forward;
+      g.dashed = i - prev > 1;
+      g.side = 2;  // a volta vai no sentido contrário: fica do outro lado
+      if (snr && !g.dashed && !isnan(snr[i])) snprintf(g.label, sizeof(g.label), "%+.1f", snr[i]);
+    }
+    prev = i;
+    pla = la;
+    plo = lo;
+  }
+  return n;
+}
 struct MapScene {
   const MapPt* pts = nullptr;
   int n = 0;
@@ -1941,9 +2159,14 @@ static bool tileAt(int z, double lat, double lon) {
   mercator(lat, lon, z, px, py);
   const uint32_t x = uint32_t(px / 256), y = uint32_t(py / 256);
   if (known[z] && cx[z] == x && cy[z] == y) return known[z] > 0;
+  if (tilenet::active()) return true;  // o que faltar descarrega-se
   char p[48];
-  snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
+  snprintf(p, sizeof(p), MD_TILES_DIR "/%d/%u/%u.png", z, unsigned(x), unsigned(y));
   bool ok = storage::exists(p);
+  if (!ok) {
+    snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.jpg", z, unsigned(x), unsigned(y));
+    ok = storage::exists(p);
+  }
   if (!ok) {
     snprintf(p, sizeof(p), MD_MAPS_DIR "/%d/%u/%u.png", z, unsigned(x), unsigned(y));
     ok = storage::exists(p);
@@ -1957,8 +2180,9 @@ static bool tileAt(int z, double lat, double lon) {
 static int autoZoom(const MapScene& s, double clat, double clon) {
   const MapPt* f = s.focus >= 0 ? &s.pts[s.focus] : nullptr;
   int best = -1;
-  for (int z = 18; z >= 1; z--) {
-    if (!(mapZoomsMask & (1UL << z))) continue;
+  const uint32_t zooms = mapZooms();
+  for (int z = MAP_AUTO_MAX_Z; z >= 1; z--) {
+    if (!(zooms & (1UL << z))) continue;
     if (!tileAt(z, clat, clon)) continue;  // sem mosaico aqui: um zoom mais largo
     if (best < 0) best = z;
     double cx, cy;
@@ -1969,8 +2193,11 @@ static int autoZoom(const MapScene& s, double clat, double clon) {
       return fabs(x - cx) < W / 2 - 24 && fabs(y - cy) < (MAP_BOTTOM - MAP_TOP) / 2 - 30;
     };
     bool fits = true;
-    if (f) fits = inside(f->lat, f->lon) && (!s.haveMe || inside(s.myLat, s.myLon));
-    else {
+    if (f) {
+      fits = inside(f->lat, f->lon) && (!s.haveMe || inside(s.myLat, s.myLon));
+      for (int i = 0; i < s.ns && fits; i++)  // e a rota até lá (traceroute, caminho)
+        if (s.segs[i].thick) fits = inside(s.segs[i].la1, s.segs[i].lo1) && inside(s.segs[i].la2, s.segs[i].lo2);
+    } else {
       // sem nó escolhido: que caibam os nós a menos de 15 km
       for (int i = 0; i < s.n && fits; i++) {
         if (haversineKm(clat, clon, s.pts[i].lat, s.pts[i].lon) > 15) continue;
@@ -2016,13 +2243,52 @@ static void drawMapPins(const MapScene& s, const std::function<bool(double, doub
                         bool dots) {
   offscreen = 0;
   if (mapOverlay) mapOverlay(proj);
+  // desvio perpendicular à linha, à direita de quem vai: a ida e a volta (sentidos
+  // opostos) ficam uma de cada lado, cada uma com o seu SNR
+  auto shift = [](int& x1, int& y1, int& x2, int& y2, float px) {
+    const float dx = float(x2 - x1), dy = float(y2 - y1), len = sqrtf(dx * dx + dy * dy);
+    if (len < 1 || px == 0) return;
+    const int ox = int(lroundf(-dy / len * px)), oy = int(lroundf(dx / len * px));
+    x1 += ox; x2 += ox; y1 += oy; y2 += oy;
+  };
   for (int i = 0; i < s.ns; i++) {
     const MapSeg& g = s.segs[i];
     int x1, y1, x2, y2;
     proj(g.la1, g.lo1, x1, y1);
     proj(g.la2, g.lo2, x2, y2);
-    cv.drawLine(x1, y1, x2, y2, g.color);
-    if (g.thick) cv.drawLine(x1 + 1, y1, x2 + 1, y2, g.color);
+    shift(x1, y1, x2, y2, g.side);
+    if (g.dashed) {
+      const int steps = max(abs(x2 - x1), abs(y2 - y1)) / 4 + 1;
+      for (int k = 0; k < steps; k += 2) {
+        const float t0 = float(k) / steps, t1 = float(k + 1) / steps;
+        const int ax = x1 + int((x2 - x1) * t0), ay = y1 + int((y2 - y1) * t0);
+        const int bx = x1 + int((x2 - x1) * t1), by = y1 + int((y2 - y1) * t1);
+        cv.drawLine(ax, ay, bx, by, g.color);
+        if (g.thick) cv.drawLine(ax + 1, ay, bx + 1, by, g.color);
+      }
+    } else {
+      cv.drawLine(x1, y1, x2, y2, g.color);
+      if (g.thick) {
+        cv.drawLine(x1 + 1, y1, x2 + 1, y2, g.color);
+        cv.drawLine(x1, y1 + 1, x2, y2 + 1, g.color);
+      }
+    }
+  }
+  // SNR de cada salto, a meio da linha (a ida um pouco acima, a volta abaixo)
+  for (int i = 0; i < s.ns; i++) {
+    const MapSeg& g = s.segs[i];
+    if (!g.label[0]) continue;
+    int x1, y1, x2, y2;
+    proj(g.la1, g.lo1, x1, y1);
+    proj(g.la2, g.lo2, x2, y2);
+    if (abs(x2 - x1) + abs(y2 - y1) < 40) continue;  // curta demais: o rótulo tapava os nós
+    const int w = txtW(g.label, F_SMALL) + 6;
+    int ax = x1, ay = y1, bx = x2, by = y2;
+    shift(ax, ay, bx, by, g.side * 6.0f);  // do lado da sua linha
+    const int mx = (ax + bx) / 2, my = (ay + by) / 2;
+    cv.fillRoundRect(mx - w / 2, my - 7, w, 13, 4, C_BG);
+    cv.drawRoundRect(mx - w / 2, my - 7, w, 13, 4, g.color);
+    txt(mx, my, g.label, C_TEXT, F_SMALL, textdatum_t::middle_center);
   }
   // linha tracejada até ao nó escolhido
   if (s.focus >= 0 && s.haveMe) {
@@ -2123,12 +2389,23 @@ static void drawRadar(const MapScene& s, double clat, double clon, float kmPerPx
     snprintf(b, sizeof(b), "+%d %s", off, L("fora", "outside"));
     pill(W - 8 - txtW(b, F_SMALL) - 12, MAP_BOTTOM - 21, b, C_DIM, C_PANEL);
   }
-  pill(8, MAP_BOTTOM - 21, L("radar \xC2\xB7 sem mapa no SD", "radar \xC2\xB7 no SD map"), C_DIM, C_PANEL);
+  if (tilenet::active()) {
+    char b[48];
+    snprintf(b, sizeof(b), "radar \xC2\xB7 %s", tilenet::stateText(langEn));
+    pill(8, MAP_BOTTOM - 21, b, C_DIM, C_PANEL);
+  } else {
+    pill(8, MAP_BOTTOM - 21, L("radar \xC2\xB7 sem mapa no SD", "radar \xC2\xB7 no SD map"), C_DIM, C_PANEL);
+  }
 }
 
 // Desenha mosaicos (se houver) ou radar. false = ninguém tem posição.
 static bool drawMapScene(const MapScene& s, int& mapZoom, float kmPerPx) {
-  checkMapZooms();
+  {  // mosaicos que o mapa online acabou de descarregar: gravados, voltam a ler-se
+    int nz;
+    uint32_t nx, ny;
+    for (int k = 0; k < 2 && tilenet::poll(nz, nx, ny); k++) forgetTile(nz, nx, ny);
+  }
+  const uint32_t zooms = mapZooms();
   double clat, clon;
   mapLastZ = -1;
   if (mapFree) {
@@ -2142,9 +2419,9 @@ static bool drawMapScene(const MapScene& s, int& mapZoom, float kmPerPx) {
     return false;
   }
   int z = 0;
-  if (mapZoomsMask) {
-    z = mapZoom && (mapZoomsMask & (1UL << mapZoom)) ? mapZoom : autoZoom(s, clat, clon);
-    if (mapZoom && !(mapZoomsMask & (1UL << mapZoom))) mapZoom = 0;
+  if (zooms) {
+    z = mapZoom && (zooms & (1UL << mapZoom)) ? mapZoom : autoZoom(s, clat, clon);
+    if (mapZoom && !(zooms & (1UL << mapZoom))) mapZoom = 0;
   }
   bool drewTiles = false;
   if (z > 0) {
@@ -2186,9 +2463,14 @@ static bool drawMapScene(const MapScene& s, int& mapZoom, float kmPerPx) {
         snprintf(b, sizeof(b), "+%d %s", off, L("fora", "outside"));
         pill(W - 6 - txtW(b, F_SMALL) - 12, MAP_TOP + 25, b, C_DIM, C_PANEL);
       }
-      char zb[16];
+      char zb[48];
       snprintf(zb, sizeof(zb), "zoom %d%s", z, mapZoom ? "" : " auto");
-      pill(6, MAP_BOTTOM - 20, zb, C_DIM, C_PANEL);
+      const tilenet::State ns = tilenet::state();
+      if (ns != tilenet::ST_OFF && ns != tilenet::ST_IDLE) {  // a descarregar, sem Wi-Fi…
+        const size_t l = strlen(zb);
+        snprintf(zb + l, sizeof(zb) - l, " \xC2\xB7 %s", tilenet::stateText(langEn));
+      }
+      pill(6, MAP_BOTTOM - 20, zb, ns == tilenet::ST_NO_WIFI || ns == tilenet::ST_ERROR ? C_ORANGE : C_DIM, C_PANEL);
       txt(W - 4, MAP_BOTTOM - 2, "\xC2\xA9 OpenStreetMap", C_FAINT, F_SMALL, textdatum_t::bottom_right);
     }
     cv.clearClipRect();
@@ -2246,14 +2528,14 @@ static void mapPanBy(int dx, int dy, int& mapZoom, float& kmPerPx) {
 
 // ↑↓ zoom (mosaicos: zooms que existem no cartão; radar: escala), '0' automático.
 static bool handleMapZoom(const MapScene& s, const InputEvent& ev, int& mapZoom, float& kmPerPx) {
-  checkMapZooms();
-  if (mapZoomsMask && (ev.kind == IN_UP || ev.kind == IN_DOWN)) {
+  const uint32_t zooms = mapZooms();
+  if (zooms && (ev.kind == IN_UP || ev.kind == IN_DOWN)) {
     double clat, clon;
     int z = mapZoom;
     if (!z && mapCenter(s, clat, clon)) z = autoZoom(s, clat, clon);
     const int d = ev.kind == IN_UP ? 1 : -1;
     for (int k = z + d; k >= 1 && k <= 18; k += d)
-      if (mapZoomsMask & (1UL << k)) { mapZoom = k; break; }
+      if (zooms & (1UL << k)) { mapZoom = k; break; }
     return true;
   }
   const int radiusPx = (BOTTOM - TOP) / 2 - 8;

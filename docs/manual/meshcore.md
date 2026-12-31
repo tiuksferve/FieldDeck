@@ -52,13 +52,13 @@ forma, por isso a interface também:
 | **Contactos** | pessoas, repetidores, rooms e sensores ouvidos, em cartões de dois por linha: tipo, saltos, sinal (ouvidos diretamente) ou distância, e há quanto tempo foram ouvidos |
 | **Mensagens** | canais, conversas diretas e rooms. Num canal, ↑↓ escolhe uma mensagem e `OK` responde (sai como `@[Nome] texto`, como na app MeshCore; as respostas mostram a mensagem citada). `Del` duas vezes apaga a conversa (num canal, só as mensagens) |
 | **Canais** | os canais de grupo ouvidos no ar, mesmo os que ainda não tem, e a procura por `#nome` |
-| **Mapa** | os contactos com posição (os descobertos, ainda por adicionar, a cinzento) e o caminho até ao contacto escolhido, pelos repetidores: grosso pela rota direta, fino pelo caminho do último advert. Sem fix de GPS, a sua posição é a última conhecida |
+| **Mapa** | os contactos com posição (os descobertos, ainda por adicionar, a cinzento) e o caminho até ao contacto escolhido, repetidor a repetidor: verde vivo e grosso pela rota direta, verde escuro e fino pelo caminho do último advert, tracejado onde falta a posição de um repetidor. Online pelo Wi-Fi e guardado no cartão (*Configuração › Mapa*). Sem fix de GPS, a sua posição é a última conhecida |
 | **Navegação** | bússola, distância e rumo até um contacto (o cimo segue o rumo do GPS ou fica no norte, à escolha em *Configuração › Sistema*) |
 | **Repetidores** | entrar num repetidor, ver o estado dele e abrir as rooms |
 | **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação, repetidores do último salto e receção do rádio (erros de CRC e atrasos a ler pacotes) |
 | **Sniffer** | todos os pacotes ouvidos, com os tipos MeshCore |
 | **Espectro** | a banda dos 868 MHz, com o ruído e a ocupação do canal da rede (abaixo) |
-| **Configuração** | nome, chave pública, adverts, rádio, canais, posição, som, Bluetooth, sistema |
+| **Configuração** | nome, chave pública, adverts, rádio, canais, posição, som, Bluetooth, mapa online (Wi-Fi e estilo, comuns às apps), sistema |
 
 ## Espectro
 

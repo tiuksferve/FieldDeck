@@ -109,6 +109,8 @@ static void drawTopBar() {
 
 // ── Mapa ────────────────────────────────────────────────────────────────────
 static MapPt mapPts[2];
+static constexpr int MAP_SEGS = 48;
+static MapSeg mapSegs[MAP_SEGS];
 
 static MapScene buildScene() {
   MapScene s;
@@ -138,6 +140,29 @@ static MapScene buildScene() {
   }
   s.pts = mapPts;
   s.n = n;
+  // A rota da última sonda com resposta de cada rede, como no M-Powered: a ida
+  // e a volta salto a salto, com o SNR; os nós sem posição ficam tracejados.
+  int ns = 0;
+  const uint8_t filt = mapcfg::get().filter;
+  for (uint8_t net = 0; net < cov::NET_COUNT; net++) {
+    if ((filt == mapcfg::F_MT && net != cov::NET_MT) || (filt == mapcfg::F_MC && net != cov::NET_MC)) continue;
+    for (int back = 1; back >= 0; back--) {  // a volta primeiro: a ida fica por cima
+      cov::RouteHop hop[24];
+      const int hn = D.eng->port(net).lastRoute(back, hop, 24);
+      if (hn < 2) continue;
+      float snr[24];
+      for (int i = 0; i < hn; i++) snr[i] = hop[i].hasSnr ? hop[i].snr : NAN;
+      auto pos = [&](int i, double& la, double& lo) {
+        if (hop[i].me) { la = g.lat; lo = g.lon; return g.fix; }
+        la = hop[i].lat;
+        lo = hop[i].lon;
+        return hop[i].hasPos;
+      };
+      ns += routeSegs(mapSegs + ns, MAP_SEGS - ns, hn, pos, snr, !back);
+    }
+  }
+  s.segs = mapSegs;
+  s.ns = ns;
   return s;
 }
 
@@ -169,10 +194,10 @@ static void overlay(const MapProj& proj) {
 
 // Zoom automático: que caibam as amostras dos últimos 5 km à volta do centro.
 static int fitZoom(double clat, double clon) {
-  checkMapZooms();
+  const uint32_t zooms = mapZooms();
   int best = 0;
-  for (int z = 17; z >= 1; z--) {
-    if (!(mapZoomsMask & (1UL << z))) continue;
+  for (int z = MAP_AUTO_MAX_Z; z >= 1; z--) {
+    if (!(zooms & (1UL << z))) continue;
     if (!best) best = z;
     double cx, cy;
     mercator(clat, clon, z, cx, cy);
@@ -498,6 +523,7 @@ enum CfgField {
   CF_H_NET, CF_MODE, CF_ALT, CF_MT_INFO, CF_MC_INFO,
   CF_H_PROBE, CF_PROBES, CF_T_MT, CF_T_MC, CF_EVERY_M, CF_EVERY_S, CF_PROBE_NOW, CF_SND, CF_VOL,
   CF_H_SAMPLES, CF_HEARD, CF_PROBES_ONLY, CF_SAVE_SD, CF_COUNT_INFO, CF_EXPORT, CF_CLEAR,
+  CF_MAP, CF_MAP_LAST = CF_MAP + MAPCF_ROWS - 1,
   CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -535,6 +561,7 @@ static void cfgGet(int i, FieldView& fv) {
   auto num = [&](long v, const char* suffix = "") { fv.type = FT_NUM; snprintf(fv.value, sizeof(fv.value), "%ld%s", v, suffix); };
   if (i == CF_H_ABOUT) { fv.type = FT_HEADER; lab("Aviso", "Notice"); return; }
   if (i >= CF_NOTE_FIRST && i <= CF_NOTE_LAST) { noteGet(i - CF_NOTE_FIRST, fv); return; }
+  if (i >= CF_MAP && i <= CF_MAP_LAST) { mapCfgGet(i - CF_MAP, fv); return; }
   switch (i) {
     case CF_H_NET: fv.type = FT_HEADER; lab("Redes (um r\xC3\xA1" "dio: uma de cada vez)", "Networks (one radio: one at a time)"); break;
     case CF_MODE: lab("Rede", "Network"); snprintf(fv.value, sizeof(fv.value), "%s", modeName(s.mode)); break;
@@ -583,6 +610,12 @@ static void clampAdd(T& v, int delta, int lo, int hi) {
 static void handleConfig(const InputEvent& ev) {
   mapcfg::Config& c = mapcfg::get();
   cov::Settings& s = D.eng->settings;
+  const bool mapRow = cfgSel >= CF_MAP && cfgSel <= CF_MAP_LAST;
+  if (editing) {  // só as linhas do mapa têm texto
+    if (mapRow) mapCfgHandle(cfgSel - CF_MAP, ev);
+    else editing = false;
+    return;
+  }
   { FieldView af; cfgGet(cfgSel, af); if (adjustFilter(ev, af.type)) return; }
   FieldView fv;
   auto step = [&](int dir) {
@@ -592,6 +625,7 @@ static void handleConfig(const InputEvent& ev) {
   };
   if (ev.kind == IN_UP) { step(-1); confirmClear = false; return; }
   if (ev.kind == IN_DOWN) { step(1); confirmClear = false; return; }
+  if (mapRow) { mapCfgHandle(cfgSel - CF_MAP, ev); return; }
   const bool click = ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   const int delta = ev.kind == IN_RIGHT ? 1 : ev.kind == IN_LEFT ? -1 : (click ? 1 : 0);
   if (!delta && !click) return;
@@ -665,7 +699,8 @@ static void handleConfig(const InputEvent& ev) {
 
 static void drawConfig() {
   drawFieldList(CF_COUNT, cfgSel, cfgTop, cfgGet, BOTTOM);
-  drawHint(adjusting ? L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|confirmar", "\xE2\x86\x90\xE2\x86\x92|change;OK|done")
+  drawHint(editing ? L("Enter|confirmar;Del|apagar;Esc|cancelar", "Enter|confirm;Del|delete;Esc|cancel")
+           : adjusting ? L("\xE2\x86\x90\xE2\x86\x92|mudar;OK|confirmar", "\xE2\x86\x90\xE2\x86\x92|change;OK|done")
                      : L("OK|mudar/executar;fica guardado logo", "OK|change/run;saved at once"));
 }
 
@@ -681,7 +716,7 @@ static void setTab(int t) {
   adjusting = false;
   dirty = true;
 }
-static void goBack() { adjusting = false; dirty = true; }
+static void goBack() { adjusting = false; editing = false; dirty = true; }
 
 void handle(const InputEvent& ev) {
   if (ev.kind == IN_NONE) return;
@@ -703,6 +738,7 @@ void handle(const InputEvent& ev) {
   }
   dirty = true;
   tabGrid = false;
+  if (tab == T_CONFIG && editing) { handleConfig(ev); return; }  // a escrever: as letras são texto
   if (helpOpen) { helpOpen = false; return; }  // a ajuda de teclas fecha com qualquer tecla
   if (ev.kind == IN_KEY && ev.key == '?') { helpOpen = true; return; }
   if (scrollWake(ev)) return;  // lista rolada com o dedo: primeiro volta a escolha

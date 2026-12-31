@@ -33,9 +33,9 @@ aparecer em **Nós**.
 |---|---|
 | **Nós** | todos os nós ouvidos, em cartões de dois por linha: nome, sinal (SNR), saltos, bateria e há quanto tempo foram ouvidos (a distância e o modelo estão no detalhe) |
 | **Mensagens** | os canais (0 a 7) e as conversas diretas |
-| **Mapa** | os nós no mapa (ou num radar), com as rotas do traceroute e as ligações entre vizinhos |
+| **Mapa** | os nós no mapa (online pelo Wi-Fi e guardado no cartão, ou num radar), com a rota do último traceroute e as ligações entre vizinhos |
 | **Navegação** | bússola, distância e rumo até um nó escolhido, e o estado do GPS |
-| **Traceroute** | o caminho até um nó, ida e volta, com o sinal em cada salto |
+| **Traceroute** | o caminho até um nó, ida e volta, com o sinal em cada salto. `M` mostra-o no mapa |
 | **Métricas** | oito páginas: ocupação do canal, tempo de emissão (limite de 10 %), qualidade do sinal, tráfego, fiabilidade, alcance e bateria |
 | **Automações** | um "bot" que responde a comandos enviados por outros nós |
 | **Sniffer** | todos os pacotes ouvidos, mesmo os que não consegue decifrar |
@@ -173,6 +173,17 @@ histórico e o canal fica. Para apagar todas as diretas de uma vez, use
 | `m` | mostrá-lo no mapa |
 | `p` / `i` | pedir a posição / pedir as informações do nó |
 | `k` (duas vezes) | repor a chave PKI guardada desse nó |
+
+**Ver a rota de um traceroute no mapa:** escolha o nó, carregue em `t` e
+espere a resposta no separador *Traceroute*. Depois carregue em `M`. O mapa
+mostra a ida (verde vivo, grossa) e a volta (verde escuro, fina), lado a lado,
+com o SNR de cada salto. Um repetidor sem posição conhecida salta-se, e a
+linha até ao seguinte fica tracejada. É como no MeshDeckWeb.
+
+**Mapa online:** em *Configuração › Mapa*, ligue *Mapa online (Wi-Fi)* e
+escreva a rede Wi-Fi. O que vir no mapa fica guardado no cartão para usar sem
+rede, e serve também nas outras apps. O *Estilo do mapa* (escuro ou claro) não
+depende do tema da app. Veja *Mapas* no manual geral.
 
 **Ir ter com alguém:** escolha o nó e carregue em `n`. A *Navegação* mostra a
 distância e uma seta. Em movimento, o cimo da bússola é a direção em que

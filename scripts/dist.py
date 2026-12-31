@@ -1,14 +1,21 @@
 # Depois de compilar, copia os binários para dist/:
 #  <nome>.bin       → para o Launcher (cartão SD) ou OTA
 #  <nome>-full.bin  → imagem completa para gravar em 0x0 (esptool/web flasher)
-# <nome> vem de custom_dist_name (FieldDeck-TDeck, FieldDeck-MeshCore-TDeck).
-# Se existir dist/beta/, a versão para o Launcher do M-Powered e do MeshCore
+# <nome> vem de custom_dist_name (FieldDeck-TDeck, FieldDeck-MeshCore-TDeck, …).
+# Se existir dist/beta/, a versão para o Launcher de cada app da beta
 # também vai para lá (com o nome da beta), para a pasta nunca ficar atrasada.
+# A Voz de diagnóstico (grava o microfone em bruto) não entra na beta.
 import os
 import shutil
 
-# custom_dist_name → nome do .bin na pasta beta (só estas duas apps)
-BETA_NAMES = {"FieldDeck-TDeck": "FieldDeck-MPowered-TDeck", "FieldDeck-MeshCore-TDeck": "FieldDeck-MeshCore-TDeck"}
+# custom_dist_name → nome do .bin na pasta beta
+BETA_NAMES = {
+    "FieldDeck-TDeck": "FieldDeck-MPowered-TDeck",
+    "FieldDeck-MeshCore-TDeck": "FieldDeck-MeshCore-TDeck",
+    "FieldDeck-Cobertura-TDeck": "FieldDeck-Cobertura-TDeck",
+    "FieldDeck-Radio-TDeck": "FieldDeck-Radio-TDeck",
+    "FieldDeck-Voz-TDeck": "FieldDeck-Voz-TDeck",
+}
 
 Import("env")  # noqa: F821
 

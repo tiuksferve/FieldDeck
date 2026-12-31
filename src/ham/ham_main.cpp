@@ -30,6 +30,7 @@
 #include "ham/solar.h"
 #include "ham/ui_ham.h"
 #include "hw/clock.h"
+#include "hw/tilenet.h"
 #include "hw/gps.h"
 #include "hw/input.h"
 #include "hw/net.h"
@@ -611,6 +612,21 @@ void setup() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
   const bool hadCfg = hamcfg::load();
+  // A rede Wi-Fi é a mesma em todas as apps (NVS comum, ver tilenet): a comum
+  // ganha; uma rede só do Rádio (versões antigas) passa a ser a comum.
+  tilenet::loadPrefs();
+  {
+    hamcfg::Config& hc = hamcfg::get();
+    tilenet::Prefs& tp = tilenet::prefs();
+    if (tp.ssid[0]) {
+      snprintf(hc.ssid, sizeof(hc.ssid), "%s", tp.ssid);
+      snprintf(hc.pass, sizeof(hc.pass), "%s", tp.pass);
+    } else if (hc.ssid[0]) {
+      snprintf(tp.ssid, sizeof(tp.ssid), "%s", hc.ssid);
+      snprintf(tp.pass, sizeof(tp.pass), "%s", hc.pass);
+      tilenet::savePrefs();
+    }
+  }
   g_log = new hamlog::Log(psramAlloc<hamlog::Qso>(LOG_CAP), LOG_CAP);
   sat::Entry* se = psramAlloc<sat::Entry>(SAT_CAP);
   for (int i = 0; i < SAT_CAP; i++) new (&se[i]) sat::Entry();
