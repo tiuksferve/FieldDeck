@@ -1264,6 +1264,94 @@ static void testInterleaveAndAcks() {
   free(pc);
 }
 
+// ── favoritas: no cartão e de volta; não saem da lista ──────────────────────
+static void testFavourites() {
+  uint8_t* pa = pool();
+  Store sa;
+  sa.begin(pa);
+  Engine A;
+  Hooks h;
+  h.nowMs = nowMs;
+  h.epoch = epochNow;
+  h.send = [](const uint8_t*, size_t) { return true; };
+  A.begin(h, &sa, 0x31313131, 21u << 16);
+  Settings s = baseSettings("CT7BRA", "senha-das-favoritas");
+  s.live = false;
+  s.dutyPct = 100;
+  A.configure(s);
+  // uma fala "recebida" à mão, com tudo preenchido e uma trama perdida
+  Message* m = sa.create(MODE_1200);
+  m->sender = 0x42424242;
+  m->stream = 77;
+  snprintf(m->name, sizeof(m->name), "Ana \xF0\x9F\x8F\x95");
+  m->enc = m->rec = m->done = m->closed = m->heard = true;
+  m->epoch = epochNow() - 120;
+  m->frames = 50;
+  m->got = 49;
+  m->packets = 3;
+  m->rssi = -101;
+  m->snr = -4.5f;
+  m->hasPos = true;
+  m->pos.latE7 = 386180000;
+  m->pos.lonE7 = -91650000;
+  m->pos.altM = 41;
+  m->pos.ageS = 4;
+  m->nHeard = 1;
+  m->heardBy[0].id = 9;
+  snprintf(m->heardBy[0].name, sizeof(m->heardBy[0].name), "Rui");
+  m->heardBy[0].snr = 6;
+  for (int i = 0; i < 50; i++) {
+    for (int b = 0; b < 6; b++) m->data[i * 6 + b] = uint8_t(i * 7 + b);
+    if (i != 13) m->have[i >> 3] |= uint8_t(1 << (i & 7));
+  }
+  std::vector<uint8_t> buf(FAV_MAX_BYTES);
+  const size_t n = saveFav(*m, buf.data(), buf.size());
+  uint32_t ep = 0;
+  CHECK(n > 300 && n < 600 && favEpoch(buf.data(), n, ep) && ep == m->epoch);
+  CHECK(!saveFav(*m, buf.data(), n - 1));  // não cabe: nada
+  // noutro arranque: volta igual
+  uint8_t* pb = pool();
+  Store sb;
+  sb.begin(pb);
+  Engine B;
+  B.begin(h, &sb, 0x31313131, 22u << 16);
+  B.configure(s);
+  Message* r = B.loadFav(buf.data(), n, 5);
+  CHECK(r && r->fav && r->favSlot == 5 && r->done && sb.count() == 1);
+  CHECK(r->sender == m->sender && r->stream == 77 && !strcmp(r->name, m->name) && r->epoch == m->epoch);
+  CHECK(r->frames == 50 && r->got == 49 && r->rssi == -101 && r->snr == -4.5f && r->rec && r->enc && !r->mine);
+  CHECK(r->hasPos && r->pos.latE7 == 386180000 && r->pos.altM == 41 && r->pos.ageS == 4);
+  CHECK(r->nHeard == 1 && !strcmp(r->heardBy[0].name, "Rui") && r->heardBy[0].snr == 6);
+  CHECK(!memcmp(r->data, m->data, 300) && !r->has(13) && r->has(12) && r->has(49));
+  CHECK(r->sf == 0 && int32_t(g_now - r->startMs) >= 119000);  // a idade vem da hora
+  // estragado ou de outro formato: não entra
+  CHECK(!B.loadFav(buf.data(), n - 1, 6) && sb.count() == 1);
+  buf[0] = 'X';
+  CHECK(!B.loadFav(buf.data(), n, 6) && sb.count() == 1);
+  // a lista cheia: as favoritas ficam, sai a mais antiga das outras
+  sa.begin(pa);
+  for (int i = 0; i < MAX_MSGS; i++) {
+    Message* x = sa.create(MODE_1200);
+    x->done = true;
+    x->stream = uint32_t(i);
+    x->fav = i < 3;  // as 3 mais antigas são favoritas
+  }
+  CHECK(sa.favCount() == 3);
+  for (int i = 0; i < 10; i++) {
+    Message* x = sa.create(MODE_1200);
+    x->done = true;
+    x->stream = uint32_t(1000 + i);
+  }
+  int favs = 0, oldestOther = 1000;
+  for (int i = 0; i < sa.count(); i++) {
+    favs += sa.at(i)->fav;
+    if (!sa.at(i)->fav && sa.at(i)->stream < 1000 && int(sa.at(i)->stream) < oldestOther) oldestOther = int(sa.at(i)->stream);
+  }
+  CHECK(sa.count() == MAX_MSGS && favs == 3 && oldestOther == 13);  // saíram as 3..12
+  free(pa);
+  free(pb);
+}
+
 int main() {
   testMic();
   testStreams();
@@ -1279,6 +1367,7 @@ int main() {
   testEngine();
   testPosition();
   testInterleaveAndAcks();
+  testFavourites();
   testC2File();
   printf("voice_tests: %d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

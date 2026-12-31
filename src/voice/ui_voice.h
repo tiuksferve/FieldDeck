@@ -28,6 +28,12 @@ struct VoiceDeps {
   int (*savedCount)();   // falas guardadas no cartão
   bool (*touchEnabled)();
   void (*setTouch)(bool on);
+  // Favorita: 1 = guardada no cartão, 2 = só em memória (sem cartão), 0 = já há
+  // MAX_FAVS, -1 = não dá (a fala ainda não acabou). Tirar devolve 1.
+  int (*setFav)(uint32_t id, bool on);
+  bool (*exportWav)(uint32_t id);  // começa a exportar para o cartão (false = não deu)
+  int (*exportPct)();              // -1 = nada a exportar; 0 … 100
+  int (*clearMsgs)();              // apaga as falas que não são favoritas; devolve quantas
 };
 
 void begin(const VoiceDeps& deps);

@@ -36,9 +36,9 @@ Message* Store::create(uint8_t mode, uint32_t keepId) {
     for (int k = n_; k > 0; k--) order_[k] = order_[k - 1];
     n_++;
   } else {
-    // cheia: sai a mais antiga (que não seja a que está a tocar)
+    // cheia: sai a mais antiga que não seja favorita nem a que está a tocar
     int k = n_ - 1;
-    if (msg_[order_[k]].id == keepId && k > 0) k--;
+    while (k > 0 && (msg_[order_[k]].fav || msg_[order_[k]].id == keepId)) k--;
     slot = order_[k];
     for (; k > 0; k--) order_[k] = order_[k - 1];
   }
@@ -83,6 +83,12 @@ Message* Store::findMine(uint32_t stream) {
     if (m.mine && m.stream == stream) return &m;
   }
   return nullptr;
+}
+
+int Store::favCount() const {
+  int n = 0;
+  for (int i = 0; i < n_; i++) n += msg_[order_[i]].fav;
+  return n;
 }
 
 void Store::remove(uint32_t id) {
@@ -755,6 +761,163 @@ Pull Engine::pull(uint8_t* frame) {
     return PULL_GAP;
   }
   return PULL_WAIT;
+}
+
+// ── favoritas no cartão ─────────────────────────────────────────────────────
+namespace {
+const uint8_t FAV_MAGIC[4] = {'V', 'F', 'V', '1'};
+struct Wr {
+  uint8_t* p;
+  size_t n = 0, cap;
+  bool ok = true;
+  void put(const void* d, size_t len) {
+    if (n + len > cap) { ok = false; return; }
+    memcpy(p + n, d, len);
+    n += len;
+  }
+  template <class T> void v(T x) { put(&x, sizeof(x)); }
+  void str(const char* s) {
+    const uint8_t l = uint8_t(strlen(s));
+    v(l);
+    put(s, l);
+  }
+};
+struct Rd {
+  const uint8_t* p;
+  size_t n, at = 0;
+  bool ok = true;
+  void get(void* d, size_t len) {
+    if (at + len > n) { ok = false; memset(d, 0, len); return; }
+    memcpy(d, p + at, len);
+    at += len;
+  }
+  template <class T> T v() {
+    T x;
+    get(&x, sizeof(x));
+    return x;
+  }
+  void str(char* out, size_t cap) {
+    const uint8_t l = v<uint8_t>();
+    if (l >= cap) { ok = false; out[0] = 0; return; }
+    get(out, l);
+    out[l] = 0;
+  }
+};
+enum : uint8_t { FF_MINE = 1, FF_ENC = 2, FF_REC = 4, FF_POS = 8, FF_HEARD = 16 };
+}  // namespace
+
+size_t saveFav(const Message& m, uint8_t* out, size_t cap) {
+  const Codec* c = codecById(m.mode);
+  if (!c) return 0;
+  Wr w{out, 0, cap};
+  w.put(FAV_MAGIC, 4);
+  w.v(m.mode);
+  w.v(uint8_t((m.mine ? FF_MINE : 0) | (m.enc ? FF_ENC : 0) | (m.rec ? FF_REC : 0) | (m.hasPos ? FF_POS : 0) | (m.heard ? FF_HEARD : 0)));
+  w.v(m.sender);
+  w.v(m.stream);
+  w.v(m.epoch);
+  w.v(m.frames);
+  w.v(m.got);
+  w.v(m.packets);
+  w.v(m.rssi);
+  w.v(m.snr);
+  w.v(m.airMs);
+  w.v(m.stride);
+  w.str(m.name);
+  w.str(m.call);
+  if (m.hasPos) {
+    w.v(m.pos.latE7);
+    w.v(m.pos.lonE7);
+    w.v(m.pos.altM);
+    w.v(m.pos.ageS);
+  }
+  w.v(m.nHeard);
+  for (int i = 0; i < m.nHeard; i++) {
+    w.v(m.heardBy[i].id);
+    w.str(m.heardBy[i].name);
+    w.v(m.heardBy[i].snr);
+    w.v(m.heardBy[i].miss);
+  }
+  w.v(m.resent);
+  w.put(m.data, size_t(m.frames) * c->bytes());
+  w.put(m.have, (size_t(m.frames) + 7) / 8);
+  return w.ok ? w.n : 0;
+}
+
+bool favEpoch(const uint8_t* in, size_t n, uint32_t& epoch) {
+  if (n < 18 || memcmp(in, FAV_MAGIC, 4)) return false;
+  memcpy(&epoch, in + 4 + 1 + 1 + 4 + 4, 4);
+  return true;
+}
+
+Message* Engine::loadFav(const uint8_t* in, size_t n, int8_t slot) {
+  if (n < 4 || memcmp(in, FAV_MAGIC, 4)) return nullptr;
+  Rd r{in, n, 4};
+  const uint8_t mode = r.v<uint8_t>(), fl = r.v<uint8_t>();
+  const Codec* c = codecById(mode);
+  if (!c || !r.ok) return nullptr;
+  Message tmp;
+  tmp.mine = fl & FF_MINE;
+  tmp.enc = fl & FF_ENC;
+  tmp.rec = fl & FF_REC;
+  tmp.hasPos = fl & FF_POS;
+  tmp.heard = fl & FF_HEARD;
+  tmp.sender = r.v<uint32_t>();
+  tmp.stream = r.v<uint32_t>();
+  tmp.epoch = r.v<uint32_t>();
+  tmp.frames = r.v<uint16_t>();
+  tmp.got = r.v<uint16_t>();
+  tmp.packets = r.v<uint16_t>();
+  tmp.rssi = r.v<int16_t>();
+  tmp.snr = r.v<float>();
+  tmp.airMs = r.v<uint32_t>();
+  tmp.stride = r.v<uint8_t>();
+  r.str(tmp.name, sizeof(tmp.name));
+  r.str(tmp.call, sizeof(tmp.call));
+  if (tmp.hasPos) {
+    tmp.pos.latE7 = r.v<int32_t>();
+    tmp.pos.lonE7 = r.v<int32_t>();
+    tmp.pos.altM = r.v<int16_t>();
+    tmp.pos.ageS = r.v<uint8_t>();
+  }
+  tmp.nHeard = r.v<uint8_t>();
+  if (tmp.nHeard > MAX_HEARD) return nullptr;
+  for (int i = 0; i < tmp.nHeard; i++) {
+    tmp.heardBy[i].id = r.v<uint32_t>();
+    r.str(tmp.heardBy[i].name, sizeof(tmp.heardBy[i].name));
+    tmp.heardBy[i].snr = r.v<int8_t>();
+    tmp.heardBy[i].miss = r.v<uint8_t>();
+  }
+  tmp.resent = r.v<uint8_t>();
+  const size_t fb = size_t(tmp.frames) * c->bytes(), hb = (size_t(tmp.frames) + 7) / 8;
+  if (!r.ok || r.at + fb + hb != n) return nullptr;
+  Message* m = store_->create(mode);
+  if (!m || tmp.frames > m->cap) {
+    if (m) store_->remove(m->id);
+    return nullptr;
+  }
+  uint8_t* data = m->data;
+  uint8_t* have = m->have;
+  const uint32_t id = m->id;
+  const uint16_t cap = m->cap;
+  *m = tmp;
+  m->id = id;
+  m->cap = cap;
+  m->data = data;
+  m->have = have;
+  memcpy(m->data, in + r.at, fb);
+  memcpy(m->have, in + r.at + fb, hb);
+  m->done = m->closed = true;
+  m->fav = true;
+  m->favSlot = slot;
+  m->sf = 0;  // não entra nas contas do SF sugerido (não se sabe em que SF foi)
+  // a idade: pela hora, se houver; senão parece de agora
+  const uint32_t ep = h_.epoch ? h_.epoch() : 0;
+  const uint32_t ageMs = ep && m->epoch && ep > m->epoch ? (ep - m->epoch) * 1000u : 0;
+  m->startMs = m->lastMs = now() - ageMs;
+  m->posMs = m->startMs - uint32_t(m->pos.ageS) * 1000u;
+  store_->touch();
+  return m;
 }
 
 }  // namespace voice

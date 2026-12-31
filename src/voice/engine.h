@@ -68,6 +68,8 @@ struct Message {
   Heard heardBy[MAX_HEARD];    // as nossas: quem a ouviu
   uint8_t nHeard = 0;
   uint8_t resent = 0;          // as nossas: pacotes reenviados
+  bool fav = false;            // favorita: não sai da lista e fica no cartão
+  int8_t favSlot = -1;         // o ficheiro fav-NN no cartão (-1 = nenhum)
   uint8_t* data = nullptr;     // tramas no formato do codec2 (bytes() cada)
   uint8_t* have = nullptr;     // um bit por trama
   uint16_t cap = 0;            // tramas que cabem
@@ -76,10 +78,14 @@ struct Message {
   float lossPct() const { return frames ? 100.0f * (frames - got) / frames : 0; }
 };
 
+// Favoritas: até MAX_FAVS (sobram sempre lugares para as falas novas).
+constexpr int MAX_FAVS = MAX_MSGS - 4;
+
 class Store {
  public:
   void begin(uint8_t* pool);  // POOL_BYTES
-  Message* create(uint8_t mode, uint32_t keepId = 0);  // a mais antiga sai (menos keepId)
+  Message* create(uint8_t mode, uint32_t keepId = 0);  // a mais antiga sai (menos keepId e as favoritas)
+  int favCount() const;
   int count() const { return n_; }
   Message* at(int i);  // 0 = a mais recente
   const Message* at(int i) const;
@@ -244,6 +250,16 @@ class Engine {
   void finish(Message& m);
   uint32_t stallMs(const Message& m) const;
   bool channelBusy() const;
+
+ public:
+  // Uma favorita lida do cartão (saveFav) volta para a lista, com a hora e a posição
+  // que tinha. Chama-se no arranque, da mais antiga para a mais recente.
+  Message* loadFav(const uint8_t* in, size_t n, int8_t slot);
 };
+
+// Favorita no cartão: os dados da fala e as tramas, num ficheiro (formato VFV1).
+constexpr size_t FAV_MAX_BYTES = 512 + SLOT_BYTES + SLOT_MAP;
+size_t saveFav(const Message& m, uint8_t* out, size_t cap);
+bool favEpoch(const uint8_t* in, size_t n, uint32_t& epoch);  // para as pôr por ordem
 
 }  // namespace voice

@@ -638,6 +638,12 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   liberta a seguir; o *Falar* diz quanto ainda dá para falar, a contagem perto
   do limite e quando volta a dar para 30 s; cada fala sua mostra que parte do
   limite gastou.
+- **Falas guardadas:** a lista tem as últimas 24 (na PSRAM). As **favoritas**
+  (`F` ou toque longo, até 20) não saem da lista e ficam no cartão em
+  `fav-NN.vfav` (formato VFV1: os dados da fala, as tramas e o mapa das que
+  chegaram), de onde voltam no arranque. `W` exporta em WAV de 8 kHz: o Codec2
+  descodifica numa tarefa à parte para a PSRAM e o ciclo principal escreve o
+  ficheiro aos bocados de 32 KB (o cartão só é usado de um lado).
 - **SF sugerido** (`voice::suggestSf`): o pior SNR da última meia hora no SF
   atual (falas ouvidas e confirmações das nossas, pelo menos 2) contra o mínimo
   que cada SF descodifica (−7,5 dB no SF7, −2,5 dB por SF). Com 8 dB de folga

@@ -437,6 +437,44 @@ bool holdToTalk() { return tab == T_TALK && screenOn && !locked; }
 static int msgSel = 0, msgTop = 0;
 static uint32_t delArm = 0, delArmMs = 0;
 
+// estrela de cinco pontas (favorita)
+static void star(int cx, int cy, int r, uint16_t c) {
+  int px[10], py[10];
+  for (int k = 0; k < 10; k++) {
+    const float a = float(M_PI) * (k / 5.0f) - float(M_PI) / 2, rr = k % 2 ? r * 0.45f : float(r);
+    px[k] = cx + int(lroundf(cosf(a) * rr));
+    py[k] = cy + int(lroundf(sinf(a) * rr));
+  }
+  for (int k = 0; k < 10; k++) cv.fillTriangle(cx, cy, px[k], py[k], px[(k + 1) % 10], py[(k + 1) % 10], c);
+}
+
+static void toggleFav(const voice::Message& m) {
+  if (!D.setFav) return;
+  if (m.fav) {
+    D.setFav(m.id, false);
+    toast(L("Deixou de ser favorita", "No longer a favourite"));
+    return;
+  }
+  char b[80];
+  switch (D.setFav(m.id, true)) {
+    case 1: toast(L("Favorita: fica na lista e no cart\xC3\xA3o", "Favourite: stays in the list and on the SD card")); break;
+    case 2: toast(L("Favorita s\xC3\xB3 at\xC3\xA9 desligar (sem cart\xC3\xA3o)", "Favourite until power-off only (no SD card)")); break;
+    case 0:
+      snprintf(b, sizeof(b), L("J\xC3\xA1 h\xC3\xA1 %d favoritas: tire uma primeiro", "Already %d favourites: remove one first"), voice::MAX_FAVS);
+      toast(b);
+      break;
+    default: toast(L("Espere que a fala acabe", "Wait for the message to finish")); break;
+  }
+}
+
+static void exportMsg(const voice::Message& m) {
+  if (!D.exportWav) return;
+  if (D.sdOk && !D.sdOk()) toast(L("Sem cart\xC3\xA3o SD", "No SD card"));
+  else if (D.exportPct && D.exportPct() >= 0) toast(L("J\xC3\xA1 est\xC3\xA1 a exportar outra", "Already exporting another one"));
+  else if (!m.done) toast(L("Espere que a fala acabe", "Wait for the message to finish"));
+  else if (!D.exportWav(m.id)) toast(L("N\xC3\xA3o deu para exportar (mem\xC3\xB3ria)", "Could not export (memory)"));
+}
+
 static void drawMsgs() {
   voice::Store& st = E().store();
   const int n = st.count();
@@ -472,6 +510,7 @@ static void drawMsgs() {
       uiAnim = true;
     } else micGlyph(22, y + 19, 0.75f, ic, icD);
     if (!m.mine && m.done && !m.heard) cv.fillCircle(32, y + 9, 3, C_GOLD);
+    if (m.fav) star(33, y + 31, 5, C_GOLD);
     // direita: hora e cifra
     const uint32_t ep = m.epoch ? m.epoch + uint32_t(platform::tzOffsetMin()) * 60 : 0;
     if (ep) fmtClock(ep, clk, sizeof(clk));
@@ -566,10 +605,16 @@ static void drawMsgs() {
     }
   }
   scrollEnd(sr);
-  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;seta|aponta para quem falou (cima = o seu rumo)",
-                       "OK|play/stop;Del|delete;R|reply;M|on the map;arrow|points to the speaker (up = your course)")
-                     : L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;seta|aponta para quem falou (ponto vermelho = norte)",
-                         "OK|play/stop;Del|delete;R|reply;M|on the map;arrow|points to the speaker (red dot = north)"));
+  if (D.exportPct && D.exportPct() >= 0) {  // a exportar: uma barra por cima da ajuda
+    char e[40];
+    snprintf(e, sizeof(e), L("A exportar WAV\xE2\x80\xA6 %d %%", "Exporting WAV\xE2\x80\xA6 %d %%"), D.exportPct());
+    pill(W / 2 - txtW(e, F_SMALL) / 2 - 6, BOTTOM - 20, e, C_ACCENT, C_ACCENT_D);
+    uiAnim = true;
+  }
+  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;F|favorita;W|exportar WAV;seta|cima = o seu rumo",
+                       "OK|play/stop;Del|delete;R|reply;M|on the map;F|favourite;W|export WAV;arrow|up = your course")
+                     : L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;F|favorita;W|exportar WAV;seta|ponto vermelho = norte",
+                         "OK|play/stop;Del|delete;R|reply;M|on the map;F|favourite;W|export WAV;arrow|red dot = north"));
 }
 
 static void showOnMap(const voice::Message& m);
@@ -602,6 +647,10 @@ static void handleMsgs(const InputEvent& ev) {
     tab = T_TALK;
   } else if (ev.key == 'm' || ev.key == 'M') {
     showOnMap(*m);
+  } else if (ev.key == 'f' || ev.key == 'F') {
+    toggleFav(*m);
+  } else if (ev.key == 'w' || ev.key == 'W') {
+    exportMsg(*m);
   }
 }
 
@@ -882,7 +931,7 @@ enum CfgField {
   CF_H_CH, CF_PROFILE, CF_FREQ, CF_BW, CF_SF, CF_CODEC, CF_POWER, CF_DUTY, CF_SEND, CF_RT, CF_CONFIRM,
   CF_H_SEC, CF_ENC, CF_PASS, CF_NEWPASS, CF_FP,
   CF_H_POS, CF_SHAREPOS, CF_COMPASS,
-  CF_H_SND, CF_VOL, CF_GAIN, CF_ROGER, CF_AUTO, CF_SAVE,
+  CF_H_SND, CF_VOL, CF_GAIN, CF_ROGER, CF_AUTO, CF_SAVE, CF_CLEAR,
   CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -980,6 +1029,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
     case CF_SCREEN: lab("Desligar ecr\xC3\xA3 (s, 0 = nunca)", "Screen off (s, 0 = never)"); num(c.screenOffS); break;
     case CF_TOUCH: lab("Ecr\xC3\xA3 t\xC3\xA1til", "Touchscreen"); yes(D.touchEnabled && D.touchEnabled()); break;
+    case CF_CLEAR: fv.type = FT_ACTION; lab("Apagar as falas (ficam as favoritas)", "Delete messages (keeps favourites)"); break;
     case CF_REBOOT: fv.type = FT_ACTION; lab("Reiniciar", "Reboot"); break;
     case CF_LAUNCHER: fv.type = FT_ACTION; lab("Voltar ao Launcher", "Back to Launcher"); break;
   }
@@ -1110,6 +1160,21 @@ static void handleConfig(const InputEvent& ev) {
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
     case CF_SCREEN: clampAdd(c.screenOffS, delta * 30, 0, 3600); break;
     case CF_TOUCH: if (D.setTouch) D.setTouch(!(D.touchEnabled && D.touchEnabled())); return;
+    case CF_CLEAR: {
+      if (!click || !D.clearMsgs) return;
+      static uint32_t armMs = 0;
+      if (!armMs || millis() - armMs > 3000) {
+        armMs = millis();
+        toast(L("OK outra vez para apagar", "OK again to delete"));
+        return;
+      }
+      armMs = 0;
+      char b[64];
+      snprintf(b, sizeof(b), L("%d falas apagadas", "%d messages deleted"), D.clearMsgs());
+      msgSel = 0;
+      toast(b);
+      return;
+    }
     case CF_REBOOT: if (!click) return; D.reboot(); return;
     case CF_LAUNCHER:
       if (!click) return;
@@ -1203,7 +1268,14 @@ static const TouchHooks touchHooks = {
       dirty = true;
     },
     [](int dx, int dy) { mapPanBy(dx, dy, mapZoom, mapKmPerPx); dirty = true; },
-    nullptr,
+    [](const Hit* h) {  // toque longo numa fala: favorita
+      if (tab != T_MSGS || h->kind != HK_ROW || h->sel != &msgSel) return;
+      if (const voice::Message* m = E().store().at(h->value)) {
+        msgSel = h->value;
+        toggleFav(*m);
+        dirty = true;
+      }
+    },
 };
 
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys) {

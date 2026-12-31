@@ -31,6 +31,7 @@
 #include "voice/engine.h"
 #include "voice/ui_voice.h"
 #include "voice/voice_config.h"
+#include "codec2.h"
 
 #define TR(pt, en) (vcfg::get().lang ? (en) : (pt))
 
@@ -101,24 +102,31 @@ static void applyCfg() {
 static void saveCfg() { vcfg::save(); }
 
 // ── falas no cartão ─────────────────────────────────────────────────────────
-static void onFinished(const voice::Message& m) {
+// /fielddeck/voz/20261230-101502-Rui.<ext> (sem hora: sem-hora-<fluxo>-Rui.<ext>)
+static void speechPath(const voice::Message& m, const char* ext, char* path, size_t cap) {
   const vcfg::Config& c = vcfg::get();
-  if (!c.saveSd || !storage::ok() || !m.frames) return;
-  const voice::Codec* cd = voice::codecById(m.mode);
   char name[24] = "";
   size_t k = 0;
   const char* who = m.mine ? (c.name[0] ? c.name : "eu") : m.name[0] ? m.name : m.call;
   for (const char* p = who; *p && k + 1 < sizeof(name); p++)  // só letras e algarismos no nome do ficheiro
     if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-') name[k++] = *p;
   name[k] = 0;
-  char path[96];
   const time_t t = m.epoch ? time_t(m.epoch) : 0;
   struct tm tmv;
   gmtime_r(&t, &tmv);
   if (m.epoch)
-    snprintf(path, sizeof(path), MD_SD_DIR "/%04d%02d%02d-%02d%02d%02d-%s.c2", tmv.tm_year + 1900, tmv.tm_mon + 1,
-             tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, name[0] ? name : "voz");
-  else snprintf(path, sizeof(path), MD_SD_DIR "/sem-hora-%08X-%s.c2", unsigned(m.stream), name[0] ? name : "voz");
+    snprintf(path, cap, MD_SD_DIR "/%04d%02d%02d-%02d%02d%02d-%s.%s", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+             tmv.tm_hour, tmv.tm_min, tmv.tm_sec, name[0] ? name : "voz", ext);
+  else snprintf(path, cap, MD_SD_DIR "/sem-hora-%08X-%s.%s", unsigned(m.stream), name[0] ? name : "voz", ext);
+}
+
+static void onFinished(const voice::Message& m) {
+  const vcfg::Config& c = vcfg::get();
+  if (!c.saveSd || !storage::ok() || !m.frames) return;
+  const voice::Codec* cd = voice::codecById(m.mode);
+  const char* who = m.mine ? (c.name[0] ? c.name : "eu") : m.name[0] ? m.name : m.call;
+  char path[96];
+  speechPath(m, "c2", path, sizeof(path));
   if (!storage::writeBegin(path)) return;
   uint8_t h[voice::C2_HEADER];
   voice::c2Header(m.mode, h);
@@ -145,6 +153,185 @@ static void onFinished(const voice::Message& m) {
   snprintf(line, sizeof(line), "%s,%s,%s,%s,%s,%d,%.1f", strrchr(path, '/') + 1, m.mine ? "enviada" : "recebida", quem, pos,
            voice::codecById(m.mode) ? voice::codecById(m.mode)->name : "?", m.mine ? 0 : int(m.rssi), m.mine ? 0.0 : double(m.snr));
   storage::appendLine(MD_SD_DIR "/falas.csv", "ficheiro,sentido,quem,lat,lon,alt_m,codec,rssi_dbm,snr_db", line);
+}
+
+// ── favoritas: /fielddeck/voz/fav-NN.vfav, voltam à lista no arranque ───────
+static uint8_t* g_favBuf = nullptr;
+static uint8_t* favBuf() {
+  if (!g_favBuf) g_favBuf = static_cast<uint8_t*>(heap_caps_malloc(voice::FAV_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  return g_favBuf;
+}
+static void favPath(int slot, char* out, size_t cap) { snprintf(out, cap, MD_SD_DIR "/fav-%02d.vfav", slot); }
+
+static int setFav(uint32_t id, bool on) {
+  voice::Message* m = g_store.byId(id);
+  if (!m || !m->done) return -1;
+  char path[48];
+  if (!on) {
+    if (m->favSlot >= 0 && storage::ok()) {
+      favPath(m->favSlot, path, sizeof(path));
+      storage::remove(path);
+    }
+    m->fav = false;
+    m->favSlot = -1;
+    g_store.touch();
+    return 1;
+  }
+  if (m->fav) return 1;
+  if (g_store.favCount() >= voice::MAX_FAVS) return 0;
+  m->fav = true;
+  g_store.touch();
+  if (!storage::ok() || !favBuf()) return 2;
+  bool used[voice::MAX_FAVS] = {};
+  for (int i = 0; i < g_store.count(); i++) {
+    const int8_t s = g_store.at(i)->favSlot;
+    if (s >= 0 && s < voice::MAX_FAVS) used[s] = true;
+  }
+  int slot = 0;
+  while (slot < voice::MAX_FAVS && used[slot]) slot++;
+  const size_t n = voice::saveFav(*m, favBuf(), voice::FAV_MAX_BYTES);
+  favPath(slot, path, sizeof(path));
+  if (slot >= voice::MAX_FAVS || !n || !storage::writeFile(path, favBuf(), n)) return 2;
+  m->favSlot = int8_t(slot);
+  return 1;
+}
+
+static void loadFavs() {
+  if (!storage::ok() || !favBuf()) return;
+  struct E {
+    uint32_t ep;
+    int8_t slot;
+  } e[voice::MAX_FAVS];
+  int n = 0;
+  char path[48];
+  for (int s = 0; s < voice::MAX_FAVS; s++) {
+    favPath(s, path, sizeof(path));
+    if (!storage::exists(path)) continue;
+    const size_t len = storage::readFile(path, favBuf(), voice::FAV_MAX_BYTES);
+    uint32_t ep = 0;
+    if (len && voice::favEpoch(favBuf(), len, ep)) e[n++] = {ep, int8_t(s)};
+  }
+  for (int i = 1; i < n; i++)  // da mais antiga para a mais recente (a lista põe a última em cima)
+    for (int j = i; j > 0 && e[j].ep < e[j - 1].ep; j--) std::swap(e[j], e[j - 1]);
+  for (int i = 0; i < n; i++) {
+    favPath(e[i].slot, path, sizeof(path));
+    const size_t len = storage::readFile(path, favBuf(), voice::FAV_MAX_BYTES);
+    if (len) g_eng.loadFav(favBuf(), len, e[i].slot);
+  }
+}
+
+// ── exportar em WAV (8 kHz, 16 bits, mono) ──────────────────────────────────
+// O Codec2 descodifica numa tarefa à parte para a PSRAM; o ficheiro escreve-se
+// aqui no ciclo principal, aos bocados (o cartão só é usado daqui).
+enum : int { EX_IDLE, EX_DECODE, EX_WRITE };
+static volatile int g_exState = EX_IDLE, g_exPct = 0;
+static uint8_t* g_exIn = nullptr;   // tramas e mapa das que chegaram (cópia: a fala pode sair da lista)
+static int16_t* g_exPcm = nullptr;
+static uint8_t g_exMode = 0;
+static uint16_t g_exFrames = 0;
+static size_t g_exSamples = 0, g_exDone = 0;
+static char g_exPath[96];
+
+static void exportTask(void*) {
+  CODEC2* c2 = codec2_create(g_exMode);
+  if (c2) {
+    codec2_set_lpc_post_filter(c2, 1, 0, 0.8f, 0.2f);  // como ao tocar
+    const int spf = codec2_samples_per_frame(c2), bpf = codec2_bytes_per_frame(c2);
+    const uint8_t* have = g_exIn + size_t(g_exFrames) * bpf;
+    for (int i = 0; i < g_exFrames; i++) {
+      int16_t* out = g_exPcm + size_t(i) * spf;
+      if ((have[i >> 3] >> (i & 7)) & 1) codec2_decode(c2, out, g_exIn + size_t(i) * bpf);
+      else if (i) for (int k = 0; k < spf; k++) out[k] = int16_t(out[k - spf] * 0.35f);  // perdida: a anterior a desvanecer
+      else memset(out, 0, size_t(spf) * 2);
+      g_exPct = 80 * (i + 1) / g_exFrames;
+    }
+    codec2_destroy(c2);
+  }
+  g_exDone = 0;
+  g_exState = c2 ? EX_WRITE : EX_IDLE;
+  vTaskDelete(nullptr);
+}
+
+static bool exportWav(uint32_t id) {
+  const voice::Message* m = g_store.byId(id);
+  const voice::Codec* cd = m ? voice::codecById(m->mode) : nullptr;
+  if (g_exState != EX_IDLE || !m || !cd || !m->frames || !m->done || !storage::ok()) return false;
+  const int spf = cd->ms * 8;  // 8 kHz
+  g_exMode = m->mode;
+  g_exFrames = m->frames;
+  g_exSamples = size_t(m->frames) * spf;
+  const size_t fb = size_t(m->frames) * cd->bytes(), hb = (size_t(m->frames) + 7) / 8;
+  g_exIn = static_cast<uint8_t*>(heap_caps_malloc(fb + hb, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  g_exPcm = static_cast<int16_t*>(heap_caps_malloc(g_exSamples * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!g_exIn || !g_exPcm) {
+    free(g_exIn);
+    free(g_exPcm);
+    g_exIn = nullptr;
+    g_exPcm = nullptr;
+    return false;
+  }
+  memcpy(g_exIn, m->data, fb);
+  memcpy(g_exIn + fb, m->have, hb);
+  speechPath(*m, "wav", g_exPath, sizeof(g_exPath));
+  g_exPct = 0;
+  g_exState = EX_DECODE;
+  if (xTaskCreatePinnedToCore(exportTask, "vwav", 24576, nullptr, 1, nullptr, 0) != pdPASS) {
+    g_exState = EX_IDLE;
+    free(g_exIn);
+    free(g_exPcm);
+    g_exIn = nullptr;
+    g_exPcm = nullptr;
+    return false;
+  }
+  return true;
+}
+
+static int exportPct() { return g_exState == EX_IDLE ? -1 : g_exPct; }
+
+static void exportPoll() {
+  if (g_exState != EX_WRITE) return;
+  const size_t bytes = g_exSamples * 2;
+  bool ok = true;
+  if (!g_exDone) {
+    const uint32_t riff = uint32_t(bytes) + 36, fmt = 16, rate = 8000, bps = 16000, data = uint32_t(bytes);
+    const uint16_t pcm = 1, ch = 1, align = 2, bits = 16;
+    uint8_t h[44];
+    memcpy(h, "RIFF", 4); memcpy(h + 4, &riff, 4); memcpy(h + 8, "WAVEfmt ", 8); memcpy(h + 16, &fmt, 4);
+    memcpy(h + 20, &pcm, 2); memcpy(h + 22, &ch, 2); memcpy(h + 24, &rate, 4); memcpy(h + 28, &bps, 4);
+    memcpy(h + 32, &align, 2); memcpy(h + 34, &bits, 2); memcpy(h + 36, "data", 4); memcpy(h + 40, &data, 4);
+    ok = storage::writeBegin(g_exPath) && storage::writeChunk(h, sizeof(h));
+  }
+  // 32 KB por volta: a interface continua a responder
+  const size_t n = bytes - g_exDone < 32768 ? bytes - g_exDone : 32768;
+  if (ok && n) ok = storage::writeChunk(reinterpret_cast<const uint8_t*>(g_exPcm) + g_exDone, n);
+  g_exDone += n;
+  g_exPct = 80 + int(20 * g_exDone / (bytes ? bytes : 1));
+  if (ok && g_exDone < bytes) return;
+  ok = storage::writeEnd(ok) && ok;
+  free(g_exIn);
+  free(g_exPcm);
+  g_exIn = nullptr;
+  g_exPcm = nullptr;
+  g_exState = EX_IDLE;
+  char t[96];
+  if (ok) snprintf(t, sizeof(t), TR("Exportada: %s", "Exported: %s"), strrchr(g_exPath, '/') + 1);
+  else snprintf(t, sizeof(t), "%s", TR("N\xC3\xA3o deu para escrever no cart\xC3\xA3o", "Could not write to the SD card"));
+  ui::toast(t);
+}
+
+static int clearMsgs() {
+  int n = 0;
+  for (int i = g_store.count() - 1; i >= 0; i--) {
+    const voice::Message* m = g_store.at(i);
+    if (m->fav || !m->done) continue;
+    if (g_eng.playingId() == m->id) {
+      g_eng.stopPlay();
+      audio::playStop();
+    }
+    g_store.remove(m->id);
+    n++;
+  }
+  return n;
 }
 
 #ifdef MIC_RAW
@@ -194,6 +381,8 @@ static void stopPlay() {
 }
 static void removeMsg(uint32_t id) {
   if (g_eng.playingId() == id) stopPlay();
+  if (const voice::Message* m = g_store.byId(id))
+    if (m->fav) setFav(id, false);  // o ficheiro da favorita também sai
   g_store.remove(id);
 }
 static float micLevel() { return audio::micLevel(); }
@@ -315,6 +504,10 @@ void setup() {
   deps.savedCount = savedCount;
   deps.touchEnabled = touchEnabled;
   deps.setTouch = touch::setEnabled;
+  deps.setFav = setFav;
+  deps.exportWav = exportWav;
+  deps.exportPct = exportPct;
+  deps.clearMsgs = clearMsgs;
   ui::begin(deps);
   ui::splash(hadCfg ? (c.name[0] ? c.name : TR("Defini\xC3\xA7\xC3\xB5" "es carregadas", "Settings loaded"))
                     : TR("Primeira vez: escolha o nome e a senha do grupo", "First run: set your name and group passphrase"));
@@ -343,6 +536,7 @@ void setup() {
   applyCfg();
   ui::splash(storage::begin() ? TR("SD OK (as falas ficam em /fielddeck/voz)", "SD OK (messages go to /fielddeck/voz)")
                               : TR("Sem cart\xC3\xA3o SD (falas s\xC3\xB3 em mem\xC3\xB3ria)", "No SD card (messages in memory only)"));
+  loadFavs();
   gps::begin(true);
   Serial.printf("FieldDeck Voz %s\n", FIELDDECK_VERSION);
   ui::splashDone();
@@ -376,6 +570,7 @@ void loop() {
   }
   if (g_lastPlaying && !g_eng.playingId() && vcfg::get().roger) audio::beep(audio::BEEP_ROGER);
   g_lastPlaying = g_eng.playingId();
+  exportPoll();
   power::update();
   ui::loop();
   delay(1);

@@ -72,6 +72,7 @@ static voice::Key g_key;
 static std::deque<std::vector<uint8_t>> g_toA, g_toB;
 static int g_drop = 0, g_n = 0;
 static float g_mic = 0, g_play = 0;
+static int g_exportPct = -1;
 static bool sendA(const uint8_t* b, size_t n) {
   g_toB.emplace_back(b, b + n);
   g_simMs += voice::airtimeMs(A.settings().radio, n);
@@ -333,6 +334,22 @@ int main() {
   deps.savedCount = [] { return 7; };
   deps.touchEnabled = [] { return true; };
   deps.setTouch = [](bool) {};
+  deps.setFav = [](uint32_t id, bool on) {
+    voice::Message* m = g_sa.byId(id);
+    if (!m || !m->done) return -1;
+    if (on && !m->fav && g_sa.favCount() >= voice::MAX_FAVS) return 0;
+    m->fav = on;
+    g_sa.touch();
+    return 1;
+  };
+  deps.exportWav = [](uint32_t) { g_exportPct = 0; return true; };
+  deps.exportPct = [] { return g_exportPct; };
+  deps.clearMsgs = [] {
+    int n = 0;
+    for (int i = g_sa.count() - 1; i >= 0; i--)
+      if (!g_sa.at(i)->fav && g_sa.at(i)->done) { g_sa.remove(g_sa.at(i)->id); n++; }
+    return n;
+  };
   ui::begin(deps);
   // make layout-check: os avisos das cinco apps (um por linha) cabem em 3 linhas? (a letra é a mesma em todas)
   if (const char* lt = getenv("LAYOUT_TOASTS")) {
@@ -478,6 +495,15 @@ int main() {
   ui::tab = ui::T_MSGS;
   ui::msgSel = 0;
   shot("mensagens");
+  // favorita (F) e exportar (W): a estrela no cartão e a barra da exportação
+  ui::msgSel = 1;
+  key('f');
+  check(g_sa.at(1)->fav && g_sa.favCount() == 1, "F marca a favorita");
+  key('w');
+  check(g_exportPct == 0, "W come\xC3\xA7" "a a exportar");
+  g_exportPct = 45;
+  shot("mensagens-favorita");
+  g_exportPct = -1;
   ui::msgSel = 4;
   key('\r');
   {

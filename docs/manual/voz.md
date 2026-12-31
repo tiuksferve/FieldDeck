@@ -103,6 +103,19 @@ Um ponto dourado marca as falas que ainda não ouviu. `OK` ouve ou pára, `Del`
 duas vezes apaga, `R` volta ao Falar para responder e `M` mostra no **Mapa**
 quem falou.
 
+**Gerir as falas:**
+- `F` (ou um toque longo na fala) marca ou desmarca a **favorita**, com uma
+  estrela dourada. Uma favorita não sai da lista quando chegam falas novas, fica
+  no cartão (`fav-NN.vfav`, mesmo com *Guardar no cartão* desligado) e volta à
+  lista depois de desligar. Até 20 favoritas: sobram sempre 4 lugares para as
+  novas. Sem cartão, só fica até desligar.
+- `W` **exporta em WAV** (8 kHz, 16 bits, mono) para `/fielddeck/voz/`, com o
+  mesmo nome do `.c2`. As tramas perdidas soam como ao ouvir. Uma fala de 60 s
+  demora alguns segundos; a barra mostra quanto falta.
+- `Del` duas vezes apaga a fala (e o ficheiro, se for favorita). Para apagar
+  todas de uma vez: *Configuração › Som › Apagar as falas (ficam as favoritas)*,
+  `OK` duas vezes.
+
 **A seta e a bússola.** O T-Deck não tem bússola magnética: a direção vem do GPS
 e só se sabe quando se anda (acima de 3 km/h). Em *Configuração › Posição ›
 Bússola na seta*, como na Navegação das outras apps:
@@ -243,6 +256,10 @@ lei pede. Se *Enviar a posição* estiver ligado, a posição também vai em cla
 tem uma linha por fala: o ficheiro, se foi enviada ou recebida, quem falou, a
 posição (latitude, longitude e altitude, vazias se não veio), o codec e o sinal.
 Abre-se numa folha de cálculo ou no QGIS.
+
+As **favoritas** ficam em `fav-00.vfav` … `fav-19.vfav` (a fala inteira, com
+quem, a hora, a posição e quem a ouviu) e voltam à lista no arranque. Os **WAV**
+exportados (`W`) ficam ao lado dos `.c2` e abrem em qualquer leitor de áudio.
 
 **Memória** do T-Deck: as definições, incluindo a senha (nunca no cartão).
 
