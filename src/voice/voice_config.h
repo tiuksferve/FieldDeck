@@ -6,7 +6,7 @@
 
 namespace vcfg {
 
-constexpr uint16_t VERSION = 4;  // 3: posição e bússola; 4: confirmações (as antigas carregam-se com os valores de origem)
+constexpr uint16_t VERSION = 5;  // 3: posição e bússola; 4: confirmações; 5: emergência (as antigas carregam-se com os valores de origem)
 
 // Perfis do canal: frequência, largura e regras (duty cycle, cifra).
 enum Profile : uint8_t { P_EU10, P_EU1, P_HAM, P_CUSTOM, P_COUNT };
@@ -43,7 +43,10 @@ struct Config {
   uint8_t compass = 0;       // ponteiro: 0 = cima é o rumo do GPS (em movimento), 1 = norte em cima
   // versão 4 (cabe no enchimento da 3: o mesmo tamanho)
   bool confirm = true;       // confirmar as falas ouvidas e reenviar o que os outros pedem
+  // versão 5 (também no enchimento)
+  uint8_t sosMin = 5;        // emergência: repetir a cada N minutos
 };
+constexpr uint8_t SOS_MINUTES[] = {2, 5, 10, 15, 30};
 
 Config& get();
 bool load();

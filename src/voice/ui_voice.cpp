@@ -167,6 +167,30 @@ static bool talkNow(bool on) {
   return ok;
 }
 
+// ── emergência ──────────────────────────────────────────────────────────────
+static uint32_t sosEvery() { return uint32_t(vcfg::get().sosMin) * 60000; }
+
+static void sosToggle() {
+  if (E().sosArmed() || E().sosActive()) {
+    E().sosStop();
+    toast(L("Emerg\xC3\xAAncia cancelada", "Emergency cancelled"));
+  } else {
+    E().sosArm(sosEvery());
+    char b[96];
+    snprintf(b, sizeof(b), L("Emerg\xC3\xAAncia: grave at\xC3\xA9 %d s; repete a cada %d min com a posi\xC3\xA7\xC3\xA3o",
+                             "Emergency: record up to %d s; repeats every %d min with your position"),
+             voice::SOS_MAX_S, int(vcfg::get().sosMin));
+    toast(b);
+  }
+  dirty = true;
+}
+
+// "4:59" (m:ss)
+static void fmtMinSec(uint32_t ms, char* out, size_t cap) {
+  const uint32_t s = (ms + 999) / 1000;
+  snprintf(out, cap, "%u:%02u", unsigned(s / 60), unsigned(s % 60));
+}
+
 // ── Falar ───────────────────────────────────────────────────────────────────
 static constexpr int BTN_X = W / 2, BTN_Y = 104, BTN_R = 40;
 static float levels[12];      // histórico do nível (0 = o mais recente)
@@ -254,8 +278,9 @@ static void drawTalk() {
   uint32_t waitMs = 0;
   const voice::TalkBlock blk = E().canTalk(&waitMs);
   const bool ready = blk == voice::TB_OK && (!D.micOk || D.micOk());
-  const uint16_t col = talking ? C_RED : sending ? C_ORANGE : hearing ? C_BLUE : ready ? C_ACCENT : C_FAINT;
-  const uint16_t colD = talking ? C_RED_D : sending ? C_ORANGE_D : hearing ? C_BLUE_D : ready ? C_ACCENT_D : C_PANEL2;
+  const bool sosArmed = E().sosArmed() && ready;  // o botão grava a de emergência
+  const uint16_t col = talking ? C_RED : sending ? C_ORANGE : hearing ? C_BLUE : sosArmed ? C_RED : ready ? C_ACCENT : C_FAINT;
+  const uint16_t colD = talking ? C_RED_D : sending ? C_ORANGE_D : hearing ? C_BLUE_D : sosArmed ? C_RED_D : ready ? C_ACCENT_D : C_PANEL2;
   // barras do nível dos dois lados do botão (as mais recentes junto dele)
   for (int i = 0; i < 12; i++) {
     const float lv = levels[i] > 1 ? 1 : levels[i];
@@ -281,7 +306,7 @@ static void drawTalk() {
   else if (hearing && rx) fmtDur(rx->durationMs(), d, sizeof(d));
   else if (sending && tx && tx->rec)
     snprintf(d, sizeof(d), "%d/%d", E().txSent() < E().txPlanned() ? E().txSent() + 1 : E().txPlanned(), E().txPlanned());
-  else snprintf(d, sizeof(d), "%s", talking ? "0:00" : L("FALAR", "TALK"));
+  else snprintf(d, sizeof(d), "%s", talking ? "0:00" : sosArmed ? "SOS" : L("FALAR", "TALK"));
   txt(BTN_X, BTN_Y + 24, d, col, F_SMALLB, textdatum_t::middle_center);
   hitAdd(BTN_X - BTN_R, BTN_Y - BTN_R, 2 * BTN_R, 2 * BTN_R, HK_KEY, ' ');
   // estado
@@ -346,6 +371,24 @@ static void drawTalk() {
       snprintf(b2, sizeof(b2), L("%d dBm \xC2\xB7 SNR %s dB \xC2\xB7 %d %% perdido", "%d dBm \xC2\xB7 SNR %s dB \xC2\xB7 %d %% lost"), m.rssi, sn,
                int(m.lossPct() + 0.5f));
     else snprintf(b2, sizeof(b2), "%d dBm \xC2\xB7 SNR %s dB", m.rssi, sn);
+  } else if (E().sosActive()) {
+    c1 = C_RED;
+    if (E().sosSent() == 1) snprintf(b1, sizeof(b1), "%s", L("EMERG\xC3\x8ANCIA \xC2\xB7 enviada 1 vez", "EMERGENCY \xC2\xB7 sent once"));
+    else snprintf(b1, sizeof(b1), L("EMERG\xC3\x8ANCIA \xC2\xB7 enviada %u vezes", "EMERGENCY \xC2\xB7 sent %u times"), unsigned(E().sosSent()));
+    char t[12];
+    fmtMinSec(E().sosNextMs(), t, sizeof(t));
+    if (E().sosWaitDuty())
+      snprintf(b2, sizeof(b2), L("Sem tempo no ar: a pr\xC3\xB3xima daqui a %s \xC2\xB7 E cancela", "No airtime left: next in %s \xC2\xB7 E cancels"), t);
+    else if (E().sosNextMs())
+      snprintf(b2, sizeof(b2), L("A pr\xC3\xB3xima daqui a %s, com a posi\xC3\xA7\xC3\xA3o \xC2\xB7 E cancela", "Next in %s, with your position \xC2\xB7 E cancels"), t);
+    else snprintf(b2, sizeof(b2), "%s", L("A sair assim que o canal ficar livre \xC2\xB7 E cancela", "Going out when the channel is free \xC2\xB7 E cancels"));
+    uiAnim = true;
+  } else if (sosArmed) {
+    c1 = C_RED;
+    snprintf(b1, sizeof(b1), L("EMERG\xC3\x8ANCIA: segure e diga o que se passa", "EMERGENCY: hold and say what happened"));
+    snprintf(b2, sizeof(b2), L("At\xC3\xA9 %d s \xC2\xB7 repete a cada %d min com a posi\xC3\xA7\xC3\xA3o \xC2\xB7 E cancela",
+                               "Up to %d s \xC2\xB7 repeats every %d min with position \xC2\xB7 E cancels"),
+             voice::SOS_MAX_S, int(vcfg::get().sosMin));
   } else if (D.micOk && !D.micOk()) {
     c1 = C_GOLD;
     snprintf(b1, sizeof(b1), "%s", L("O microfone n\xC3\xA3o responde", "The microphone is not responding"));
@@ -394,8 +437,9 @@ static void drawTalk() {
   txt(W / 2, 172, f, C_DIM, F_SMALL, textdatum_t::middle_center);
   airCard(BOTTOM - 29);
   if (talking || hearing || sending) uiAnim = true;
-  drawHint(L("Trackball|segurar para falar;Espa\xC3\xA7o|come\xC3\xA7" "ar/acabar;P|ouvir a \xC3\xBAltima;S|parar de ouvir",
-             "Trackball|hold to talk;Space|start/stop;P|play the last one;S|stop playing"));
+  drawHint(L("Trackball|segurar para falar;Espa\xC3\xA7o|come\xC3\xA7" "ar/acabar;P|ouvir a \xC3\xBAltima;S|parar de ouvir;"
+             "E|emerg\xC3\xAAncia (repete com a posi\xC3\xA7\xC3\xA3o)",
+             "Trackball|hold to talk;Space|start/stop;P|play the last one;S|stop playing;E|emergency (repeats with position)"));
 }
 
 static void handleTalk(const InputEvent& ev) {
@@ -409,6 +453,7 @@ static void handleTalk(const InputEvent& ev) {
     return;
   }
   if (ev.kind == IN_KEY && (ev.key == 's' || ev.key == 'S')) D.stopPlay();
+  if (ev.kind == IN_KEY && (ev.key == 'e' || ev.key == 'E') && !E().talking()) sosToggle();
 }
 
 void ptt(bool down, uint32_t heldMs) {
@@ -519,8 +564,9 @@ static void drawMsgs() {
     if (m.enc) icLock(W - 18, y + 19, C_ACCENT);
     else txt(W - 10, y + 25, m.call[0] ? m.call : L("aberto", "open"), C_GOLD, F_SMALL, textdatum_t::middle_right);
     const int right = W - 10 - (m.enc ? 14 : txtW(m.call[0] ? m.call : L("aberto", "open"), F_SMALL) + 6);
-    fit(senderName(m, nb, sizeof(nb)), W - 44 - 60, f, sizeof(f), F_BOLD);
+    fit(senderName(m, nb, sizeof(nb)), W - 44 - 60 - (m.sos ? 34 : 0), f, sizeof(f), F_BOLD);
     txt(42, y + 10, f, C_TEXT, F_BOLD, textdatum_t::middle_left);
+    if (m.sos) pill(42 + txtW(f, F_BOLD) + 6, y + 3, "SOS", C_TEXT, C_RED);
     char d[12];
     fmtDur(m.durationMs(), d, sizeof(d));
     if (!m.done && !m.mine) snprintf(b, sizeof(b), L("%s \xC2\xB7 a chegar\xE2\x80\xA6", "%s \xC2\xB7 arriving\xE2\x80\xA6"), d);
@@ -611,10 +657,10 @@ static void drawMsgs() {
     pill(W / 2 - txtW(e, F_SMALL) / 2 - 6, BOTTOM - 20, e, C_ACCENT, C_ACCENT_D);
     uiAnim = true;
   }
-  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;F|favorita;W|exportar WAV;seta|cima = o seu rumo",
-                       "OK|play/stop;Del|delete;R|reply;M|on the map;F|favourite;W|export WAV;arrow|up = your course")
-                     : L("OK|ouvir/parar;Del|apagar;R|responder;M|no mapa;F|favorita;W|exportar WAV;seta|ponto vermelho = norte",
-                         "OK|play/stop;Del|delete;R|reply;M|on the map;F|favourite;W|export WAV;arrow|red dot = north"));
+  drawHint(courseUp ? L("OK|ouvir/parar;Del|apagar;R|responder;M|mapa;F / W|favorita / exportar WAV;E|emerg\xC3\xAAncia;seta|cima = o seu rumo",
+                       "OK|play/stop;Del|delete;R|reply;M|map;F / W|favourite / export WAV;E|emergency;arrow|up = your course")
+                     : L("OK|ouvir/parar;Del|apagar;R|responder;M|mapa;F / W|favorita / exportar WAV;E|emerg\xC3\xAAncia;seta|ponto vermelho = norte",
+                         "OK|play/stop;Del|delete;R|reply;M|map;F / W|favourite / export WAV;E|emergency;arrow|red dot = north"));
 }
 
 static void showOnMap(const voice::Message& m);
@@ -647,6 +693,21 @@ static void handleMsgs(const InputEvent& ev) {
     tab = T_TALK;
   } else if (ev.key == 'm' || ev.key == 'M') {
     showOnMap(*m);
+  } else if (ev.key == 'e' || ev.key == 'E') {
+    if (E().sosMsg() == m->id && (E().sosActive() || E().sosArmed())) {
+      E().sosStop();
+      toast(L("Emerg\xC3\xAAncia cancelada", "Emergency cancelled"));
+    } else if (!m->mine) toast(L("S\xC3\xB3 as suas falas se repetem em emerg\xC3\xAAncia", "Only your own messages repeat as an emergency"));
+    else if (!E().sosStart(m->id, sosEvery())) {
+      char b[80];
+      snprintf(b, sizeof(b), L("Para emerg\xC3\xAAncia: uma fala sua at\xC3\xA9 %d s", "For an emergency: one of yours up to %d s"), voice::SOS_MAX_S);
+      toast(b);
+    } else {
+      char b[80];
+      snprintf(b, sizeof(b), L("Emerg\xC3\xAAncia: repete a cada %d min com a posi\xC3\xA7\xC3\xA3o", "Emergency: repeats every %d min with position"),
+               int(vcfg::get().sosMin));
+      toast(b);
+    }
   } else if (ev.key == 'f' || ev.key == 'F') {
     toggleFav(*m);
   } else if (ev.key == 'w' || ev.key == 'W') {
@@ -930,7 +991,7 @@ enum CfgField {
   CF_H_ID, CF_NAME, CF_CALL,
   CF_H_CH, CF_PROFILE, CF_FREQ, CF_BW, CF_SF, CF_CODEC, CF_POWER, CF_DUTY, CF_SEND, CF_RT, CF_CONFIRM,
   CF_H_SEC, CF_ENC, CF_PASS, CF_NEWPASS, CF_FP,
-  CF_H_POS, CF_SHAREPOS, CF_COMPASS,
+  CF_H_POS, CF_SHAREPOS, CF_COMPASS, CF_SOS,
   CF_H_SND, CF_VOL, CF_GAIN, CF_ROGER, CF_AUTO, CF_SAVE, CF_CLEAR,
   CF_H_SYS, CF_LANG, CF_THEME, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
@@ -1013,6 +1074,7 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_SHAREPOS: lab("Enviar a posi\xC3\xA7\xC3\xA3o (GPS)", "Send position (GPS)"); yes(c.sharePos); break;
     case CF_COMPASS: lab("B\xC3\xBAssola na seta", "Pointer compass");
       snprintf(fv.value, sizeof(fv.value), "%s", c.compass ? L("norte em cima", "north up") : L("segue o rumo (GPS)", "course up (GPS)")); break;
+    case CF_SOS: lab("Emerg\xC3\xAAncia: repetir a cada", "Emergency: repeat every"); num(c.sosMin, " min"); break;
     case CF_H_SND: fv.type = FT_HEADER; lab("Som", "Sound"); break;
     case CF_VOL: lab("Volume", "Volume"); num(c.volume, " / 10"); break;
     case CF_GAIN: lab("Ganho do micro", "Microphone gain"); num(c.micGain, " / 6"); break;
@@ -1140,6 +1202,13 @@ static void handleConfig(const InputEvent& ev) {
     case CF_CONFIRM: c.confirm = !c.confirm; break;
     case CF_SHAREPOS: c.sharePos = !c.sharePos; break;
     case CF_COMPASS: c.compass = c.compass ? 0 : 1; break;
+    case CF_SOS: {
+      constexpr int N = int(sizeof(vcfg::SOS_MINUTES));
+      int k = 0;
+      while (k < N - 1 && vcfg::SOS_MINUTES[k] < c.sosMin) k++;
+      c.sosMin = vcfg::SOS_MINUTES[(k + N + (delta ? delta : 1)) % N];
+      break;
+    }
     case CF_NEWPASS:
       if (!click) return;
       voice::randomPassphrase(c.pass, sizeof(c.pass), platform::random32);
@@ -1367,6 +1436,7 @@ void loop() {
   tb.unread = unsigned(unheard);
   if (E().talking() || E().sending()) { tb.alert = "TX"; tb.alertColor = C_RED; }
   else if (E().rxActive() || E().rxRecent(1500)) { tb.alert = "RX"; tb.alertColor = C_BLUE; }  // fica 1,5 s depois do último pacote
+  else if (E().sosActive() || E().sosArmed()) { tb.alert = "SOS"; tb.alertColor = C_RED; }
   else if (E().canTalk() == voice::TB_DUTY) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
   else if (D.radioOk && !D.radioOk()) { tb.alert = "LoRa!"; tb.alertColor = C_RED; }
   drawTopBar(tb);

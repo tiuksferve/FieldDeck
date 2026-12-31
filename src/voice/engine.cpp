@@ -38,7 +38,7 @@ Message* Store::create(uint8_t mode, uint32_t keepId) {
   } else {
     // cheia: sai a mais antiga que não seja favorita nem a que está a tocar
     int k = n_ - 1;
-    while (k > 0 && (msg_[order_[k]].fav || msg_[order_[k]].id == keepId)) k--;
+    while (k > 0 && (msg_[order_[k]].fav || msg_[order_[k]].sos || msg_[order_[k]].id == keepId)) k--;
     slot = order_[k];
     for (; k > 0; k--) order_[k] = order_[k - 1];
   }
@@ -128,15 +128,15 @@ static size_t callLenOf(const Settings& s) { return s.enc ? 0 : strlen(s.call); 
 bool Engine::liveTx() const { return s_.live && realtimeLink(); }
 
 int Engine::framesPerPacket(bool withName) const {
-  const bool live = tx_ ? txLive_ : liveTx();
-  return voice::framesPerPacket(*codec_, s_.enc, withName, callLenOf(s_), !live, s_.sharePos);
+  const bool live = tx_ ? txLive_ : liveTx() && !sosArmed();
+  return voice::framesPerPacket(*codec_, s_.enc, withName, callLenOf(s_), !live, withPos(txMessage()));
 }
 
 float Engine::airPerSecond() const { return airPerSecondMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !liveTx()); }
 
 uint32_t Engine::airForFrames(int frames, int* packets) const {
-  const bool live = tx_ ? txLive_ : liveTx();
-  return messageAirMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !live, frames, packets, s_.sharePos);
+  const bool live = tx_ ? txLive_ : liveTx() && !sosArmed();
+  return messageAirMs(s_.radio, *codec_, s_.enc, callLenOf(s_), !live, frames, packets, withPos(txMessage()));
 }
 
 bool Engine::realtimeLink() const { return realtime(s_.radio, *codec_, s_.enc, callLenOf(s_)); }
@@ -207,6 +207,12 @@ bool Engine::talkStart() {
   m->startMs = m->lastMs = now();
   m->rec = !liveTx();
   txLive_ = liveTx();
+  if (sos_.state == SOS_ARMED) {  // a fala de emergência: gravada, com a posição em todos os pacotes
+    m->sos = true;
+    m->rec = true;
+    txLive_ = false;
+    sos_.msg = m->id;
+  }
   tx_ = m->id;
   sent_ = 0;
   txPkt_ = 0;
@@ -228,6 +234,7 @@ bool Engine::talkStart() {
     }
     maxF = lo;
   }
+  if (m->sos && maxF > uint32_t(SOS_MAX_S) * 1000 / codec_->ms) maxF = uint32_t(SOS_MAX_S) * 1000 / codec_->ms;
   maxFrames_ = uint16_t(maxF);
   return true;
 }
@@ -335,12 +342,13 @@ void Engine::sendRec(Message& m) {
     rec_ = RecTx();
     rec_.msg = m.id;
     rec_.stream = m.stream;
-    rec_.mode = s_.mode;
+    const Codec* c = codecById(m.mode);  // uma repetição pode ser de outro modo (mudou-se o codec)
+    rec_.mode = m.mode;
     rec_.enc = s_.enc;
-    rec_.stride = uint8_t(interleavePackets(*codec_, s_.enc, callLenOf(s_), m.frames, s_.sharePos));
+    rec_.stride = uint8_t(interleavePackets(c ? *c : *codec_, s_.enc, callLenOf(s_), m.frames, withPos(&m)));
     snprintf(rec_.name, sizeof(rec_.name), "%s", s_.name);
     if (!s_.enc) snprintf(rec_.call, sizeof(rec_.call), "%s", s_.call);
-    rec_.hasPos = s_.sharePos && h_.position && h_.position(rec_.pos);
+    rec_.hasPos = withPos(&m) && h_.position && h_.position(rec_.pos);
     if (rec_.hasPos) {  // a nossa posição também fica na mensagem
       m.hasPos = true;
       m.pos = rec_.pos;
@@ -632,10 +640,93 @@ void Engine::sendNext() {
 void Engine::finish(Message& m) {
   m.done = true;
   store_->touch();
-  if (h_.finished) h_.finished(m);
+  if (m.mine && m.sos && sos_.state == SOS_ARMED && sos_.msg == m.id) {  // saiu a 1.ª: daqui em diante repete
+    sos_.state = SOS_ON;
+    sos_.sent = 1;
+    sos_.next = now() + sos_.every;
+  }
+  if (h_.finished && !repeating_) h_.finished(m);
+  repeating_ = false;
+}
+
+// ── emergência ──────────────────────────────────────────────────────────────
+void Engine::sosArm(uint32_t everyMs) {
+  sosStop();
+  sos_.state = SOS_ARMED;
+  sos_.every = everyMs;
+}
+
+bool Engine::sosStart(uint32_t msgId, uint32_t everyMs) {
+  Message* m = store_->byId(msgId);
+  if (!m || !m->mine || !m->done || !m->frames || m->durationMs() > uint32_t(SOS_MAX_S) * 1000 + 500) return false;
+  sosStop();
+  m->sos = true;
+  sos_.state = SOS_ON;
+  sos_.msg = msgId;
+  sos_.every = everyMs;
+  sos_.next = now();
+  store_->touch();
+  return true;
+}
+
+void Engine::sosStop() {
+  if (Message* m = sos_.msg ? store_->byId(sos_.msg) : nullptr) m->sos = false;
+  sos_ = Sos();
+  store_->touch();
+}
+
+uint32_t Engine::sosNextMs() const {
+  if (sos_.state != SOS_ON) return 0;
+  const int32_t d = int32_t(sos_.next - now());
+  return d > 0 ? uint32_t(d) : 0;
+}
+
+void Engine::serviceSos() {
+  if (sos_.state == SOS_ARMED && sos_.msg && !store_->byId(sos_.msg)) sos_.msg = 0;  // a gravação foi um toque
+  if (sos_.state != SOS_ON || talking_ || tx_) return;
+  Message* m = store_->byId(sos_.msg);
+  if (!m) {  // apagaram-na
+    sos_ = Sos();
+    store_->touch();
+    return;
+  }
+  if (int32_t(now() - sos_.next) < 0) return;
+  // as mesmas regras de falar: chave, indicativo, ninguém a falar
+  if ((s_.ham && !s_.call[0]) || (s_.enc && !s_.key.set)) return;
+  if (const Message* r = rxActive(); r && (now() - r->lastMs < 2500 || r->rec)) return;
+  const uint32_t lim = airLimitMs();
+  if (lim != UINT32_MAX) {
+    const Codec* c = codecById(m->mode);
+    const uint32_t need = messageAirMs(s_.radio, c ? *c : *codec_, s_.enc, callLenOf(s_), true, m->frames, nullptr, true);
+    if (const uint32_t w = air().waitForMs(now(), lim, need)) {  // sem tempo no ar: espera (nunca passa do limite)
+      sos_.duty = true;
+      sos_.next = now() + w;
+      store_->touch();
+      return;
+    }
+  }
+  // a mesma voz, com um número de fala novo (o nonce nunca se repete) e a hora e a posição de agora
+  m->stream = ++nextStream_;
+  m->epoch = h_.epoch ? h_.epoch() : 0;
+  m->startMs = m->lastMs = now();
+  m->nHeard = 0;
+  rec_.active = false;
+  tx_ = m->id;
+  txLive_ = false;
+  sent_ = 0;
+  txPkt_ = 0;
+  txPlan_ = 0;
+  nextAt_ = 0;
+  autoStop_ = false;
+  repeating_ = true;
+  sos_.sent++;
+  sos_.duty = false;
+  sos_.next = now() + sos_.every;
+  store_->touch();
 }
 
 void Engine::service() {
+  serviceSos();
   if (tx_) sendNext();
   serviceAcks();
   serviceResend();

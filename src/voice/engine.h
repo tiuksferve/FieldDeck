@@ -14,6 +14,9 @@
 // Confirmações (Settings::confirm): no fim de cada fala ouvida, um pacote curto
 // diz a quem falou "recebi" e, na gravada, que pacotes faltaram. Quem falou
 // mostra quem a ouviu e reenvia uma vez, byte a byte, os pacotes pedidos.
+// Emergência: uma fala curta gravada sai com a posição e repete-se a cada X
+// minutos (com a posição de agora e um número de fala novo), sempre dentro do
+// duty cycle, até ser cancelada. Para quem ouve são falas normais.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -33,6 +36,7 @@ constexpr uint32_t REC_GAP_MIN_MS = 250, REC_GAP_MAX_MS = 2500, REC_WAIT_MS = 40
 // durante 1,5 s e aceita-os até 15 s depois do último pacote.
 constexpr uint32_t ACK_MIN_MS = 300, ACK_MAX_MS = 3000, RESEND_GATHER_MS = 1500, RESEND_HOLD_MS = 15000;
 constexpr int MAX_HEARD = 6;
+constexpr int SOS_MAX_S = 15;  // a fala de emergência: curta, para caber muitas vezes no duty
 
 struct Heard {          // quem confirmou uma fala nossa
   uint32_t id = 0;
@@ -70,6 +74,7 @@ struct Message {
   uint8_t resent = 0;          // as nossas: pacotes reenviados
   bool fav = false;            // favorita: não sai da lista e fica no cartão
   int8_t favSlot = -1;         // o ficheiro fav-NN no cartão (-1 = nenhum)
+  bool sos = false;            // a fala de emergência que se repete (também não sai da lista)
   uint8_t* data = nullptr;     // tramas no formato do codec2 (bytes() cada)
   uint8_t* have = nullptr;     // um bit por trama
   uint16_t cap = 0;            // tramas que cabem
@@ -171,6 +176,22 @@ class Engine {
   // out[a] = ms no ar emitidos há a minutos (a = 0: o minuto atual), por todas as apps.
   void airMinutes(uint32_t out[60]) const;
 
+  // ── emergência ──
+  // sosArm: a próxima fala (gravada, até SOS_MAX_S) é a de emergência. sosStart:
+  // repetir uma fala nossa que já saiu (até SOS_MAX_S), começando já. Cada envio
+  // leva a posição (mesmo com sharePos desligado) e conta no duty: se não houver
+  // tempo no ar, espera.
+  void sosArm(uint32_t everyMs);
+  bool sosStart(uint32_t msgId, uint32_t everyMs);
+  void sosStop();
+  bool sosArmed() const { return sos_.state == SOS_ARMED; }
+  bool sosActive() const { return sos_.state == SOS_ON; }
+  uint32_t sosMsg() const { return sos_.msg; }
+  uint16_t sosSent() const { return sos_.sent; }
+  uint32_t sosEveryMs() const { return sos_.every; }
+  uint32_t sosNextMs() const;      // daqui a quanto sai a próxima (0 = a sair ou à espera do canal)
+  bool sosWaitDuty() const { return sos_.duty; }  // a próxima espera pelo tempo no ar
+
   // ── receber ──
   void onPacket(const uint8_t* buf, size_t len, float snr, int16_t rssi);
   const Message* rxActive() const;  // a chegar agora (a mais recente)
@@ -235,6 +256,16 @@ class Engine {
   uint16_t playAt_ = 0;
   bool primed_ = false;
   uint32_t now() const { return h_.nowMs ? h_.nowMs() : 0; }
+  enum : uint8_t { SOS_OFF, SOS_ARMED, SOS_ON };
+  struct Sos {
+    uint8_t state = SOS_OFF;
+    uint32_t msg = 0, every = 0, next = 0;
+    uint16_t sent = 0;
+    bool duty = false;
+  } sos_;
+  bool repeating_ = false;     // a sair uma repetição (não volta a ir para o cartão)
+  void serviceSos();
+  bool withPos(const Message* m) const { return s_.sharePos || (m && m->sos) || (!m && sos_.state == SOS_ARMED); }
   void sendNext();
   void sendRec(Message& m);
   size_t buildRec(const Message& m, int k, uint8_t* out);

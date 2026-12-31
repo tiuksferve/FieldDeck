@@ -644,6 +644,13 @@ também um modo em direto (walkie-talkie). Manual: [docs/manual/voz.md](docs/man
   chegaram), de onde voltam no arranque. `W` exporta em WAV de 8 kHz: o Codec2
   descodifica numa tarefa à parte para a PSRAM e o ciclo principal escreve o
   ficheiro aos bocados de 32 KB (o cartão só é usado de um lado).
+- **Emergência** (`Engine::sosArm` / `sosStart`): `E` arma; a fala seguinte
+  (gravada, até `SOS_MAX_S` = 15 s) sai com a posição em todos os pacotes e
+  repete-se a cada N min (2–30, `sosMin` na configuração v5). Cada repetição é
+  a mesma voz com um número de fala novo (o nonce nunca se repete) e a posição
+  de agora. Antes de sair, verifica o duty: sem tempo no ar, espera. O protocolo
+  não muda: para quem ouve são falas normais. A fala de emergência não sai da
+  lista e não volta a ser gravada no cartão em cada repetição.
 - **SF sugerido** (`voice::suggestSf`): o pior SNR da última meia hora no SF
   atual (falas ouvidas e confirmações das nossas, pelo menos 2) contra o mínimo
   que cada SF descodifica (−7,5 dB no SF7, −2,5 dB por SF). Com 8 dB de folga

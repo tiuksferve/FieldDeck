@@ -77,6 +77,10 @@ bool load() {
     }
     if (ok && tmp.version == 3) {  // o byte da 4 era enchimento
       tmp.confirm = d.confirm;
+      tmp.version = 4;
+    }
+    if (ok && tmp.version == 4) {  // o da 5 também
+      tmp.sosMin = d.sosMin;
       tmp.version = VERSION;
     }
     ok = ok && tmp.version == VERSION;

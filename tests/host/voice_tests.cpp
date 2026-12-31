@@ -1352,6 +1352,122 @@ static void testFavourites() {
   free(pb);
 }
 
+// ── emergência: a fala repete-se com a posição, dentro do duty ──────────────
+static int g_finishedA = 0;
+static void testEmergency() {
+  uint8_t *pa = pool(), *pb = pool();
+  Store sa, sb;
+  sa.begin(pa);
+  sb.begin(pb);
+  Engine A, B;
+  g_e3[0] = &A, g_e3[1] = &B, g_e3[2] = nullptr;
+  for (auto& v : g_sentBy) v.clear();
+  g_q3.clear();
+  g_drop3 = nullptr;
+  g_fix = true;
+  g_finishedA = 0;
+  Hooks h;
+  h.nowMs = nowMs;
+  h.epoch = epochNow;
+  h.send = send30;
+  h.position = posA;
+  h.finished = [](const Message&) { g_finishedA++; };
+  A.begin(h, &sa, 0x31313131, 31u << 16);
+  h.send = send31;
+  h.position = nullptr;
+  h.finished = nullptr;
+  B.begin(h, &sb, 0x42424242, 32u << 16);
+  const char* pass = "grupo-da-emergencia";
+  Settings s = baseSettings("CT7BRA", pass);
+  s.live = true;        // mesmo em direto, a de emergência vai gravada
+  s.sharePos = false;   // e leva a posição na mesma
+  s.dutyPct = 100;
+  A.configure(s);
+  B.configure(baseSettings("Rui", pass));
+  const uint32_t EVERY = 5 * 60000;
+  // 1) armar: a próxima fala é a de emergência, cortada em SOS_MAX_S
+  A.sosArm(EVERY);
+  CHECK(A.sosArmed() && !A.sosActive());
+  talk3(A, 600);  // 24 s: fica em 15
+  run3(3000);
+  const Message* m = sa.at(0);
+  CHECK(m && m->sos && m->rec && m->frames == SOS_MAX_S * 1000 / 40 && A.autoStopped());
+  CHECK(A.sosActive() && A.sosSent() == 1 && g_finishedA == 1);
+  CHECK(A.sosNextMs() > EVERY - 10000 && A.sosNextMs() <= EVERY);
+  CHECK(sb.count() == 1 && sb.at(0)->done && sb.at(0)->hasPos && sameFrames(*sb.at(0), m->frames));
+  Packet q;
+  static uint8_t out[MAX_PACKET * 8];
+  size_t voice1 = 0;
+  for (auto& b : g_sentBy[0])
+    if (b[2] != MODE_CTRL) {
+      CHECK(parsePacket(b.data(), b.size(), &s.key, q, out, sizeof(out)) == PR_OK && q.hasPos && q.rec);
+      voice1++;
+    }
+  CHECK(voice1 == m->stride && voice1 > 0);
+  // a lista enche: a de emergência fica
+  for (int i = 0; i < MAX_MSGS + 3; i++) sa.create(MODE_1200)->done = true;
+  CHECK(sa.byId(m->id) && sa.byId(m->id)->sos);
+  // 2) passados 5 min sai outra vez: a mesma voz, um número de fala novo
+  const uint32_t stream1 = m->stream;
+  run3(EVERY + 2000);
+  m = A.store().byId(A.sosMsg());
+  CHECK(m && A.sosSent() == 2 && m->stream != stream1 && g_finishedA == 1);  // não volta para o cartão
+  CHECK(sb.count() == 2 && sb.at(0)->stream == m->stream && sb.at(0)->done && sb.at(0)->hasPos);
+  CHECK(sameFrames(*sb.at(0), m->frames) && sb.at(1)->stream == stream1);
+  CHECK(m->nHeard == 1);  // B confirmou a nova
+  {
+    std::vector<uint32_t> streams;  // o nonce nunca se repete
+    for (auto& b : g_sentBy[0]) {
+      const uint32_t st = uint32_t(b[7] | b[8] << 8 | b[9] << 16 | uint32_t(b[10]) << 24);
+      const uint16_t first = uint16_t(b[11] | b[12] << 8);
+      for (size_t i = 0; i + 1 < streams.size(); i += 2) CHECK(!(streams[i] == st && streams[i + 1] == first));
+      streams.push_back(st);
+      streams.push_back(first);
+    }
+  }
+  // 3) sem tempo no ar: espera e não passa do limite
+  s.dutyPct = A.airLastHourMs() / 36000.0f;  // o limite é o que já gastou
+  A.configure(s);
+  const size_t sentBefore = g_sentBy[0].size();
+  run3(EVERY + 2000);
+  CHECK(A.sosWaitDuty() && A.sosSent() == 2 && g_sentBy[0].size() == sentBefore && A.sosNextMs() > 0);
+  CHECK(A.airLastHourMs() <= A.airLimitMs());
+  // 4) cancelar: acaba e a fala volta a poder sair da lista
+  A.sosStop();
+  CHECK(!A.sosActive() && !A.sosArmed() && !sa.byId(m->id)->sos);
+  s.dutyPct = 100;
+  A.configure(s);
+  run3(2 * EVERY);
+  CHECK(g_sentBy[0].size() == sentBefore);
+  // 5) repetir uma fala já enviada: começa logo; uma longa ou alheia não
+  const uint32_t mid = m->id;
+  CHECK(A.sosStart(mid, EVERY) && A.sosActive());
+  run3(100);
+  CHECK(A.sending());
+  for (int i = 0; i < 1000 && A.sending(); i++) run3(100);
+  run3(5000);  // as confirmações
+  CHECK(A.sosSent() == 1 && g_sentBy[0].size() > sentBefore && sb.at(0)->hasPos);
+  talk3(A, 500);  // 20 s, normal (sem posição: sharePos desligado)
+  run3(3000);
+  CHECK(!sa.at(0)->sos && !sb.at(0)->hasPos && sb.at(0)->frames == 500);
+  CHECK(!A.sosStart(sa.at(0)->id, EVERY));  // > 15 s
+  CHECK(A.sosActive() && A.sosMsg() == mid);
+  // 6) apagar a de emergência: acaba
+  sa.remove(mid);
+  run3(100);
+  CHECK(!A.sosActive());
+  // 7) armar e só tocar no botão (sem voz): fica armada
+  A.sosArm(EVERY);
+  CHECK(A.talkStart());
+  A.talkStop();
+  run3(100);
+  CHECK(A.sosArmed() && !A.sending());
+  A.sosStop();
+  g_e3[0] = g_e3[1] = nullptr;
+  free(pa);
+  free(pb);
+}
+
 int main() {
   testMic();
   testStreams();
@@ -1368,6 +1484,7 @@ int main() {
   testPosition();
   testInterleaveAndAcks();
   testFavourites();
+  testEmergency();
   testC2File();
   printf("voice_tests: %d passaram, %d falharam\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

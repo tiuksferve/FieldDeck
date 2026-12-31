@@ -545,8 +545,27 @@ int main() {
   check(strlen(c.pass) == 19 && ui::showPass, "senha nova gerada e \xC3\xA0 vista");
   ui::cfgSel = ui::CF_FP;  // a impressão da chave à vista, por baixo da senha
   shot("configuracao-senha");
-  ui::cfgSel = ui::CF_COMPASS;
+  ui::cfgSel = ui::CF_SOS;
   shot("configuracao-posicao");
+
+  // ── Emergência: E arma, a fala sai com a posição e repete-se ──────────────
+  ui::tab = ui::T_TALK;
+  key('e');
+  check(A.sosArmed(), "E no Falar arma a emerg\xC3\xAAncia");
+  talk(A, 8, 150);
+  settle(4000);
+  check(A.sosActive() && A.sosSent() == 1 && g_sa.byId(A.sosMsg())->sos, "a de emerg\xC3\xAAncia saiu");
+  check(g_sb.at(0)->hasPos, "chegou com a posi\xC3\xA7\xC3\xA3o");
+  g_simMs += 72000;
+  ui::toastText[0] = 0;
+  shot("falar-emergencia");
+  ui::tab = ui::T_MSGS;
+  ui::msgSel = 0;
+  shot("mensagens-emergencia");
+  ui::tab = ui::T_TALK;
+  key('e');
+  check(!A.sosActive(), "E outra vez cancela");
+  ui::toastText[0] = 0;
 
   // canal lento e 1 %: o tempo no ar acaba
   c.profile = vcfg::P_EU1;

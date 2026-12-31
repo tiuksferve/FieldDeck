@@ -78,11 +78,33 @@ Na barra de cima, à direita, um indicador mostra o que o rádio está a fazer:
 |---|---|
 | **TX** (vermelho) | a gravar ou a enviar uma fala |
 | **RX** (azul) | a chegar uma fala, ou chegou um pacote da Voz há menos de 1,5 s (também de outro grupo, com outra senha) |
+| **SOS** (vermelho) | o modo de emergência está ligado (veja *Emergência*, abaixo) |
 | **DUTY** (laranja) | acabou o tempo no ar da hora: não dá para falar até voltar a haver tempo (conta também as outras apps e o que se emitiu antes de desligar) |
 | **LoRa!** (vermelho) | o rádio não arrancou |
 
 Cada fala dura até **60 s**. Se o tempo no ar da hora acabar, a fala pára
 sozinha e segue o que já disse.
+
+**Emergência (`E`).** Para pedir ajuda quando talvez ninguém esteja a ouvir:
+1. No Falar, prima `E`. O botão fica vermelho e diz **SOS**.
+2. Segure e diga o que se passa e quem é (até **15 s**). Ao largar, a fala sai
+   gravada e com a **posição do GPS** em todos os pacotes, mesmo com *Enviar a
+   posição* desligado.
+3. Depois repete-se sozinha a cada **5 minutos** (em *Configuração › Posição ›
+   Emergência: repetir a cada*: 2, 5, 10, 15 ou 30 min), sempre com a posição de
+   agora. O ecrã diz quantas vezes já saiu e quanto falta para a próxima.
+4. `E` outra vez cancela.
+
+Também se pode repetir uma fala sua já gravada (até 15 s, por exemplo uma
+favorita preparada antes): nas Mensagens, escolha-a e prima `E`. Começa logo.
+
+A emergência conta para o **duty cycle** como as outras falas e nunca passa do
+limite: se não houver tempo no ar, espera e o ecrã diz quanto falta. A SF7 (1200 bit/s),
+uma fala de 15 s ocupa ~2,3 s no ar: a cada 5 minutos são ~28 s por hora, menos
+de um décimo dos 360 s do perfil de 10 %. A SF9 são ~87 s por hora. Entretanto
+pode falar normalmente. Quem ouve recebe falas normais (com a posição, no Mapa).
+A de emergência tem a marca **SOS** e não sai da lista. Não fica ligada depois
+de desligar o T-Deck.
 
 ### 2. Mensagens
 As últimas 24 falas, suas e dos outros, cada uma num cartão de três linhas:
@@ -101,7 +123,7 @@ movimento).
 
 Um ponto dourado marca as falas que ainda não ouviu. `OK` ouve ou pára, `Del`
 duas vezes apaga, `R` volta ao Falar para responder e `M` mostra no **Mapa**
-quem falou.
+quem falou. `E` repete uma fala sua como emergência (veja *Falar*).
 
 **Gerir as falas:**
 - `F` (ou um toque longo na fala) marca ou desmarca a **favorita**, com uma
@@ -188,6 +210,8 @@ reenvia, mas continua a ver quem ouviu as suas falas.
   fix tiver menos de 2 minutos.
 - **Bússola na seta**: *segue o rumo (GPS)* ou *norte em cima* (veja
   *Mensagens*).
+- **Emergência: repetir a cada**: 2, 5 (por defeito), 10, 15 ou 30 minutos
+  (veja *Falar › Emergência*).
 
 Todos os T-Decks do grupo (e o VoxDeck) têm de ter esta versão: as versões
 antigas não percebem os pacotes novos e deitam-nos fora. Esta versão ainda
