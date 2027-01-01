@@ -28,6 +28,7 @@ class FrameLink {
 
 struct CompanionHooks {
   void (*applyConfig)() = nullptr;   // guardar as definições e reconfigurar o rádio
+  void (*refusedApp)(uint8_t cmd) = nullptr;  // definições do arranque da app recusadas: avisar no ecrã
   void (*reboot)() = nullptr;
   uint16_t (*batteryMv)() = nullptr;
   void (*storageKb)(uint32_t& used, uint32_t& total) = nullptr;
@@ -38,6 +39,10 @@ struct CompanionHooks {
 
 class Companion : public NodeListener {
  public:
+  // Ao ligar, o rádio manda: as definições que a app envie sozinha até este tempo
+  // depois de se apresentar (APP_START) são recusadas. Depois, são aceites.
+  static constexpr uint32_t SETTLE_MS = 5000;
+
   Companion(Node& node, FrameLink& link, const CompanionHooks& hooks) : node_(node), link_(link), hooks_(hooks) {}
 
   void begin();  // regista-se no nó
@@ -85,6 +90,7 @@ class Companion : public NodeListener {
   void sentFrame(int result, uint32_t tag, uint32_t est);
   void clearPending() { pendingLogin_ = pendingStatus_ = pendingTelemetry_ = pendingReq_ = pendingDiscovery_ = 0; }
   void commitConfig();
+  bool settling() const { return !started_ || now() - startMs_ < SETTLE_MS; }
   uint32_t now() const;
 
   Node& node_;
@@ -106,6 +112,8 @@ class Companion : public NodeListener {
 
   uint32_t pendingLogin_ = 0, pendingStatus_ = 0, pendingTelemetry_ = 0, pendingReq_ = 0, pendingDiscovery_ = 0;
   bool wasConnected_ = false;
+  bool started_ = false;    // esta ligação já teve APP_START
+  uint32_t startMs_ = 0;    // primeiro APP_START desta ligação
 };
 
 }  // namespace mc

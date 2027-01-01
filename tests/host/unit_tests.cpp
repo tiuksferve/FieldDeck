@@ -292,6 +292,43 @@ static void testPrivateChannel() {
   g_nodes.clear();
 }
 
+static void testNeighborInfo() {
+  config::reset();
+  Config& c = config::get();
+  c.nodeInfoMin = c.positionMin = c.telemetryMin = 0;
+  memset(g_link, 0, sizeof(g_link));
+  g_link[0][1] = g_link[1][0] = g_link[1][2] = g_link[2][1] = true;
+  Node3 A(0, 0x11111111), B(1, 0x22222222), C(2, 0x33333333);
+  g_nodes = {&A, &B, &C};
+  CHECK(!B.mesh->sendNeighborInfo(), "sem vizinhos n\xC3\xA3o envia");
+  A.mesh->sendNodeInfo();
+  run(5000);
+  C.mesh->sendNodeInfo();
+  run(5000);
+  c.neighbor.overLora = true;
+  auto heard = [&] {  // listas de vizinhos que A ouviu
+    int k = 0;
+    for (size_t i = 0; i < A.mesh->logCount(); i++)
+      if (A.mesh->log(i).port == mesh::PORT_NEIGHBORINFO && !A.mesh->log(i).tx && strstr(A.mesh->log(i).summary, "2 ")) k++;
+    return k;
+  };
+  CHECK(!B.mesh->neighborLoraOk() && B.mesh->sendNeighborInfo(), "h\xC3\xA1 vizinhos");
+  run(5000);
+  CHECK(heard() == 0, "no canal p\xC3\xBA" "blico n\xC3\xA3o sai pelo r\xC3\xA1" "dio");
+  c.channel[0].pskLen = 16;
+  for (int i = 0; i < 16; i++) c.channel[0].psk[i] = uint8_t(i + 9);
+  for (Node3* x : g_nodes) x->mesh->applyConfig();
+  CHECK(B.mesh->neighborLoraOk() && B.mesh->sendNeighborInfo(), "canal privado");
+  run(5000);
+  CHECK(heard() == 1, "sai pelo r\xC3\xA1" "dio e A l\xC3\xAA os 2 vizinhos");
+  c.neighbor.overLora = false;
+  B.mesh->sendNeighborInfo();
+  run(5000);
+  CHECK(heard() == 1, "desligado no r\xC3\xA1" "dio: s\xC3\xB3 para a app");
+  g_nodes.clear();
+  config::reset();
+}
+
 static void testFrequencyAndAirtime() {
   const mesh::Region* eu = mesh::regionByCode(3);
   for (size_t i = 0; mesh::presetAt(i); i++) {
@@ -778,6 +815,7 @@ int main() {
   testFrequencyAndAirtime();
   testMesh();
   testPrivateChannel();
+  testNeighborInfo();
   testPersistence();
   testPkiVectors();
   testPkiMesh();

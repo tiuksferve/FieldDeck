@@ -25,6 +25,7 @@
 #include "app/messages.h"
 #include "app/metrics.h"
 #include "app/nodedb.h"
+#include "app/psram.h"
 #include "app/platform.h"
 #include "app/tz.h"
 #include "board.h"
@@ -274,7 +275,10 @@ static bool exportKml(char* msg, size_t cap) {
 }
 
 // ── espectro ────────────────────────────────────────────────────────────────
-static spec::Spectrum g_spec;
+static spec::Spectrum& spectrum() {  // 13 KB, na PSRAM
+  static spec::Spectrum& s = psram::cold<spec::Spectrum>();
+  return s;
+}
 static bool g_scanning = false;
 static float measureRssi(float mhz) { return g_radio.rssiAt(mhz); }
 
@@ -282,7 +286,7 @@ static bool scanSet(bool on) {
   if (on) {
     g_eng->pause(true, millis());
     g_radioNet = 0xFF;  // ninguém transmite
-    g_scanning = g_radio.scanBegin(g_spec.span().bwKHz);
+    g_scanning = g_radio.scanBegin(spectrum().span().bwKHz);
     if (!g_scanning) g_eng->pause(false, millis());
   } else if (g_scanning) {
     g_scanning = false;
@@ -457,7 +461,7 @@ void setup() {
 
   ui::MapDeps deps{g_eng,  g_store, saveCfg, exportKml,    clearSamples,       reboot,
                    rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
-                   &g_spec, scanSet, netFreq};
+                   &spectrum(), scanSet, netFreq};
   deps.dutyHeld = dutyHeld;
   deps.airInfo = [](AirInfo& a) { g_radio.airInfo(a); };
   ui::begin(deps);
@@ -538,7 +542,7 @@ void loop() {
   const GpsState& g = gps::state();
   g_eng->setPosition(g.fix, g.lat, g.lon, platform::epoch());
   g_eng->loop(millis());
-  if (g_scanning) g_spec.tick(measureRssi, 12, millis());  // ~12 frequências por volta
+  if (g_scanning) spectrum().tick(measureRssi, 12, millis());  // ~12 frequências por volta
   power::update();
   ui::loop();
   delay(2);

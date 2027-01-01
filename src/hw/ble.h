@@ -36,6 +36,9 @@ size_t read(uint8_t* out, size_t cap);
 // Meshtastic: o loop vai enchendo a fila que a app lê em FromRadio.
 bool fromRadioSpace();
 void pushFromRadio(const uint8_t* buf, size_t len);
+// O loop diz se ainda há coisas por pôr na fila: uma leitura que a apanhe vazia
+// a meio da configuração espera um pouco em vez de responder "não há mais".
+void setMore(bool more);
 // NUS: um frame para a app (notify).
 bool notifyFull();
 bool notify(const uint8_t* buf, size_t len);
@@ -44,5 +47,14 @@ bool notify(const uint8_t* buf, size_t len);
 bool takeDisconnected();
 bool takePairing();    // alguém começou a ligar: mostrar o PIN
 bool takeConnected();  // emparelhado e cifrado
+bool takeProbe();      // a app está calada há muito: mandar-lhe qualquer coisa
+bool takeWrongPin();   // o PIN escrito no telemóvel não é o desta app
+bool takeBadKey();     // o telemóvel tem outra chave: é preciso eliminá-lo e emparelhar de novo
+void note(const char* text);  // acrescenta uma linha ao registo
+bool takeNotSaved();   // a chave do telemóvel não coube na NVS
+// A app disse que ia desligar: se não fechar a ligação, fechamos nós.
+void bye();
+// Uma linha do registo (ligações, cifra, motivos) para o cartão; false = não há mais.
+bool takeLog(char* out, size_t cap);
 
 }  // namespace ble

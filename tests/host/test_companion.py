@@ -67,6 +67,17 @@ async def main(sim_path):
         check(abs(si.get("adv_lat", 0) - 38.7369) < 1e-4, "posição")
         check(si.get("adv_type") == 1, "papel: chat (companion)")
 
+        # logo ao ligar o rádio manda: o que a app envie sozinha é recusado
+        r = await mc.commands.set_name("Intruso")
+        check(r.type == EventType.ERROR, "nome no arranque recusado")
+        r = await mc.commands.set_tx_power(3)
+        check(r.type == EventType.ERROR, "potência no arranque recusada")
+        r = await mc.commands.set_channel(2, "Intruso", os.urandom(16))
+        check(r.type == EventType.ERROR, "canal no arranque recusado")
+        r = await mc.commands.send_appstart()
+        check(r.payload.get("name") == "T-Deck CT7" and r.payload.get("tx_power") != 3, "o rádio ficou como estava")
+        await asyncio.sleep(5)
+
         r = await mc.commands.send_device_query()
         check(r.type == EventType.DEVICE_INFO and r.payload.get("fw ver") == 14, "DEVICE_QUERY (versão 14)")
         check(r.payload.get("model") == "LILYGO T-Deck Plus", f"modelo ({r.payload.get('model')})")
@@ -125,7 +136,7 @@ async def main(sim_path):
         # definições do nó
         r = await mc.commands.set_name("CT7BRA movel")
         check(r.type == EventType.OK, "SET_ADVERT_NAME")
-        r = await mc.commands.send_appstart()
+        r = await mc.commands.send_appstart()  # reler não volta a fechar a porta
         check(r.payload.get("name") == "CT7BRA movel", "nome novo no SELF_INFO")
         r = await mc.commands.set_tx_power(10)
         check(r.type == EventType.OK, "potência TX")

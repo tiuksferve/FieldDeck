@@ -22,8 +22,14 @@ static constexpr float DURATION = 6.0f;    // depois disto o aviso fecha-se sozi
 static constexpr uint32_t BG = 0x0D1015;
 
 static uint32_t C[4];                      // principal, claro, escuro, tinta
-static uint32_t grid[SH][SW];              // 0 = vazio; senão cor | 1 << 24
-static int16_t from[SH][SW][2];
+struct Blocks {
+  uint32_t grid[SH][SW];  // 0 = vazio; senão cor | 1 << 24
+  int16_t from[SH][SW][2];
+};
+static Blocks& bk() {
+  static Blocks& b = psram::cold<Blocks>();
+  return b;
+}
 static uint8_t delay[SH][SW];
 static uint8_t glow[SH + 2 * GL][SW + 2 * GL];
 static char who[40];
@@ -33,11 +39,11 @@ static bool active = false;
 
 static inline void rect(int x, int y, int w, int h, uint32_t c) { boot::rect(x, y, w, h, c); }
 static inline void blendRect(int x, int y, int w, int h, uint32_t c, int a) { boot::rect(x, y, w, h, c, a); }
-static inline bool on(int x, int y) { return x >= 0 && y >= 0 && x < SW && y < SH && grid[y][x]; }
+static inline bool on(int x, int y) { return x >= 0 && y >= 0 && x < SW && y < SH && bk().grid[y][x]; }
 
 // envelope fechado: corpo, aba mais clara com o bico a 3/5 da altura, dobras, selo e contorno
 static void buildMail() {
-  memset(grid, 0, sizeof(grid));
+  memset(bk().grid, 0, sizeof(bk().grid));
   const float half = SW / 2.0f, my = SH * 0.6f, fy = SH * 0.5f;
   const uint32_t body = C[0], flap = mix(C[0], C[1], 120), fold = mix(C[0], C[2], 90), shade = mix(C[0], C[2], 50);
   for (int j = 0; j < SH; j++)
@@ -50,15 +56,15 @@ static void buildMail() {
       if (j < f) c = j <= 2 ? mix(flap, 0xFFFFFF, 60) : flap;
       if (fabsf(j + 0.5f - f) < 0.9f) c = C[2];
       if (i == 0 || j == 0 || i == SW - 1 || j == SH - 1) c = C[2];
-      grid[j][i] = (1u << 24) | c;
+      bk().grid[j][i] = (1u << 24) | c;
     }
   for (int i = 1; i < SW - 1; i++)
-    if ((grid[1][i] & 0xFFFFFF) != C[2]) grid[1][i] = (1u << 24) | mix(C[1], 0xFFFFFF, 90);
+    if ((bk().grid[1][i] & 0xFFFFFF) != C[2]) bk().grid[1][i] = (1u << 24) | mix(C[1], 0xFFFFFF, 90);
   const int sx = SW / 2, sy = int(my);
   for (int y = -2; y <= 2; y++)
     for (int x = -2; x <= 2; x++) {
       const int d = x * x + y * y;
-      if (d <= 5) grid[sy + y][sx + x] = (1u << 24) | (d >= 4 ? C[2] : d <= 1 ? 0xFFFFFF : C[1]);
+      if (d <= 5) bk().grid[sy + y][sx + x] = (1u << 24) | (d >= 4 ? C[2] : d <= 1 ? 0xFFFFFF : C[1]);
     }
   for (int y = 0; y < SH + 2 * GL; y++)
     for (int x = 0; x < SW + 2 * GL; x++) {
@@ -75,8 +81,8 @@ static void buildMail() {
   for (int y = 0; y < SH; y++)
     for (int x = 0; x < SW; x++) {
       const float an = boot::frand() * 6.2831853f, r = 90 + boot::frand() * 50;
-      from[y][x][0] = int16_t(cosf(an) * r);
-      from[y][x][1] = int16_t(sinf(an) * r);
+      bk().from[y][x][0] = int16_t(cosf(an) * r);
+      bk().from[y][x][1] = int16_t(sinf(an) * r);
       delay[y][x] = uint8_t(boot::frand() * 35);
     }
 }
@@ -129,13 +135,13 @@ static void draw(float t) {
   if (t < FORM) {
     for (int y = 0; y < SH; y++)
       for (int x = 0; x < SW; x++) {
-        const uint32_t c = grid[y][x];
+        const uint32_t c = bk().grid[y][x];
         if (!c) continue;
         const float e = ease((t - 0.35f - delay[y][x] / 100.0f) / 0.55f);
         if (e <= 0) continue;
         const int tx = ox + x * NP, ty = oy + y * NP;
-        const int px = int(lroundf(cx + from[y][x][0] + (tx - cx - from[y][x][0]) * e));
-        const int py = int(lroundf(cy + from[y][x][1] + (ty - cy - from[y][x][1]) * e));
+        const int px = int(lroundf(cx + bk().from[y][x][0] + (tx - cx - bk().from[y][x][0]) * e));
+        const int py = int(lroundf(cy + bk().from[y][x][1] + (ty - cy - bk().from[y][x][1]) * e));
         rect(px, py, NP, NP, mix(C[1], c & 0xFFFFFF, int(e * 256)));
       }
   } else {
@@ -151,7 +157,7 @@ static void draw(float t) {
       }
     for (int y = 0; y < SH; y++)
       for (int x = 0; x < SW; x++)
-        if (grid[y][x]) rect(ox + x * NP, oy + y * NP, NP, NP, grid[y][x] & 0xFFFFFF);
+        if (bk().grid[y][x]) rect(ox + x * NP, oy + y * NP, NP, NP, bk().grid[y][x] & 0xFFFFFF);
     for (int j = 0; j < 2; j++) {  // ondas a sair
       const float r = fmodf(kt * 60 + j * 30, 60);
       ring8(cx, cy, 72 + int(r), C[1], int(clampf(1 - r / 60) * 170));

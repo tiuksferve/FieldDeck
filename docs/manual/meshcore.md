@@ -153,6 +153,15 @@ or a long press turns the conversation's sound on or off.
 In the MeshCore app, look for `MeshCore-<node name>` and pair with the 6-digit PIN
 shown on the T-Deck. The private key never leaves the T-Deck.
 
+Each app has its own PIN: M-Powered's does not work in MeshCore. The PIN stays on
+the screen while you pair, and a wrong one is reported. If pairing keeps failing,
+the T-Deck waits longer between attempts: remove it from the phone's Bluetooth list
+and pair again.
+
+**Settings memory:** all apps share a small internal memory for settings and
+pairings. **Settings › System** shows how much is free. If you used this project when it
+was called MeshDeck, **Clear MeshDeck leftovers** deletes those old settings and keys.
+
 ## The clock
 
 MeshCore needs the right time for its messages. With GPS, the time comes from it.

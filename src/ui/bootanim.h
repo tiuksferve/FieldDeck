@@ -119,7 +119,10 @@ struct State {
   uint8_t link[32][2];
   int nlinks = 0;
 };
-static State S;
+static State& S() {  // só serve no arranque: fica na PSRAM
+  static State& s = psram::cold<State>();
+  return s;
+}
 
 // Fundo: azul-noite em gradiente vertical (o do DashDeck, um pouco mais claro ao meio).
 static uint32_t bgAt(int y) {
@@ -133,40 +136,40 @@ static const int16_t MT_P[10][2] = {{30, 146}, {72, 106}, {104, 162}, {142, 120}
 static constexpr float MT_HOP = 0.42f, MT_START = 1.7f, MT_CYCLE = 2.8f;
 
 static void meshInit() {
-  S.nlinks = 0;
+  S().nlinks = 0;
   for (int i = 0; i < 10; i++)
     for (int j = i + 1; j < 10; j++) {
       const float dx = MT_P[i][0] - MT_P[j][0], dy = MT_P[i][1] - MT_P[j][1];
-      if (dx * dx + dy * dy < 82.0f * 82.0f && S.nlinks < 32) {
-        S.link[S.nlinks][0] = uint8_t(i);
-        S.link[S.nlinks][1] = uint8_t(j);
-        S.nlinks++;
+      if (dx * dx + dy * dy < 82.0f * 82.0f && S().nlinks < 32) {
+        S().link[S().nlinks][0] = uint8_t(i);
+        S().link[S().nlinks][1] = uint8_t(j);
+        S().nlinks++;
       }
     }
-  for (int i = 0; i < 10; i++) S.hop[i] = -1;
-  S.hop[0] = 0;  // o T-Deck
+  for (int i = 0; i < 10; i++) S().hop[i] = -1;
+  S().hop[0] = 0;  // o T-Deck
   for (int h = 0; h < 10; h++)
-    for (int l = 0; l < S.nlinks; l++) {
-      const int a = S.link[l][0], b = S.link[l][1];
-      if (S.hop[a] == h && S.hop[b] < 0) S.hop[b] = int8_t(h + 1);
-      if (S.hop[b] == h && S.hop[a] < 0) S.hop[a] = int8_t(h + 1);
+    for (int l = 0; l < S().nlinks; l++) {
+      const int a = S().link[l][0], b = S().link[l][1];
+      if (S().hop[a] == h && S().hop[b] < 0) S().hop[b] = int8_t(h + 1);
+      if (S().hop[b] == h && S().hop[a] < 0) S().hop[a] = int8_t(h + 1);
     }
 }
 
 static void meshDraw(float t) {
-  const uint32_t acc = S.accent;
-  for (int l = 0; l < S.nlinks; l++) {
-    const int a = S.link[l][0], b = S.link[l][1];
+  const uint32_t acc = S().accent;
+  for (int l = 0; l < S().nlinks; l++) {
+    const int a = S().link[l][0], b = S().link[l][1];
     const float k = clampf((t - 0.8f - 0.08f * (a < b ? a : b)) / 0.4f);
     if (k > 0) line(MT_P[a][0], MT_P[a][1], MT_P[b][0], MT_P[b][1], acc, int(70 * k));
   }
   const float c = t >= MT_START ? fmodf(t - MT_START, MT_CYCLE) : -1;
   if (c >= 0) {
-    for (int l = 0; l < S.nlinks; l++) {  // o pacote corre de cada nó para os do salto seguinte
-      int a = S.link[l][0], b = S.link[l][1];
-      if (S.hop[a] > S.hop[b]) std::swap(a, b);
-      if (S.hop[b] != S.hop[a] + 1) continue;
-      const float s = (c - S.hop[a] * MT_HOP) / MT_HOP;
+    for (int l = 0; l < S().nlinks; l++) {  // o pacote corre de cada nó para os do salto seguinte
+      int a = S().link[l][0], b = S().link[l][1];
+      if (S().hop[a] > S().hop[b]) std::swap(a, b);
+      if (S().hop[b] != S().hop[a] + 1) continue;
+      const float s = (c - S().hop[a] * MT_HOP) / MT_HOP;
       if (s < 0 || s > 1) continue;
       for (int k = 3; k >= 0; k--) {
         const float f = clampf(s - k * 0.07f);
@@ -175,8 +178,8 @@ static void meshDraw(float t) {
       }
     }
     for (int i = 0; i < 10; i++) {  // onda quando o pacote chega
-      const float d = c - S.hop[i] * MT_HOP;
-      if (S.hop[i] >= 0 && d >= 0 && d < 0.7f) ring(MT_P[i][0], MT_P[i][1], 6 + d * 24, acc, int((1 - d / 0.7f) * 190));
+      const float d = c - S().hop[i] * MT_HOP;
+      if (S().hop[i] >= 0 && d >= 0 && d < 0.7f) ring(MT_P[i][0], MT_P[i][1], 6 + d * 24, acc, int((1 - d / 0.7f) * 190));
     }
   }
   for (int i = 0; i < 10; i++) {
@@ -215,7 +218,7 @@ static void device(float x, uint32_t glow) {
 }
 
 static void meshcoreDraw(float t) {
-  const uint32_t acc = S.accent;
+  const uint32_t acc = S().accent;
   for (int x = 0; x < W; x++) {  // serras
     const int yf = int(hillFar(x)), yn = int(hillNear(x));
     for (int y = yf; y < BAND_Y1; y++) put(x, y, y >= yn ? 0x0C1424 : 0x17213A);
@@ -353,10 +356,10 @@ static void mapperDraw(float t) {
   line(GW_X, GW_Y + 10, GW_X - 5, GW_Y + 18, 0xC8D0E0, ga);
   line(GW_X, GW_Y + 10, GW_X + 5, GW_Y + 18, 0xC8D0E0, ga);
   line(GW_X, GW_Y - 4, GW_X, GW_Y + 10, 0xC8D0E0, ga);
-  disc(GW_X, GW_Y - 5, 2.2f, S.accent, ga);
+  disc(GW_X, GW_Y - 5, 2.2f, S().accent, ga);
   if (t > 0.6f) {
-    ring(GW_X, GW_Y - 5, 5 + pulse * 22, S.accent, int((1 - pulse / 1.5f) * 170));
-    ring(GW_X, GW_Y - 5, 5 + fmodf(t + 0.75f, 1.5f) * 22, S.accent, int((1 - fmodf(t + 0.75f, 1.5f) / 1.5f) * 120));
+    ring(GW_X, GW_Y - 5, 5 + pulse * 22, S().accent, int((1 - pulse / 1.5f) * 170));
+    ring(GW_X, GW_Y - 5, 5 + fmodf(t + 0.75f, 1.5f) * 22, S().accent, int((1 - fmodf(t + 0.75f, 1.5f) / 1.5f) * 120));
   }
   if (t > 0.6f) {  // quem anda com o T-Deck
     pathAt(head, hx, hy, total);
@@ -381,9 +384,9 @@ static void voiceDraw(float t) {
   rect(mx - 9, my - 22, 18, 30, 0x2A3550);
   disc(mx, my - 22, 9, 0x2A3550);
   disc(mx, my + 8, 9, 0x2A3550);
-  for (int k = 0; k < 5; k++) rect(mx - 6, my - 20 + k * 6, 12, 2, mix(0x2A3550, S.accent, 120));
+  for (int k = 0; k < 5; k++) rect(mx - 6, my - 20 + k * 6, 12, 2, mix(0x2A3550, S().accent, 120));
   const float talk = t > 0.25f ? speechEnv(t * 3.0f + 2.8f) : 0;
-  disc(mx, my - 22, 9, S.accent, int(60 * talk));
+  disc(mx, my - 22, 9, S().accent, int(60 * talk));
   for (int a = 0; a <= 180; a += 3) {  // garfo em U
     const float r = a * 3.14159f / 180;
     disc(mx + 14 * cosf(r), my + 4 + 14 * sinf(r), 1.1f, 0x8090B0);
@@ -395,7 +398,7 @@ static void voiceDraw(float t) {
     const float u = x - 66;
     const float e = speechEnv((t * 3.0f + 2.8f) - u * 0.035f) * clampf((t - 0.25f) * 2) * (1 - u / 120.0f);
     const int a = int(26 * e * (0.6f + 0.4f * sinf(u * 0.9f + t * 20)));
-    for (int y = -a; y <= a; y++) blend(x, my - 6 + y, S.accent, 70 + 150 * (a - abs(y)) / (a + 1));
+    for (int y = -a; y <= a; y++) blend(x, my - 6 + y, S().accent, 70 + 150 * (a - abs(y)) / (a + 1));
   }
   // pacotes cifrados a voar (a cada 0,6 s), com um arco por cima da mesa
   for (int k = 0; k < 4; k++) {
@@ -403,8 +406,8 @@ static void voiceDraw(float t) {
     if (t < 0.6f + k * 0.4f || f < 0) continue;
     const float px = 150 + f * 110, py = my - 6 - 16 * sinf(f * 3.14159f);
     const int al = int(240 * sinf(f * 3.14159f) + 16);
-    rect(int(px) - 5, int(py) - 3, 10, 8, S.accent, al);
-    rect(int(px) - 3, int(py) - 7, 6, 4, S.accent, al / 2);  // asa do cadeado
+    rect(int(px) - 5, int(py) - 3, 10, 8, S().accent, al);
+    rect(int(px) - 3, int(py) - 7, 6, 4, S().accent, al / 2);  // asa do cadeado
     rect(int(px) - 1, int(py) - 1, 2, 3, 0x0A101C, al);
   }
   // o outro T-Deck: ecrã, teclado e ondas a sair do altifalante
@@ -412,13 +415,13 @@ static void voiceDraw(float t) {
   rect(dx - 22, dy - 18, 44, 56, 0x2A3550);
   rect(dx - 18, dy - 14, 36, 24, 0x101828);
   for (int k = 0; k < 6; k++) rect(dx - 15 + k * 5, dy + 2 - int(8 * speechEnv(t * 3.0f - 0.2f + k * 0.3f)), 3,
-                                    1 + int(8 * speechEnv(t * 3.0f - 0.2f + k * 0.3f)), S.accent);
+                                    1 + int(8 * speechEnv(t * 3.0f - 0.2f + k * 0.3f)), S().accent);
   for (int r = 0; r < 3; r++)
     for (int c = 0; c < 6; c++) rect(dx - 17 + c * 6, dy + 16 + r * 6, 4, 4, 0x3A4766);
   if (t > 1.6f)
     for (int k = 0; k < 3; k++) {
       const float w = fmodf(t * 0.9f + k / 3.0f, 1.0f);
-      ring(dx, dy, 30 + w * 26, S.accent, int((1 - w) * 110));
+      ring(dx, dy, 30 + w * 26, S().accent, int((1 - w) * 110));
     }
 }
 
@@ -451,10 +454,10 @@ static void radioDraw(float t) {
     for (int k = 0; k < 4; k++) {  // sinal a descer do satélite
       const float f = fmodf(t * 1.4f + k * 0.25f, 1.0f);
       const float tx = YAGI_X + ux * 24, ty = YAGI_Y + uy * 24;
-      disc(sx + (tx - sx) * f, sy + (ty - sy) * f, 1.3f, S.accent, int(200 * sinf(f * 3.14159f)));
+      disc(sx + (tx - sx) * f, sy + (ty - sy) * f, 1.3f, S().accent, int(200 * sinf(f * 3.14159f)));
     }
     const float w = fmodf(t, 1.0f);
-    ring(sx, sy, 6 + w * 12, S.accent, int((1 - w) * 120));
+    ring(sx, sy, 6 + w * 12, S().accent, int((1 - w) * 120));
     rect(int(sx) - 13, int(sy) - 2, 9, 5, 0x3A7BD5);  // painéis
     rect(int(sx) + 5, int(sy) - 2, 9, 5, 0x3A7BD5);
     for (int k = 0; k < 2; k++) {
@@ -478,7 +481,7 @@ static void radioDraw(float t) {
     const int len = *p == '-' ? 3 : *p == '.' ? 1 : 2;
     if (*p != ' ') {
       const bool lit = now >= at && now < at + len;
-      rect(x, y, len * 3, 2, lit ? S.accent : mix(0x0A101C, S.accent, 70));
+      rect(x, y, len * 3, 2, lit ? S().accent : mix(0x0A101C, S().accent, 70));
     }
     at += len + 1;
     x += (len + 1) * 3;
@@ -493,11 +496,11 @@ static void render(float t) {
     for (int x = 0; x < W; x++) B[y * W + x] = c;
   }
   for (int i = 0; i < 60; i++) {
-    const int sy = S.star[i][1];
-    if (S.app == BOOT_MAPPER && sy >= BAND_Y0 && sy < BAND_Y1) continue;
-    blend(S.star[i][0], sy, 0xDCE6FF, int(70 + 60 * sinf(t * 3 + S.star[i][2])));
+    const int sy = S().star[i][1];
+    if (S().app == BOOT_MAPPER && sy >= BAND_Y0 && sy < BAND_Y1) continue;
+    blend(S().star[i][0], sy, 0xDCE6FF, int(70 + 60 * sinf(t * 3 + S().star[i][2])));
   }
-  switch (S.app) {
+  switch (S().app) {
     case BOOT_MESHTASTIC: meshDraw(t); break;
     case BOOT_MESHCORE: meshcoreDraw(t); break;
     case BOOT_MAPPER: mapperDraw(t); break;
@@ -506,111 +509,111 @@ static void render(float t) {
   }
   // FieldDeck: os pixels voam até ao lugar e fundem-se no texto nítido
   const float melt = clampf((t - 1.45f) / 0.45f);
-  for (int i = 0; i < S.nlogo && melt < 1; i++) {
-    const float e = ease((t - 0.1f - S.dly[i] / 100.0f) / 1.2f);
-    const int x = int(lroundf(S.from[i][0] + (S.cell[i][0] - S.from[i][0]) * e));
-    const int y = int(lroundf(S.from[i][1] + (S.cell[i][1] - S.from[i][1]) * e));
+  for (int i = 0; i < S().nlogo && melt < 1; i++) {
+    const float e = ease((t - 0.1f - S().dly[i] / 100.0f) / 1.2f);
+    const int x = int(lroundf(S().from[i][0] + (S().cell[i][0] - S().from[i][0]) * e));
+    const int y = int(lroundf(S().from[i][1] + (S().cell[i][1] - S().from[i][1]) * e));
     const int sz = e < 1 ? 2 : GRID;
-    rect(x, y, sz, sz, mix(0xFFFFFF, S.accent, int(e * 256)), int((60 + 196 * e) * (1 - melt)));
+    rect(x, y, sz, sz, mix(0xFFFFFF, S().accent, int(e * 256)), int((60 + 196 * e) * (1 - melt)));
   }
-  if (melt > 0) txt(W / 2, LOGO_Y, LOGO, c565(mix(bgAt(LOGO_Y + 17), S.accent, int(melt * 256))), F_BIG,
+  if (melt > 0) txt(W / 2, LOGO_Y, LOGO, c565(mix(bgAt(LOGO_Y + 17), S().accent, int(melt * 256))), F_BIG,
                     textdatum_t::top_center);
   // nome da app: sobe um pouco enquanto aparece
   const float la = clampf((t - 1.7f) / 0.5f);
-  if (la > 0 && S.app == BOOT_MESHTASTIC)
+  if (la > 0 && S().app == BOOT_MESHTASTIC)
     drawMPowered(W / 2 - MPWR_BIG_W / 2, LABEL_Y - 4 + int(6 * (1 - ease(la))), true, int(la * 256));
   else if (la > 0)
-    txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), langEn ? S.labelEn : S.label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
+    txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), langEn ? S().labelEn : S().label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
         F_TITLE, textdatum_t::top_center);
   // créditos
   const int ca = int(clampf((t - 2.2f) / 0.5f) * 256);
   if (ca > 0) {
     char l1[64];
-    snprintf(l1, sizeof(l1), "%s CT7BRA \xC2\xB7 v%s \xC2\xB7 LILYGO T-Deck Plus", langEn ? "by" : "por", S.ver);
+    snprintf(l1, sizeof(l1), "%s CT7BRA \xC2\xB7 v%s \xC2\xB7 LILYGO T-Deck Plus", langEn ? "by" : "por", S().ver);
     txt(W / 2, 183, l1, c565(mix(bgAt(188), 0xC4CCDA, ca)), F_SMALL, textdatum_t::top_center);
-    txt(W / 2, 195, S.libs, c565(mix(bgAt(200), 0x707C92, ca)), F_SMALL, textdatum_t::top_center);
+    txt(W / 2, 195, S().libs, c565(mix(bgAt(200), 0x707C92, ca)), F_SMALL, textdatum_t::top_center);
   }
   // mensagens de arranque, discretas
-  if (S.lines[0][0]) txt(W / 2, 208, S.lines[0], c565(0x3E4860), F_SMALL, textdatum_t::top_center);
-  if (S.lines[1][0]) txt(W / 2, 220, S.lines[1], c565(0x66728A), F_SMALL, textdatum_t::top_center);
-  const float prog = S.done ? 1.0f : fminf(0.9f, t / MIN_S);
+  if (S().lines[0][0]) txt(W / 2, 208, S().lines[0], c565(0x3E4860), F_SMALL, textdatum_t::top_center);
+  if (S().lines[1][0]) txt(W / 2, 220, S().lines[1], c565(0x66728A), F_SMALL, textdatum_t::top_center);
+  const float prog = S().done ? 1.0f : fminf(0.9f, t / MIN_S);
   rect(W / 2 - 60, 237, 120, 2, 0x1A2440);
-  rect(W / 2 - 60, 237, int(120 * prog), 2, S.accent);
+  rect(W / 2 - 60, 237, int(120 * prog), 2, S().accent);
 }
 
 static void start(BootApp app, const char* version) {
-  S.app = app;
+  S().app = app;
   switch (app) {
     case BOOT_MESHTASTIC:
-      S.label = S.labelEn = "";  // no lugar do nome: o logótipo M-Powered
-      S.accent = 0x67EA94;  // verde
-      S.libs = "RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 TinyGPS++ \xC2\xB7 NimBLE \xC2\xB7 Inter";
+      S().label = S().labelEn = "";  // no lugar do nome: o logótipo M-Powered
+      S().accent = 0x67EA94;  // verde
+      S().libs = "RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 TinyGPS++ \xC2\xB7 NimBLE \xC2\xB7 Inter";
       break;
     case BOOT_MESHCORE:
-      S.label = "para MeshCore";
-      S.labelEn = "for MeshCore";
-      S.accent = 0x4AA3FF;  // azul
-      S.libs = "MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 NimBLE \xC2\xB7 Inter";
+      S().label = "para MeshCore";
+      S().labelEn = "for MeshCore";
+      S().accent = 0x4AA3FF;  // azul
+      S().libs = "MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 NimBLE \xC2\xB7 Inter";
       break;
     case BOOT_MAPPER:
-      S.label = "Cobertura";
-      S.labelEn = "Coverage";
-      S.accent = 0xFF9A4D;  // laranja
-      S.libs = "M-Powered + MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
+      S().label = "Cobertura";
+      S().labelEn = "Coverage";
+      S().accent = 0xFF9A4D;  // laranja
+      S().libs = "M-Powered + MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
     case BOOT_RADIO:
-      S.label = "R\xC3\xA1" "dio";
-      S.labelEn = "Radio";
-      S.accent = 0xB89CFF;  // lilás
-      S.libs = "SGP4 \xC2\xB7 CelesTrak \xC2\xB7 REP \xC2\xB7 HamQSL \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
+      S().label = "R\xC3\xA1" "dio";
+      S().labelEn = "Radio";
+      S().accent = 0xB89CFF;  // lilás
+      S().libs = "SGP4 \xC2\xB7 CelesTrak \xC2\xB7 REP \xC2\xB7 HamQSL \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
     case BOOT_VOICE:
-      S.label = "Voz";
-      S.labelEn = "Voice";
-      S.accent = 0xFF7AA2;  // rosa
-      S.libs = "Codec2 \xC2\xB7 RadioLib \xC2\xB7 AES-256-CCM \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
+      S().label = "Voz";
+      S().labelEn = "Voice";
+      S().accent = 0xFF7AA2;  // rosa
+      S().libs = "Codec2 \xC2\xB7 RadioLib \xC2\xB7 AES-256-CCM \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
   }
-  snprintf(S.ver, sizeof(S.ver), "%s", version);
-  S.lines[0][0] = S.lines[1][0] = 0;
-  S.done = false;
+  snprintf(S().ver, sizeof(S().ver), "%s", version);
+  S().lines[0][0] = S().lines[1][0] = 0;
+  S().done = false;
   // Amostra o nome: desenha-o a branco no sprite e guarda os pontos acesos.
   B = static_cast<uint16_t*>(cv.getBuffer());
   cv.fillRect(0, LOGO_Y - 2, W, 44, TFT_BLACK);
   txt(W / 2, LOGO_Y, LOGO, TFT_WHITE, F_BIG, textdatum_t::top_center);
-  S.nlogo = 0;
+  S().nlogo = 0;
   for (int y = LOGO_Y - 2; y < LOGO_Y + 42; y += GRID)
-    for (int x = 0; x < W && S.nlogo < MAXC; x += GRID)
+    for (int x = 0; x < W && S().nlogo < MAXC; x += GRID)
       if (((get(x + 1, y + 1) >> 8) & 255) >= 128) {
-        S.cell[S.nlogo][0] = int16_t(x);
-        S.cell[S.nlogo][1] = int16_t(y);
-        S.nlogo++;
+        S().cell[S().nlogo][0] = int16_t(x);
+        S().cell[S().nlogo][1] = int16_t(y);
+        S().nlogo++;
       }
   seed = 11;
-  for (int i = 0; i < S.nlogo; i++) {
-    S.from[i][0] = int16_t(frand() * W);
-    S.from[i][1] = int16_t(frand() * H);
-    S.dly[i] = uint8_t(frand() * 50);
+  for (int i = 0; i < S().nlogo; i++) {
+    S().from[i][0] = int16_t(frand() * W);
+    S().from[i][1] = int16_t(frand() * H);
+    S().dly[i] = uint8_t(frand() * 50);
   }
   seed = 5;
-  for (auto& s : S.star) {
+  for (auto& s : S().star) {
     s[0] = int16_t(frand() * W);
     s[1] = int16_t(frand() * 200);
     s[2] = int16_t(frand() * 6);
   }
   if (app == BOOT_MESHTASTIC) meshInit();
-  S.t0 = millis();
-  S.on = true;
+  S().t0 = millis();
+  S().on = true;
 }
 
 static void frame() {
-  render((millis() - S.t0) / 1000.0f);
+  render((millis() - S().t0) / 1000.0f);
   present();
 }
 
 static void addLine(const char* line) {
-  memcpy(S.lines[0], S.lines[1], sizeof(S.lines[0]));
-  snprintf(S.lines[1], sizeof(S.lines[1]), "%s", line);
+  memcpy(S().lines[0], S().lines[1], sizeof(S().lines[0]));
+  snprintf(S().lines[1], sizeof(S().lines[1]), "%s", line);
 }
 
 // Continua a animar durante ms (pára se o relógio não andar, como no simulador).
@@ -630,21 +633,21 @@ static void wait(uint32_t ms) {
 
 // Um passo do arranque: guarda a mensagem e desenha um quadro.
 static void splash(BootApp app, const char* version, const char* line) {
-  if (!boot::S.on) boot::start(app, version);
+  if (!boot::S().on) boot::start(app, version);
   boot::addLine(line);
   boot::frame();
 }
 
 static void bootWait(uint32_t ms) {
-  if (boot::S.on) boot::wait(ms);
+  if (boot::S().on) boot::wait(ms);
 }
 
 // Fim do arranque: anima até MIN_S; qualquer tecla salta.
 static void bootDone() {
-  if (!boot::S.on) return;
-  boot::S.done = true;
+  if (!boot::S().on) return;
+  boot::S().done = true;
   uint32_t last = millis();
-  while ((millis() - boot::S.t0) / 1000.0f < boot::MIN_S) {
+  while ((millis() - boot::S().t0) / 1000.0f < boot::MIN_S) {
     InputEvent ev;
     if (input::next(ev)) break;
     boot::frame();
@@ -654,10 +657,10 @@ static void bootDone() {
     last = now;
   }
   boot::frame();
-  boot::S.on = false;
+  boot::S().on = false;
 }
 
 // Só para o simulador: redesenha o quadro do instante atual.
 static void bootRedraw() {
-  if (boot::S.on) boot::frame();
+  if (boot::S().on) boot::frame();
 }

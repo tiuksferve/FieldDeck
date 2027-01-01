@@ -35,6 +35,7 @@ void Mesh::begin(uint32_t localNum, RadioIface* radio, LocalInfoFn localInfo) {
   nextNodeInfoMs_ = bootMs_ + 30000;
   nextTelemetryMs_ = bootMs_ + 90000;
   nextPositionMs_ = bootMs_ + 60000;
+  nextNeighborMs_ = bootMs_ + 600000;  // dá tempo a ouvir os vizinhos
 }
 
 // Decifra com o primeiro canal cujo hash bate e que dê um Data válido; -1 se nenhum.
@@ -811,6 +812,49 @@ void Mesh::sendTelemetry() {
   sendData(BROADCAST, 0, d, false);
 }
 
+bool Mesh::neighborLoraOk() const {
+  const ChannelCfg& ch = config::get().channel[0];
+  const bool defName = !ch.name[0] || !strcmp(ch.name, preset_->name);
+  const bool defKey = ch.pskLen == 1 && ch.psk[0] == 1;
+  return !(defName && defKey) || freq_ != channelFrequency(*region_, *preset_, preset_->name, 0);
+}
+
+bool Mesh::sendNeighborInfo() {
+  const NeighborCfg& nc = config::get().neighbor;
+  const uint32_t now = platform::millis32();
+  NeighborInfo ni;
+  ni.nodeId = local_;
+  for (size_t i = 0; i < nodes_.count(); i++) {
+    const Node& n = nodes_.at(i);
+    if (n.num == local_ || n.hops != 0 || n.viaMqtt || !n.lastHeardMs || (now - n.lastHeardMs) / 1000 > nc.secs * 2) continue;
+    // Com mais de 10, ficam os que se ouvem melhor.
+    int at = ni.count;
+    if (ni.count == MAX_NEIGHBORS) {
+      at = 0;
+      for (int k = 1; k < int(MAX_NEIGHBORS); k++) if (ni.snr[k] < ni.snr[at]) at = k;
+      if (ni.snr[at] >= n.snr) continue;
+    } else {
+      ni.count++;
+    }
+    ni.neighbor[at] = n.num;
+    ni.snr[at] = n.snr;
+  }
+  if (!ni.count) return false;
+  Data d;
+  d.portnum = PORT_NEIGHBORINFO;
+  d.payloadLen = uint16_t(encodeNeighborInfo(ni, nc.secs, d.payload, sizeof(d.payload)));
+  if (!d.payloadLen) return false;
+  if (observer_) {
+    Header h;
+    h.from = local_;
+    h.to = BROADCAST;
+    h.id = newId();
+    observer_->onPacket(h, d, 0, 0, 0, false);
+  }
+  if (nc.overLora && neighborLoraOk()) sendData(BROADCAST, 0, d, false);
+  return true;
+}
+
 bool Mesh::canTransmit(size_t len, uint32_t now) {
   if (!radio_->txAllowed(len)) return false;
   if (region_->dutyCycle >= 100) return true;
@@ -832,6 +876,9 @@ void Mesh::periodic(uint32_t now) {
     nextTelemetryMs_ = now + c.telemetryMin * 60000UL;
     sendTelemetry();
   }
+  if (c.neighbor.enabled && int32_t(now - nextNeighborMs_) >= 0)
+    // Sem vizinhos ainda, tenta-se daí a 10 minutos.
+    nextNeighborMs_ = now + (sendNeighborInfo() ? c.neighbor.secs * 1000UL : 600000UL);
 }
 
 void Mesh::loop() {

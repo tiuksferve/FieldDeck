@@ -218,6 +218,27 @@ press turns the sound of that conversation on or off.
 Meshtastic app, look for `FieldDeck_xxxx` and pair with the 6-digit PIN shown on
 the T-Deck. What you write on one side appears on the other.
 
+Each app has its own PIN: M-Powered's does not work in MeshCore. The PIN stays on
+the screen while you pair, and a wrong one is reported. If pairing keeps failing,
+the T-Deck waits longer between attempts: remove it from the phone's Bluetooth list
+and pair again.
+
+When it connects, the T-Deck's settings apply: what the app sends by itself in the
+first seconds is refused. After that, what you change in the app is accepted, and
+what you change on the T-Deck shows up in the app. This includes two modules, also
+found in **Settings**:
+
+- **Neighbour info**: sends the list of nodes you hear directly, every 4 hours or
+  more. The list always goes to the phone app. *over LoRa too* also sends it over
+  the radio, except on the default public channel, as in the official firmware.
+- **MQTT**: server, username, password, root topic and options. The T-Deck stores
+  them, shows them and returns them to the app, but **does not connect to the MQTT
+  server**, either by itself or through the phone.
+
+**Settings memory:** all apps share a small internal memory for settings and
+pairings. **Settings › System** shows how much is free. If you used this project when it
+was called MeshDeck, **Clear MeshDeck leftovers** deletes those old settings and keys.
+
 ## What is saved
 
 In the `/fielddeck/meshtastic/` folder on the card:
@@ -225,6 +246,7 @@ In the `/fielddeck/meshtastic/` folder on the card:
 - `nodes.bin` and `messages.bin`: nodes and messages. They are restored at boot and
   their ages stay correct;
 - `packets.csv`: the Sniffer log;
+- `bluetooth.csv`: phone app connections, useful when the app does not connect;
 - `channels.txt`: channels to import (URLs or `Name;PSK` lines);
 - `keys.txt`: only if you export the keys (delete it once you have stored it).
 

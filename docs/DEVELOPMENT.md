@@ -196,6 +196,11 @@ Each app has its own NVS namespace and SD folder (`src/app/appinfo.h`):
 | Voice | `fd-voice` | `/fielddeck/voz/` |
 | *shared* | `fd-shared` (Wi-Fi, map style) | `/maps/`, `/maps/osm/` |
 
+NVS is only 20 KB, shared by every app, and one page is always kept in reserve. M-Powered
+settings are packed (`src/app/nvspack.h`); free space and the old MeshDeck namespaces are in
+`src/hw/nvsroom.h`. Large, rarely used buffers go to PSRAM with `psram::cold` (`src/app/psram.h`),
+leaving internal RAM for Bluetooth, Wi-Fi and TLS.
+
 Coverage also **reads** the settings of M-Powered and MeshCore, and the MeshCore contacts.
 Its only write there is a MeshCore identity, if none exists yet.
 

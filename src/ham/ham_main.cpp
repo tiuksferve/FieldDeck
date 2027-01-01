@@ -16,6 +16,7 @@
 #include <time.h>
 
 #include "app/appinfo.h"
+#include "app/psram.h"
 #include "app/platform.h"
 #include "app/tz.h"
 #include "board.h"
@@ -117,7 +118,7 @@ static int loadLog() {
   if (!storage::readBegin(LOG_FILE)) return 0;
   hamlog::AdifReader r;
   r.onQso = onLoadQso;
-  static char buf[2048];
+  static char (&buf)[2048] = psram::cold<char[2048]>();
   size_t n;
   while ((n = storage::readChunk(buf, sizeof(buf))) > 0) r.feed(buf, n);
   storage::readEnd();
@@ -146,7 +147,7 @@ static bool logRewrite(char* msg, size_t cap) {
   if (!storage::ok()) { snprintf(msg, cap, TR("Sem cart\xC3\xA3o SD", "No SD card")); return false; }
   storage::flush();
   if (!storage::writeBegin(LOG_FILE)) { snprintf(msg, cap, TR("Erro a escrever no cart\xC3\xA3o", "SD card write error")); return false; }
-  static char rec[1024];
+  static char (&rec)[1024] = psram::cold<char[1024]>();
   size_t n = hamlog::adifHeader(rec, sizeof(rec), g_ver);
   bool ok = storage::writeChunk(rec, n) && storage::writeChunk("\n", 1);
   const hamlog::Station st = station();
@@ -178,7 +179,7 @@ static bool exportCabrillo(char* msg, size_t cap) {
   ct.version = g_ver;
   storage::flush();
   if (!storage::writeBegin(CAB_FILE)) { snprintf(msg, cap, TR("Erro a escrever no cart\xC3\xA3o", "SD card write error")); return false; }
-  static char buf[1024];
+  static char (&buf)[1024] = psram::cold<char[1024]>();
   bool ok = storage::writeChunk(buf, hamlog::cabrilloHeader(ct, hamlog::cabrilloCategoryMode(*g_log, from), buf, sizeof(buf)));
   int n = 0;
   for (int i = 0; i < g_log->count() && ok; i++) {
@@ -231,7 +232,7 @@ static void wifiInfo(char* out, size_t cap) {
 }
 
 static void loadTransponders() {
-  static sat::Transponder tp[sat::Db::MAX_TP];
+  static sat::Transponder (&tp)[sat::Db::MAX_TP] = psram::cold<sat::Transponder[sat::Db::MAX_TP]>();
   int n = 0;
   struct Ctx {
     sat::Transponder* tp;
@@ -249,7 +250,7 @@ static void loadTransponders() {
 
 static void writeSatsExample() {
   if (!storage::ok() || storage::exists(SATS_EXAMPLE)) return;
-  static sat::Transponder tp[sat::Db::MAX_TP];
+  static sat::Transponder (&tp)[sat::Db::MAX_TP] = psram::cold<sat::Transponder[sat::Db::MAX_TP]>();
   const int n = sat::defaultTransponders(tp, sat::Db::MAX_TP);
   if (!storage::writeBegin(SATS_EXAMPLE)) return;
   char line[200];
@@ -287,7 +288,7 @@ static int loadRpts() {
 }
 
 static void loadSolar() {
-  static char buf[8192];
+  static char (&buf)[8192] = psram::cold<char[8192]>();
   if (!storage::readText(SOLAR_FILE, buf, sizeof(buf))) return;
   const char* mark = strstr(buf, "<!-- fielddeck ");
   if (mark) g_solarEpoch = uint32_t(strtoul(mark + 14, nullptr, 10));
@@ -361,7 +362,7 @@ static bool update(ui::Update what, char* msg, size_t cap) {
       break;
     }
     case ui::UPD_SOLAR: {
-      static char buf[8192];
+      static char (&buf)[8192] = psram::cold<char[8192]>();
       const size_t room = sizeof(buf) - 40;
       const long n = net::get(SOLAR_URL, buf, room, err, sizeof(err));
       solar::Data d;
@@ -391,7 +392,9 @@ static bool qrzUpload(char* msg, size_t cap) {
   if (!c.qrzKey[0]) { snprintf(msg, cap, TR("Falta a chave da API do QRZ", "QRZ API key missing")); return false; }
   if (!g_log->pendingQrz()) { snprintf(msg, cap, TR("Nada por enviar ao QRZ", "Nothing to send to QRZ")); return true; }
   if (!netUp(msg, cap)) return false;
-  static char rec[1024], body[3200], resp[512];
+  static char (&rec)[1024] = psram::cold<char[1024]>();
+  static char (&body)[3200] = psram::cold<char[3200]>();
+  static char (&resp)[512] = psram::cold<char[512]>();
   char why[96] = "", err[48] = "";
   int sent = 0, failed = 0, fails = 0;
   bool auth = false;
@@ -500,8 +503,8 @@ static void clusterLoop() {
 // ── Morse e avisos ──────────────────────────────────────────────────────────
 static void playMorse(const char* text) {
   const hamcfg::Config& c = hamcfg::get();
-  static morse::Seg seg[600];
-  static sound::Beep beeps[600];
+  static morse::Seg (&seg)[600] = psram::cold<morse::Seg[600]>();
+  static sound::Beep (&beeps)[600] = psram::cold<sound::Beep[600]>();
   const int n = morse::toSegments(text, morse::timing(c.wpm, c.fwpm), seg, 600);
   for (int i = 0; i < n; i++) beeps[i] = sound::Beep{uint16_t(seg[i].on ? c.toneHz : 0), seg[i].ms};
   sound::playSequence(beeps, n);

@@ -22,6 +22,7 @@ constexpr uint32_t NONCE_ONLY_NODES = 69421;
 constexpr int CONFIG_TYPES = 8;   // device … security
 constexpr int MODULE_TYPES = 13;  // mqtt … paxcounter
 constexpr uint32_t MIN_APP_VERSION = 30200;
+constexpr uint8_t ERR_NOT_AUTHORIZED = 33;  // Routing.Error
 constexpr uint8_t QUEUE_MAX = 12;  // Outgoing queue_ do router
 
 // Escreve uma sub-mensagem (construída por fn num buffer temporário).
@@ -152,11 +153,40 @@ void writeConfig(pb::Writer& w, int type, uint32_t pin, const Mesh& mesh_) {
   }
 }
 
-// ModuleConfig.<tipo>: só a telemetria tem algo nosso (o intervalo); o resto vai vazio.
+// ModuleConfig.<tipo>: MQTT, telemetria (o intervalo) e vizinhos; o resto vai vazio.
 void writeModuleConfig(pb::Writer& w, int type) {
   const Config& c = config::get();
   if (type == 5) {  // telemetry
     sub(w, 6, [&](pb::Writer& s) { if (c.telemetryMin) s.u32(1, c.telemetryMin * 60u); });
+    return;
+  }
+  if (type == 0) {  // mqtt
+    const MqttCfg& m = c.mqtt;
+    sub(w, 1, [&](pb::Writer& s) {
+      if (m.enabled) s.boolean(1, true);
+      if (m.address[0]) s.str(2, m.address);
+      if (m.username[0]) s.str(3, m.username);
+      if (m.password[0]) s.str(4, m.password);
+      if (m.encryption) s.boolean(5, true);
+      if (m.json) s.boolean(6, true);
+      if (m.tls) s.boolean(7, true);
+      if (m.root[0]) s.str(8, m.root);
+      if (m.proxy) s.boolean(9, true);
+      if (m.mapReport) s.boolean(10, true);
+      sub(s, 11, [&](pb::Writer& r) {
+        if (m.mapSecs) r.u32(1, m.mapSecs);
+        if (m.mapPrecision) r.u32(2, m.mapPrecision);
+        if (m.mapLocation) r.boolean(3, true);
+      });
+    });
+    return;
+  }
+  if (type == 9) {  // neighbor_info
+    sub(w, 10, [&](pb::Writer& s) {
+      if (c.neighbor.enabled) s.boolean(1, true);
+      s.u32(2, c.neighbor.secs);
+      if (c.neighbor.overLora) s.boolean(3, true);
+    });
     return;
   }
   w.bytes(uint32_t(type) + 1, "", 0);
@@ -285,16 +315,65 @@ void PhoneApi::onSendResult(uint32_t id, uint32_t to, uint8_t error, bool implic
 // ── ToRadio ─────────────────────────────────────────────────────────────────
 void PhoneApi::onDisconnect() {
   state_ = IDLE;
+  push_ = PUSH_ITEMS;
+  settled_ = editing_ = false;
   count_ = head_ = 0;
   for (uint32_t& t : tracked_) t = 0;
 }
 
 void PhoneApi::startConfig(uint32_t nonce) {
+  settling();  // uma app já em uso que peça tudo outra vez não volta ao arranque
   nonce_ = nonce;
   index_ = 0;
   count_ = head_ = 0;  // a app recomeçou: o que estava na fila já não interessa
   state_ = MY_INFO;
+  push_ = PUSH_ITEMS;
   fromNum_++;
+}
+
+bool PhoneApi::settling() {
+  if (!settled_ && state_ == SEND_PACKETS && platform::millis32() - completeMs_ >= SETTLE_MS) settled_ = true;
+  return !settled_;
+}
+
+void PhoneApi::configChanged() {
+  if (state_ == IDLE) return;
+  push_ = 0;  // a meio da configuração inicial, segue logo a seguir
+  fromNum_++;
+}
+
+// Uma definição de cada vez, só com a fila vazia: não tira lugar às mensagens.
+// Vão como respostas de administração não pedidas, que é como a app reconhece
+// uma alteração feita no próprio rádio.
+void PhoneApi::queueNextPush() {
+  const int item = push_++;
+  if (item == 0) {
+    const ::Node* me = nodes_.get(mesh_.localNum());
+    if (!me) return;
+    uint8_t out[360];
+    pb::Writer w(out, sizeof(out));
+    w.u32(1, nextId_++);
+    sub(w, 4, [&](pb::Writer& s) { writeNodeInfo(s, *me, false, true); });
+    if (w.ok()) push(out, w.size());
+    return;
+  }
+  Data d;
+  d.portnum = PORT_ADMIN;
+  pb::Writer w(d.payload, sizeof(d.payload));
+  if (item <= MAX_CHANNELS) {
+    sub(w, 2, [&](pb::Writer& s) { writeChannel(s, item - 1); });
+  } else if (item <= MAX_CHANNELS + 4) {
+    static const int TYPES[] = {0, 1, 4, 5};  // dispositivo, posição, ecrã, LoRa
+    sub(w, 6, [&](pb::Writer& s) { writeConfig(s, TYPES[item - 1 - MAX_CHANNELS], 0, mesh_); });
+  } else {
+    static const int MODULES[] = {5, 0, 9};  // telemetria, MQTT, vizinhos
+    sub(w, 8, [&](pb::Writer& s) { writeModuleConfig(s, MODULES[item - 5 - MAX_CHANNELS]); });
+  }
+  w.bytes(101, passkey_, sizeof(passkey_));
+  if (!w.ok()) return;
+  d.payloadLen = uint16_t(w.size());
+  const uint32_t me = mesh_.localNum();
+  queuePacket(me, me, 0, d, platform::random32(), 0, 0, 0, 0, false, false, 0);
 }
 
 void PhoneApi::handleToRadio(const uint8_t* buf, size_t len) {
@@ -303,8 +382,13 @@ void PhoneApi::handleToRadio(const uint8_t* buf, size_t len) {
   while (r.next(f)) {
     if (f.num == 1 && f.wt == pb::LEN) handlePacket(f.p, f.n);
     else if (f.num == 3) startConfig(f.u32());
-    else if (f.num == 4 && f.v) onDisconnect();
-    // 7 = heartbeat: só mantém a ligação viva
+    else if (f.num == 4 && f.v) {
+      onDisconnect();
+      if (hooks_.bye) hooks_.bye();
+    }
+    // heartbeat: o firmware responde com o estado da fila, e a app usa-o para
+    // saber que a ligação está viva.
+    else if (f.num == 7 && state_ != IDLE) queueQueueStatus(0, true);
   }
 }
 
@@ -333,9 +417,9 @@ void PhoneApi::handlePacket(const uint8_t* p, size_t n) {
   }
   const uint32_t me = mesh_.localNum();
   if (to == me || to == 0) {
-    if (d.portnum == PORT_ADMIN) handleAdmin(id, d.payload, d.payloadLen, d.wantResponse);
+    const uint8_t err = d.portnum == PORT_ADMIN ? handleAdmin(id, d.payload, d.payloadLen, d.wantResponse) : 0;
     queueQueueStatus(id, true);
-    if (wantAck) queueRouting(id, me, 0);
+    if (wantAck || err) queueRouting(id, me, err);
     return;
   }
   const bool ok = mesh_.sendFromApp(to, int(ch), d, wantAck, id, uint8_t(hopLimit));
@@ -351,16 +435,21 @@ void PhoneApi::handlePacket(const uint8_t* p, size_t n) {
 }
 
 // ── AdminMessage para o próprio nó ──────────────────────────────────────────
-void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool wantResponse) {
+uint8_t PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool wantResponse) {
   Config& c = config::get();
   uint8_t resp[MAX_PAYLOAD];
   pb::Writer w(resp, sizeof(resp));
-  bool reply = false, changed = false;
+  bool reply = false, changed = false, refused = false;
   const uint32_t pin = hooks_.blePin ? hooks_.blePin() : 0;
 
   pb::Reader r(p, n);
   pb::Field f;
   while (r.next(f)) {
+    // set_owner / set_channel / set_config / set_module_config no arranque
+    if (f.num >= 32 && f.num <= 35 && settling()) {
+      refused = true;
+      continue;
+    }
     switch (f.num) {
       case 1:  // get_channel_request (índice + 1)
         if (f.v >= 1 && f.v <= MAX_CHANNELS) {
@@ -388,7 +477,7 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
           reply = true;
         }
         break;
-      case 7:  // get_module_config_request: módulos todos desligados
+      case 7:  // get_module_config_request
         if (f.v < MODULE_TYPES) sub(w, 8, [&](pb::Writer& s) { writeModuleConfig(s, int(f.v)); });
         reply = true;
         break;
@@ -493,18 +582,64 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
         }
         break;
       }
-      case 35: {  // set_module_config: o intervalo da telemetria
+      case 35: {  // set_module_config: MQTT, telemetria e vizinhos
         if (f.wt != pb::LEN) break;
         pb::Reader mr(f.p, f.n);
         pb::Field mf;
         while (mr.next(mf)) {
-          if (mf.num != 6 || mf.wt != pb::LEN) continue;
+          if (mf.wt != pb::LEN || (mf.num != 1 && mf.num != 6 && mf.num != 10)) continue;
           pb::Reader tr(mf.p, mf.n);
           pb::Field tf;
+          changed = true;
+          if (mf.num == 1) {  // mqtt (os ausentes valem 0, como no proto3)
+            MqttCfg m;
+            m.address[0] = m.username[0] = m.password[0] = m.root[0] = 0;
+            m.encryption = false;
+            m.mapPrecision = 0;
+            m.mapSecs = 0;
+            while (tr.next(tf)) {
+              switch (tf.num) {
+                case 1: m.enabled = tf.v != 0; break;
+                case 2: if (tf.wt == pb::LEN) tf.str(m.address, sizeof(m.address)); break;
+                case 3: if (tf.wt == pb::LEN) tf.str(m.username, sizeof(m.username)); break;
+                case 4: if (tf.wt == pb::LEN) tf.str(m.password, sizeof(m.password)); break;
+                case 5: m.encryption = tf.v != 0; break;
+                case 6: m.json = tf.v != 0; break;
+                case 7: m.tls = tf.v != 0; break;
+                case 8: if (tf.wt == pb::LEN) tf.str(m.root, sizeof(m.root)); break;
+                case 9: m.proxy = tf.v != 0; break;
+                case 10: m.mapReport = tf.v != 0; break;
+                case 11: {
+                  if (tf.wt != pb::LEN) break;
+                  pb::Reader rr(tf.p, tf.n);
+                  pb::Field rf;
+                  while (rr.next(rf)) {
+                    if (rf.num == 1) m.mapSecs = rf.u32();
+                    else if (rf.num == 2) m.mapPrecision = uint8_t(rf.v > 32 ? 32 : rf.v);
+                    else if (rf.num == 3) m.mapLocation = rf.v != 0;
+                  }
+                  break;
+                }
+                default: break;
+              }
+            }
+            c.mqtt = m;
+            continue;
+          }
+          if (mf.num == 10) {  // neighbor_info
+            NeighborCfg nc;
+            while (tr.next(tf)) {
+              if (tf.num == 1) nc.enabled = tf.v != 0;
+              // Menos de 4 h passa a 6 h, como no firmware.
+              else if (tf.num == 2) nc.secs = tf.u32() < NEIGHBOR_MIN_SECS ? NEIGHBOR_DEFAULT_SECS : tf.u32() > 7 * 86400u ? 7 * 86400u : tf.u32();
+              else if (tf.num == 3) nc.overLora = tf.v != 0;
+            }
+            c.neighbor = nc;
+            continue;
+          }
           c.telemetryMin = 0;
           while (tr.next(tf))
             if (tf.num == 1) c.telemetryMin = uint16_t(tf.v / 60 > 1440 ? 1440 : tf.v / 60);
-          changed = true;
         }
         break;
       }
@@ -526,12 +661,17 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
   }
   if (changed) {
     if (hooks_.applyConfig) hooks_.applyConfig();
-    else { config::save(); mesh_.applyConfig(); }
+    else { config::save(); mesh_.applyConfig(); configChanged(); }
     if (hooks_.changedByApp) hooks_.changedByApp();
   }
-  if (!reply) return;
+  if (refused) {
+    configChanged();  // a app volta a mostrar o que está no rádio
+    if (hooks_.refusedApp) hooks_.refusedApp();
+    return ERR_NOT_AUTHORIZED;
+  }
+  if (!reply) return 0;
   w.bytes(101, passkey_, sizeof(passkey_));
-  if (!w.ok()) return;
+  if (!w.ok()) return 0;
   Data d;
   d.portnum = PORT_ADMIN;
   memcpy(d.payload, resp, w.size());
@@ -539,13 +679,14 @@ void PhoneApi::handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool 
   d.requestId = requestId;
   const uint32_t me = mesh_.localNum();
   queuePacket(me, me, 0, d, platform::random32(), 0, 0, 0, 0, false, false, 0);
+  return 0;
 }
 
 // ── FromRadio ───────────────────────────────────────────────────────────────
 bool PhoneApi::available() const {
   if (state_ == IDLE) return false;
   if (state_ != SEND_PACKETS) return true;
-  return count_ > 0;
+  return count_ > 0 || push_ < PUSH_ITEMS;
 }
 
 size_t PhoneApi::nextConfigItem(uint8_t* out, size_t cap) {
@@ -607,6 +748,7 @@ size_t PhoneApi::nextConfigItem(uint8_t* out, size_t cap) {
       case COMPLETE:
         w.u32(7, nonce_);
         state_ = SEND_PACKETS;
+        completeMs_ = platform::millis32();
         return w.size();
       default:
         return 0;
@@ -617,6 +759,7 @@ size_t PhoneApi::nextConfigItem(uint8_t* out, size_t cap) {
 size_t PhoneApi::getFromRadio(uint8_t* out, size_t cap) {
   if (state_ == IDLE) return 0;
   if (state_ != SEND_PACKETS) return nextConfigItem(out, cap);
+  while (!count_ && push_ < PUSH_ITEMS) queueNextPush();
   if (!count_) return 0;
   const Slot& s = queue_[head_];
   head_ = (head_ + 1) % QUEUE;

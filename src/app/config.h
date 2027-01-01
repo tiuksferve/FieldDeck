@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-constexpr uint16_t CONFIG_VERSION = 7;  // 5: + MQTT; 6: + MQTT por canal; 7: + tema e bússola (as antigas lêem-se como prefixo)
+constexpr uint16_t CONFIG_VERSION = 8;  // 5: + MQTT; 6: + MQTT por canal; 7: + tema e bússola; 8: + módulos MQTT e vizinhos (as antigas lêem-se como prefixo)
 constexpr int MAX_CHANNELS = 8;  // como o firmware (índices 0–7)
 constexpr int AUTO_BUILTINS = 8;
 constexpr int AUTO_CUSTOM = 8;
@@ -17,6 +17,28 @@ struct ChannelCfg {
   uint8_t psk[32] = {0};
   uint8_t pskLen = 0;      // 1 = AQ== (chave por defeito)
   uint8_t positionPrecision = 32;  // 0 = não partilhar posição neste canal
+};
+
+// Módulo MQTT (ModuleConfig.mqtt). O T-Deck não se liga ao servidor: guarda as
+// definições, mostra-as e devolve-as à app. Valores por defeito do firmware.
+struct MqttCfg {
+  bool enabled = false;
+  char address[64] = "mqtt.meshtastic.org";
+  char username[64] = "meshdev";
+  char password[32] = "large4cats";
+  char root[32] = "msh";
+  bool encryption = true, json = false, tls = false, proxy = false;
+  bool mapReport = false, mapLocation = false;
+  uint8_t mapPrecision = 14;
+  uint32_t mapSecs = 3600;
+};
+
+// Módulo NeighborInfo: a lista dos nós que ouvimos diretamente.
+constexpr uint32_t NEIGHBOR_MIN_SECS = 4 * 3600, NEIGHBOR_DEFAULT_SECS = 6 * 3600;
+struct NeighborCfg {
+  bool enabled = false;
+  bool overLora = false;
+  uint32_t secs = NEIGHBOR_DEFAULT_SECS;
 };
 
 enum Who : uint8_t { WHO_ALL = 0, WHO_FAVORITES = 1 };
@@ -94,6 +116,9 @@ struct Config {
   // enchimento; as definições antigas lêem-se como prefixo)
   alignas(8) uint8_t theme = 0;  // 0 = escuro, 1 = claro
   uint8_t compass = 0;           // Navegação: 0 = cima é o rumo do GPS, 1 = norte em cima
+  // ── versão 8 ──
+  alignas(8) MqttCfg mqtt;
+  NeighborCfg neighbor;
 
   Config() {
     channel[0].enabled = true;

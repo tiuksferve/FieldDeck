@@ -372,7 +372,8 @@ make -C tests/host test
   do espectro, o CSV, o KML e o relógio das sondas. No espectro, com sinais
   inventados: as faixas, o fundo, os máximos, a cascata e o modo fixo.
 - **`test_phoneapi.py`** liga a biblioteca oficial `meshtastic` (TCPInterface)
-  ao `phone_sim`: configuração inicial, nós, canais, DM com ACK do destino e
+  ao `phone_sim`: configuração inicial, nós, canais, definições (as do
+  arranque são recusadas, as seguintes aceites), DM com ACK do destino e
   resposta, canal com ACK implícito, texto escrito no T-Deck a chegar à app,
   `set_owner`, `set_config` e `set_channel`.
 - **`test_companion.py`** liga a biblioteca oficial `meshcore` ao
@@ -436,6 +437,11 @@ apaga nem mistura os dados da outra:
 | FieldDeck para MeshCore | `fd-meshcore` | `/fielddeck/meshcore/` |
 | FieldDeck Cobertura | `fd-mapper` | `/fielddeck/mapper/` |
 | FieldDeck Rádio | `fd-radio` | `/fielddeck/radio/` |
+
+A NVS tem só 20 KB, comuns a todas as apps, e uma página fica sempre de reserva. As
+definições do M-Powered vão compactadas (`src/app/nvspack.h`); o espaço livre e os nomes
+antigos do MeshDeck estão em `src/hw/nvsroom.h`. Os blocos grandes e pouco usados vão para
+a PSRAM com `psram::cold` (`src/app/psram.h`).
 
 A Cobertura também **lê** (sem alterar) as definições das outras duas: rádio e
 canais de `fd-meshtastic`, e rádio, identidade e contactos de `fd-meshcore` e
@@ -831,6 +837,12 @@ que o T-Deck continua a funcionar**: o rádio, o ecrã e o teclado não param. A
 app é só mais um cliente do mesmo nó: o que se escreve num lado aparece no
 outro, e os contactos, canais e definições são os mesmos.
 
+**Ao ligar, valem as definições do rádio.** O que a app envie sozinha (nome,
+canais, LoRa…) até 5 segundos depois de ligar é recusado, no M-Powered e no
+MeshCore. A partir daí, o que se mudar na app é aplicado no T-Deck. No M-Powered,
+o que se muda no T-Deck aparece logo na app; a app MeshCore só o lê quando volta
+a pedir as definições (por exemplo, ao ligar de novo).
+
 | Firmware | App | Protocolo | Nome no Bluetooth |
 |---|---|---|---|
 | Meshtastic | Meshtastic (Android/iOS) | PhoneAPI (ToRadio/FromRadio), como o firmware 2.7 | `FieldDeck_xxxx` |
@@ -846,12 +858,21 @@ barra de cima fica cinzento à espera, amarelo a emparelhar e azul com a app
 ligada. Com o Bluetooth desligado o rádio BT nem arranca (não gasta RAM nem
 bateria).
 
+O M-Powered e o MeshCore guardam os emparelhamentos em separado: o mesmo telemóvel
+pode estar emparelhado com os dois. Uma ligação que caia a meio não apaga o
+emparelhamento. Uma app que se despede, ou que deixa de responder durante quase
+dois minutos, perde a ligação para o T-Deck voltar a ficar visível. Com o registo
+CSV ligado, cada ligação fica em `bluetooth.csv` no cartão (endereço reconhecido ou
+não, cifra, motivo do fim). Se um telemóvel emparelhado com um firmware anterior não ligar,
+elimine o T-Deck da lista dele e emparelhe de novo, uma última vez.
+
 O que a app consegue fazer:
 
 - **Meshtastic**: lista de nós, mensagens de canal e diretas (com ACK, ACK
   implícito e falha), traceroute, posição, e mudar o dono, os canais e as
-  configurações LoRa, dispositivo e posição. Os módulos (MQTT, telemetria…)
-  aparecem desligados.
+  configurações LoRa, dispositivo e posição, e os módulos MQTT, telemetria e
+  vizinhos. O MQTT fica só guardado (o T-Deck não se liga ao servidor nem faz de
+  proxy); os outros módulos aparecem vazios.
 - **MeshCore**: contactos, mensagens diretas (as tentativas são da app),
   canais, rooms, login e estado de repetidores, telemetria, descoberta de
   caminho, trace, nome, posição, rádio e potência. A chave privada não sai do

@@ -224,8 +224,9 @@ static size_t nvsEntries(size_t len) { return 2 + (len + 31) / 32; }  // índice
 static bool roomIfRemoved(Preferences& p, const char* old, size_t newLen) {
   uint32_t used = 0, total = 0;
   mc::nvsStats(used, total);
+  constexpr uint32_t RESERVE = 126;  // a página de reserva aparece como livre mas não se usa
   const size_t freed = p.isKey(old) ? nvsEntries(p.getBytesLength(old)) : 0;
-  return total > used && total - used + freed >= nvsEntries(newLen) + 1;
+  return total > used && total - used + freed >= RESERVE + nvsEntries(newLen) + 1;
 }
 static bool putBlob(Preferences& p, const char* key, const void* buf, size_t len) {
   if (!len) return p.isKey(key) ? p.remove(key) : true;

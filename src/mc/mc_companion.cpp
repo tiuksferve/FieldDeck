@@ -364,6 +364,7 @@ void Companion::loop() {
   const bool conn = link_.connected();
   if (conn != wasConnected_) {
     wasConnected_ = conn;
+    started_ = false;
     if (!conn) {
       iterating_ = false;
       appName_[0] = 0;
@@ -402,6 +403,23 @@ void Companion::handle(size_t len) {
   ContactInfo* c = nullptr;
   auto byKey = [&](const uint8_t* pub, int plen) { return n.lookupContactByPubKey(pub, plen); };
 
+  switch (f[0]) {  // o que muda definições do rádio
+    case CMD_SET_ADVERT_NAME:
+    case CMD_SET_ADVERT_LATLON:
+    case CMD_SET_RADIO_PARAMS:
+    case CMD_SET_RADIO_TX_POWER:
+    case CMD_SET_OTHER_PARAMS:
+    case CMD_SET_PATH_HASH_MODE:
+    case CMD_SET_CHANNEL:
+    case CMD_SET_CUSTOM_VAR:
+    case CMD_SET_DEFAULT_FLOOD_SCOPE:
+      if (!settling()) break;
+      if (hooks_.refusedApp) hooks_.refusedApp(f[0]);
+      writeErr(ERR_BAD_STATE);
+      return;
+    default: break;
+  }
+
   switch (f[0]) {
     case CMD_DEVICE_QUERY: {
       if (len < 2) break;
@@ -427,6 +445,10 @@ void Companion::handle(size_t len) {
     case CMD_APP_START: {
       if (len < 8) break;
       strzcpy(appName_, (const char*)&f[8], sizeof(appName_));
+      if (!started_) {  // a app repete-o para reler as definições: conta o primeiro
+        started_ = true;
+        startMs_ = now();
+      }
       iterating_ = false;
       int i = 0;
       out_[i++] = RESP_SELF_INFO;

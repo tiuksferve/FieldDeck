@@ -430,7 +430,7 @@ static int listIndex(int* out, int cap) {  // índices no anel das que passam o 
 }
 
 static void drawList() {
-  static int idx[600];
+  static int (&idx)[600] = psram::cold<int[600]>();
   const int n = listIndex(idx, 600);
   if (listSel >= n) listSel = n ? n - 1 : 0;
   const int RH = 20, y0 = TOP + 2;
@@ -483,7 +483,7 @@ static void drawList() {
 }
 
 static void handleList(const InputEvent& ev) {
-  static int idx[600];
+  static int (&idx)[600] = psram::cold<int[600]>();
   const int n = listIndex(idx, 600);
   if (ev.kind == IN_UP && listSel > 0) listSel--;
   else if (ev.kind == IN_DOWN && listSel + 1 < n) listSel++;
@@ -539,7 +539,7 @@ static void targetText(uint8_t net, char* out, size_t cap) {
 
 // ← → percorre os candidatos (os mais recentes primeiro) e "nenhum".
 static void cycleTarget(uint8_t net, int dir) {
-  static cov::Candidate c[48];
+  static cov::Candidate (&c)[48] = psram::cold<cov::Candidate[48]>();
   const int n = D.eng->port(net).candidates(c, 48);
   uint32_t& t = D.eng->settings.target[net];
   int cur = -1;

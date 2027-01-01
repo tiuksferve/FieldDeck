@@ -21,12 +21,18 @@ struct PhoneHooks {
   uint32_t (*blePin)() = nullptr;
   bool (*setPrivateKey)(const uint8_t key[32]) = nullptr;  // guarda na NVS e aplica
   void (*changedByApp)() = nullptr;    // a app mudou definições: avisar no ecrã
+  void (*bye)() = nullptr;             // a app disse que vai desligar
+  void (*refusedApp)() = nullptr;      // definições do arranque da app recusadas: avisar no ecrã
   const char* firmwareVersion = "2.7.0.fielddeck";
 };
 
 class PhoneApi : public MeshObserver {
  public:
   static constexpr size_t MAX_FRAME = 512;
+  // Ao ligar, o rádio manda: as definições que a app envie sozinha até este tempo
+  // depois de receber a configuração são recusadas (NOT_AUTHORIZED) e ela volta a
+  // receber as do rádio. A partir daí, o que se mudar na app é aceite.
+  static constexpr uint32_t SETTLE_MS = 5000;
 
   PhoneApi(Mesh& mesh, NodeDB& nodes, const PhoneHooks& hooks) : mesh_(mesh), nodes_(nodes), hooks_(hooks) {}
   void begin();
@@ -37,7 +43,11 @@ class PhoneApi : public MeshObserver {
   bool available() const;
   uint32_t fromNum() const { return fromNum_; }   // muda quando há coisas novas (notify)
   void onDisconnect();
+  void probe() { if (state_ != IDLE) queueQueueStatus(0, true); }  // a app ainda lá está?
   bool configured() const { return state_ == SEND_PACKETS; }
+  // As definições mudaram no rádio: a app ligada recebe-as (dono, canais,
+  // dispositivo, posição, ecrã, LoRa e telemetria) sem ter de voltar a ligar.
+  void configChanged();
 
   // MeshObserver
   void onPacket(const mesh::Header& h, const mesh::Data& d, int chIdx, float snr, int16_t rssi, bool pki) override;
@@ -57,7 +67,10 @@ class PhoneApi : public MeshObserver {
 
   void startConfig(uint32_t nonce);
   void handlePacket(const uint8_t* p, size_t n);
-  void handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool wantResponse);
+  // Devolve o erro de encaminhamento a dar à app (0 = aceite).
+  uint8_t handleAdmin(uint32_t requestId, const uint8_t* p, size_t n, bool wantResponse);
+  void queueNextPush();
+  bool settling();  // ainda no arranque desta ligação?
   void queuePacket(uint32_t from, uint32_t to, int ch, const mesh::Data& d, uint32_t id, float snr, int16_t rssi,
                    uint8_t hopLimit, uint8_t hopStart, bool wantAck, bool viaMqtt, uint8_t relay,
                    const uint8_t* pkiKey = nullptr);
@@ -67,6 +80,7 @@ class PhoneApi : public MeshObserver {
   void untrack(uint32_t id);
   bool tracked(uint32_t id) const;
   size_t nextConfigItem(uint8_t* out, size_t cap);
+  static constexpr int PUSH_ITEMS = 16;  // dono + 8 canais + 4 configs + 3 módulos
 
   Mesh& mesh_;
   NodeDB& nodes_;
@@ -80,5 +94,8 @@ class PhoneApi : public MeshObserver {
   int head_ = 0, count_ = 0;
   uint32_t tracked_[TRACKED] = {0};
   uint8_t passkey_[8] = {0};
-  bool editing_ = false, dirty_ = false;
+  bool editing_ = false;
+  bool settled_ = false;       // o arranque desta ligação já passou
+  uint32_t completeMs_ = 0;    // fim da última configuração enviada
+  int push_ = PUSH_ITEMS;  // próxima definição a enviar à app (PUSH_ITEMS = nenhuma)
 };

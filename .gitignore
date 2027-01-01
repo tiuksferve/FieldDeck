@@ -27,3 +27,6 @@ tests/host/sim/screenshots_voice
 tests/host/sim/out-voice/
 tests/host/sim/toasts.txt
 tests/host/airguard_tests
+tests/host/blebonds_tests
+tests/host/config_nvs_tests
+tests/host/nvsroom_tests

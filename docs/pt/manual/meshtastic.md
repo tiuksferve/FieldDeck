@@ -214,6 +214,29 @@ Bluetooth**, ligue o Bluetooth. Na app Meshtastic procure `FieldDeck_xxxx` e
 emparelhe com o PIN de 6 dígitos que aparece no T-Deck. O que escrever num lado
 aparece no outro.
 
+Cada app tem o seu PIN: o do M-Powered não serve no MeshCore. O PIN fica no ecrã
+enquanto emparelha, e um PIN errado é assinalado. Se falhar várias vezes, o T-Deck
+espera mais entre tentativas: elimine-o na lista Bluetooth do telemóvel e volte a
+emparelhar.
+
+Ao ligar, mandam as definições do T-Deck: o que a app envia sozinha nos primeiros
+segundos é recusado. Depois disso, o que mudar na app é aceite, e o que mudar no
+T-Deck aparece na app. Isto inclui dois módulos, que também estão em
+**Configuração**:
+
+- **Informação de vizinhos**: envia a lista dos nós que ouve diretamente, de 4 em
+  4 horas ou mais. A lista vai sempre para a app do telemóvel. *também pelo rádio*
+  envia-a também por LoRa, exceto no canal público de origem, como no firmware
+  oficial.
+- **MQTT**: servidor, utilizador, palavra-passe, tópico raiz e opções. O T-Deck
+  guarda-as, mostra-as e devolve-as à app, mas **não se liga ao servidor MQTT**,
+  nem sozinho nem através do telemóvel.
+
+**Memória de definições:** todas as apps partilham uma pequena memória interna para
+as definições e os emparelhamentos. **Configuração › Sistema** mostra quanto está
+livre. Se usou o projeto quando se chamava MeshDeck, **Limpar restos do MeshDeck**
+apaga essas definições e chaves antigas.
+
 ## O que fica guardado
 
 Na pasta `/fielddeck/meshtastic/` do cartão:
@@ -222,6 +245,7 @@ Na pasta `/fielddeck/meshtastic/` do cartão:
   idades continuam certas ("há 2 h" passa a "há 3 h" depois de uma hora
   desligado);
 - `packets.csv`: o registo do Sniffer;
+- `bluetooth.csv`: as ligações da app do telemóvel, útil quando a app não liga;
 - `channels.txt`: os canais a importar (URLs ou linhas `Nome;PSK`);
 - `keys.txt`: só existe se exportar as chaves (apague-o depois de o guardar).
 

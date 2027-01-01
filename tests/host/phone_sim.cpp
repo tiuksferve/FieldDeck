@@ -167,6 +167,10 @@ int main(int argc, char** argv) {
   PhoneHooks hooks;
   hooks.setTime = setTime;
   hooks.blePin = pin;
+  static int byes = 0;
+  hooks.bye = [] { byes++; };
+  static int refusals = 0;
+  hooks.refusedApp = [] { refusals++; };
   PhoneApi api(*A.mesh, A.db, hooks);
   api.begin();
 
@@ -222,6 +226,25 @@ int main(int argc, char** argv) {
       ConvKey k;
       A.mesh->sendText(k, "escrito no T-Deck");
     }
+    // "-r": alguém mexeu nas definições do T-Deck; "-w": mostra o que está no T-Deck
+    std::string tR = std::string(trigger) + "-r", tW = std::string(trigger) + "-w";
+    if (access(tR.c_str(), F_OK) == 0) {
+      unlink(tR.c_str());
+      c.hopLimit = 6;
+      c.telemetryMin = 45;
+      c.mqtt.json = true;
+      c.neighbor.secs = 8 * 3600;
+      A.mesh->sendNeighborInfo();
+      snprintf(c.longName, sizeof(c.longName), "Mudado no radio");
+      snprintf(c.channel[1].name, sizeof(c.channel[1].name), "Radio1");
+      A.mesh->applyConfig();
+      api.configChanged();
+    }
+    if (access(tW.c_str(), F_OK) == 0) {
+      unlink(tW.c_str());
+      printf("recusas=%d hop=%d ch2=%s dono=%s\n", refusals, c.hopLimit, c.channel[2].name, c.longName);
+      fflush(stdout);
+    }
     timespec ts{0, 2 * 1000000};
     nanosleep(&ts, nullptr);
   }
@@ -231,7 +254,8 @@ int main(int argc, char** argv) {
     printf("msg from=%08x to=%08x ch=%d status=%u text=%s\n", unsigned(m.from), unsigned(m.to), m.channel, m.status,
            m.text);
   }
-  printf("dono=%s/%s hop=%u ch1=%s ch2=%s mqtt=%s tel=%u\n", c.longName, c.shortName, c.hopLimit, c.channel[1].name,
-         c.channel[2].enabled ? c.channel[2].name : "-", c.ignoreMqtt ? "ign" : "-", unsigned(c.telemetryMin));
+  printf("dono=%s/%s hop=%u ch1=%s ch2=%s mqtt=%s tel=%u servidor=%s/%s/%d viz=%d/%u/%d adeus=%d\n", c.longName, c.shortName, c.hopLimit, c.channel[1].name,
+         c.channel[2].enabled ? c.channel[2].name : "-", c.ignoreMqtt ? "ign" : "-", unsigned(c.telemetryMin),
+         c.mqtt.address, c.mqtt.root, c.mqtt.proxy, c.neighbor.enabled, unsigned(c.neighbor.secs), c.neighbor.overLora, byes);
   return 0;
 }

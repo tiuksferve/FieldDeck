@@ -60,6 +60,13 @@ class Preferences {
     return getBytes(k, &v, 2) == 2 ? v : d;
   }
   size_t putUShort(const char* k, uint16_t v) { return put(k, &v, 2); }
+  uint8_t getUChar(const char* k, uint8_t d) {
+    uint8_t v;
+    return getBytes(k, &v, 1) == 1 ? v : d;
+  }
+  size_t putUChar(const char* k, uint8_t v) { return put(k, &v, 1); }
+  bool getBool(const char* k, bool d) { return getUChar(k, d) != 0; }
+  size_t putBool(const char* k, bool v) { return putUChar(k, v); }
 };
 
 struct FakeSerial {

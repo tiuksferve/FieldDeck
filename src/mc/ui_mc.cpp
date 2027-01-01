@@ -304,7 +304,7 @@ static void refreshContacts() {
     bool fav;
     char name[32];
   };
-  static Row rows[MAX_CONTACTS];
+  static Row (&rows)[MAX_CONTACTS] = psram::cold<Row[MAX_CONTACTS]>();
   static uint16_t ord[MAX_CONTACTS];
   int n = 0;
   ContactInfo c;
@@ -867,7 +867,7 @@ static void drawChat() {
     txt(x, hy, f, C_DIM, F_SMALL, textdatum_t::middle_left);
   }
   cv.drawFastHLine(0, TOP + 22, W, C_LINE);
-  static uint16_t idx[mc::MAX_MSGS];
+  static uint16_t (&idx)[mc::MAX_MSGS] = psram::cold<uint16_t[mc::MAX_MSGS]>();
   const int n = chatIndex(idx, mc::MAX_MSGS);
   const int bottom = BOTTOM - (replyTo ? 40 : 26);
   const auto msgId = [&](int k, uint32_t& epoch) {
@@ -977,7 +977,7 @@ static void handleMsgs(const InputEvent& ev) {
     else if (ev.kind == IN_KEY && (ev.key == 'm' || ev.key == 'M') && n) toggleConvSound(list[convSel]);
     return;
   }
-  static uint16_t idx[mc::MAX_MSGS];
+  static uint16_t (&idx)[mc::MAX_MSGS] = psram::cold<uint16_t[mc::MAX_MSGS]>();
   const int total = chatIndex(idx, mc::MAX_MSGS);
   switch (ev.kind) {
     case IN_UP: if (msgSel + 1 < total) msgSel++; break;
@@ -1244,7 +1244,6 @@ static void handleChannels(const InputEvent& ev) {
 }
 
 // ── Mapa ────────────────────────────────────────────────────────────────────
-static MapPt mapPts[MAX_CONTACTS + mc::MAX_DISCOVERED];
 static MapSeg mapSegs[16];
 
 // Repetidor com posição cujo hash (os primeiros hs bytes da chave) é h.
@@ -1258,6 +1257,7 @@ static ContactInfo* repeaterAt(const uint8_t* h, int hs) {
 }
 
 static MapScene buildScene() {
+  static MapPt (&mapPts)[MAX_CONTACTS + mc::MAX_DISCOVERED] = psram::cold<MapPt[MAX_CONTACTS + mc::MAX_DISCOVERED]>();
   MapScene s;
   const GpsState g = myPos();
   s.haveMe = g.fix;
@@ -2041,7 +2041,7 @@ enum CfgField {
   CF_SND_CH_LAST = CF_SND_CH_FIRST + mc::CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_MAP, CF_MAP_LAST = CF_MAP + MAPCF_ROWS - 1,
-  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG, CF_NVS,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG, CF_NVS, CF_NVS_OLD,
   CF_H_ACT, CF_SAVE, CF_SAVE_CONTACTS, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -2155,11 +2155,17 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_NVS: {
       fv.type = FT_INFO;
       lab("Mem\xC3\xB3ria de defini\xC3\xA7\xC3\xB5" "es", "Settings memory");
-      uint32_t u = 0, t = 0;
-      mc::nvsStats(u, t);
-      if (t) snprintf(fv.value, sizeof(fv.value), L("%u%% livre", "%u%% free"), unsigned((t - u) * 100 / t));
+      uint32_t f = 0, t = 0;
+      nvsroom::usable(f, t);
+      if (t) snprintf(fv.value, sizeof(fv.value), L("%u%% livre", "%u%% free"), unsigned(f * 100 / t));
       break;
     }
+    case CF_NVS_OLD:
+      fv.type = FT_ACTION;
+      lab("Limpar restos do MeshDeck", "Clear MeshDeck leftovers");
+      if (const uint32_t n = nvsroom::oldEntries()) snprintf(fv.value, sizeof(fv.value), "%u KB", unsigned((n * 32 + 1023) / 1024));
+      else snprintf(fv.value, sizeof(fv.value), "%s", L("nada", "none"));
+      break;
     case CF_H_ACT: fv.type = FT_HEADER; lab("A\xC3\xA7\xC3\xB5" "es", "Actions"); break;
     case CF_SAVE: fv.type = FT_ACTION; lab("Guardar e aplicar", "Save & apply");
       snprintf(fv.value, sizeof(fv.value), "%s", cfgDirty ? L("altera\xC3\xA7\xC3\xB5" "es por guardar", "unsaved changes") : ""); break;
@@ -2385,7 +2391,6 @@ static void handleConfig(const InputEvent& ev) {
       break;
     case CF_BLE_STATE:
     case CF_BLE_PIN:
-    case CF_NVS:
       changed = false;
       break;
     case CF_SND_ON:
@@ -2425,6 +2430,14 @@ static void handleConfig(const InputEvent& ev) {
       if (D.saveContacts) D.saveContacts();
       toast(D.sdOk() ? L("Contactos guardados", "Contacts saved") : L("Sem cart\xC3\xA3o SD", "No SD card"));
       changed = false;
+      break;
+    case CF_NVS: changed = false; break;
+    case CF_NVS_OLD:
+      if (!click) return;
+      changed = false;
+      if (!nvsroom::oldEntries()) { toast(L("N\xC3\xA3o h\xC3\xA1 restos do MeshDeck", "No MeshDeck leftovers")); break; }
+      if (!confirmed(CF_NVS_OLD, L("OK outra vez: apaga defini\xC3\xA7\xC3\xB5" "es e chaves do antigo MeshDeck", "OK again: deletes the old MeshDeck settings and keys"))) break;
+      toast(nvsroom::clearOld() ? L("Restos do MeshDeck apagados", "MeshDeck leftovers deleted") : L("Erro ao apagar", "Delete failed"));
       break;
     case CF_RESET:
       if (!click) return;

@@ -189,6 +189,7 @@ struct NeighborInfo {
   uint32_t neighbor[MAX_NEIGHBORS];
   float snr[MAX_NEIGHBORS];
 };
+size_t encodeNeighborInfo(const NeighborInfo& ni, uint32_t intervalSecs, uint8_t* out, size_t cap);
 bool decodeNeighborInfo(const uint8_t* in, size_t n, NeighborInfo& ni);
 
 // URL de canais do Meshtastic (https://meshtastic.org/e/#…): ChannelSet com

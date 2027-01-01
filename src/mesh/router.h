@@ -116,6 +116,11 @@ class Mesh {
   void sendNodeInfo(uint32_t dest = mesh::BROADCAST, bool wantResponse = false);
   bool sendPosition(uint32_t dest = mesh::BROADCAST, bool wantResponse = false);
   void sendTelemetry();
+  // Os nós ouvidos diretamente: sempre para a app; pelo rádio só se estiver
+  // ligado e o canal o permitir (neighborLoraOk). false = ainda não há vizinhos.
+  bool sendNeighborInfo();
+  // Como no firmware: no canal público com a frequência de origem não sai.
+  bool neighborLoraOk() const;
   void requestPosition(uint32_t dest) { sendPosition(dest, true); }
   void requestNodeInfo(uint32_t dest) { sendNodeInfo(dest, true); }
 
@@ -229,7 +234,7 @@ class Mesh {
   TraceState trace_;
   bool dutyBlocked_ = false;
   uint32_t bootMs_ = 0;
-  uint32_t nextNodeInfoMs_ = 0, nextPositionMs_ = 0, nextTelemetryMs_ = 0;
+  uint32_t nextNodeInfoMs_ = 0, nextPositionMs_ = 0, nextTelemetryMs_ = 0, nextNeighborMs_ = 0;
   uint32_t lastNodeInfoReplyMs_ = 0, lastUnknownProbeMs_ = 0;
   uint32_t lastTraceMs_ = 0;
 };

@@ -4,6 +4,7 @@
 
 #include "app/appinfo.h"
 #include "app/config.h"
+#include "app/platform.h"
 #include "hw/storage.h"
 
 // Texto entre aspas, com as aspas duplicadas e sem quebras de linha.
@@ -33,6 +34,13 @@ void sdlog::packet(const PacketLog& p) {
                       "epoch,uptime_ms,dir,from,to,id,port,channel,snr,rssi,hops,hop_limit,hop_start,relay,len,mqtt,dup,"
                       "want_ack,summary",
                       line);
+}
+
+void sdlog::bluetooth(const char* text) {
+  char line[160];
+  const int n = snprintf(line, sizeof(line), "%u,%u,", unsigned(platform::epoch()), unsigned(platform::millis32()));
+  csvText(line + n, sizeof(line) - n, text);
+  storage::appendLine(MD_SD_DIR "/bluetooth.csv", "epoch,uptime_ms,event", line);
 }
 
 void sdlog::message(const Message& m, const char* fromLabel) {

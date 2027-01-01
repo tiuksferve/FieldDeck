@@ -499,6 +499,20 @@ bool decodeRouteDiscovery(const uint8_t* in, size_t n, RouteDiscovery& rd) {
   return !r.error();
 }
 
+size_t encodeNeighborInfo(const NeighborInfo& ni, uint32_t intervalSecs, uint8_t* out, size_t cap) {
+  pb::Writer w(out, cap);
+  w.u32(1, ni.nodeId);
+  w.u32(3, intervalSecs);
+  for (uint8_t i = 0; i < ni.count; i++) {
+    uint8_t tmp[16];
+    pb::Writer s(tmp, sizeof(tmp));
+    s.u32(1, ni.neighbor[i]);
+    s.f32(2, ni.snr[i]);
+    w.bytes(4, tmp, s.size());
+  }
+  return w.ok() ? w.size() : 0;
+}
+
 bool decodeNeighborInfo(const uint8_t* in, size_t n, NeighborInfo& ni) {
   ni = NeighborInfo();
   pb::Reader r(in, n);

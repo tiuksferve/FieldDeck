@@ -18,6 +18,8 @@
 #include "app/messages.h"
 #include "app/metrics.h"
 #include "app/nodedb.h"
+#include "app/nvspack.h"
+#include "app/psram.h"
 #include "app/platform.h"
 #include "app/sdlog.h"
 #include "app/tz.h"
@@ -134,18 +136,22 @@ static LoRaParams loraParams() {
 }
 
 static void applyConfig() {
-  config::save();
+  if (!config::save()) ui::toast(TR("Mem\xC3\xB3ria cheia: defini\xC3\xA7\xC3\xB5" "es n\xC3\xA3o guardadas", "Memory full: settings not saved"));
   g_mesh->applyConfig();
   gps::setEnabled(config::get().gpsEnabled);
   if (!g_radio.reconfigure(loraParams()))
     ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
+  if (g_phone) g_phone->configChanged();  // a app do telemóvel acompanha o rádio
 }
 
 // ── espectro: enquanto varre, a rede não ouve nem emite (fica na fila) ──────
-static spec::Spectrum g_spec;
+static spec::Spectrum& spectrum() {  // 13 KB, na PSRAM
+  static spec::Spectrum& s = psram::cold<spec::Spectrum>();
+  return s;
+}
 static float measureRssi(float mhz) { return g_radio.rssiAt(mhz); }
 static bool scanSet(bool on) {
-  if (on && g_radio.scanBegin(g_spec.span().bwKHz)) return true;
+  if (on && g_radio.scanBegin(spectrum().span().bwKHz)) return true;
   if (g_radio.scanning() && !g_radio.reconfigure(loraParams()))
     ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
   return false;
@@ -260,7 +266,7 @@ static int importChannelsFrom(const char* url, char* err, size_t cap) {
 // Definições → "Importar canais do SD": /fielddeck/meshtastic/channels.txt com
 // URLs de canais do Meshtastic e/ou linhas "Nome;PSK" (ver config::importChannelText).
 static int importChannelsFromSd(char* err, size_t cap) {
-  static char buf[4096];
+  static char (&buf)[4096] = psram::cold<char[4096]>();
   if (!storage::readText(MD_SD_DIR "/channels.txt", buf, sizeof(buf))) {
     snprintf(err, cap, TR("Sem " MD_SD_DIR "/channels.txt", "No " MD_SD_DIR "/channels.txt"));
     return -1;
@@ -463,15 +469,36 @@ static void bleLoop() {
   if (ble::state() == ble::OFF) return;
   static uint8_t buf[PhoneApi::MAX_FRAME];
   size_t n;
+  // Primeiro o "desligou": se o telemóvel já voltou, o pedido dele vem a seguir
+  // e não pode ser apagado com o estado da ligação anterior.
+  if (ble::takeDisconnected()) g_phone->onDisconnect();
   for (int i = 0; i < 4 && (n = ble::read(buf, sizeof(buf))) > 0; i++) g_phone->handleToRadio(buf, n);
   while (ble::fromRadioSpace() && (n = g_phone->getFromRadio(buf, sizeof(buf))) > 0) ble::pushFromRadio(buf, n);
-  if (ble::takeDisconnected()) g_phone->onDisconnect();
+  ble::setMore(g_phone->available());
   if (ble::takePairing()) {
     char t[48];
     snprintf(t, sizeof(t), "Bluetooth: PIN %06u", unsigned(ble::settings().pin));
     ui::toast(t);
   }
   if (ble::takeConnected()) ui::toast(TR("App ligada por Bluetooth", "App connected over Bluetooth"));
+  if (ble::takeProbe()) g_phone->probe();
+  {
+    char l[100];
+    bool any = false;
+    while (ble::takeLog(l, sizeof(l))) {
+      if (config::get().sdLog) { sdlog::bluetooth(l); any = true; }
+    }
+    if (any) storage::flush();  // fica logo no cartão
+  }
+  if (ble::takeWrongPin()) {
+    char t[80];
+    snprintf(t, sizeof(t), TR("PIN errado. O desta app \xC3\xA9 %06u", "Wrong PIN. This app's PIN is %06u"), unsigned(ble::settings().pin));
+    ui::toast(t);
+  }
+  if (ble::takeBadKey())
+    ui::toast(TR("Elimine o T-Deck no telem\xC3\xB3vel e emparelhe de novo", "Forget the T-Deck on the phone, then pair again"));
+  if (ble::takeNotSaved())
+    ui::toast(TR("Mem\xC3\xB3ria cheia: emparelhamento n\xC3\xA3o guardado", "Memory full: pairing not saved"));
   ble::poll();
 }
 
@@ -502,6 +529,7 @@ void setup() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
   config::load();
+  nvspack::shrink(MD_MT_NVS_NS);  // formato antigo: liberta a NVS para os emparelhamentos
   tilenet::loadPrefs();  // mapa online e Wi-Fi: comuns a todas as apps
   g_nodes = psramNew<NodeDB>();
   g_msgs = psramNew<MessageStore>();
@@ -510,6 +538,7 @@ void setup() {
   g_bot = psramNew<autom::Engine>();
   g_mesh = new Mesh(*g_nodes, *g_msgs, *g_metrics, *g_bot);
   PhoneHooks phoneHooks;
+  phoneHooks.bye = ble::bye;
   phoneHooks.applyConfig = applyConfig;
   phoneHooks.reboot = reboot;
   phoneHooks.setTime = setSystemTime;
@@ -519,6 +548,10 @@ void setup() {
     Serial.println("app: definicoes alteradas e aplicadas");
     ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app", "Settings changed by the app"));
   };
+  phoneHooks.refusedApp = [] {
+    Serial.println("app: definicoes iniciais recusadas");
+    ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es iniciais da app recusadas", "Initial settings from the app refused"));
+  };
   phoneHooks.firmwareVersion = "2.7.0.fielddeck-" FIELDDECK_VERSION;
   g_phone = new (heap_caps_malloc(sizeof(PhoneApi), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
       PhoneApi(*g_mesh, *g_nodes, phoneHooks);
@@ -526,7 +559,7 @@ void setup() {
   ui::Deps deps{g_mesh, g_nodes, g_msgs, g_metrics, g_bot, applyConfig, reboot, rebootToLauncher, importChannelsFromSd,
                 radioOk, sdOk, bleState, setBle, blePin, newBlePin, touchEnabled, touch::setEnabled,
                 newKeys, exportKeys, importKey};
-  deps.spectrum = &g_spec;
+  deps.spectrum = &spectrum();
   deps.scan = scanSet;
   deps.dutyHeld = [] { return g_radio.dutyHeld(); };
   deps.airInfo = [](AirInfo& a) { g_radio.airInfo(a); };
@@ -586,7 +619,7 @@ void setup() {
 
 void loop() {
   serialConsole();
-  if (g_radio.scanning()) g_spec.tick(measureRssi, 12, millis());  // ~12 frequências por volta
+  if (g_radio.scanning()) spectrum().tick(measureRssi, 12, millis());  // ~12 frequências por volta
   else g_radio.poll(onRadioPacket, mesh::HEADER_LEN);
   gps::poll();
   InputEvent ev;

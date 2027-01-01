@@ -861,10 +861,12 @@ int main() {
   shot("configuracao");
   press(IN_DOWN, 14);
   shot("configuracao-canais");
-  press(IN_DOWN, 32);
+  press(IN_DOWN, 42);
+  shot("configuracao-vizinhos-mqtt");
+  press(IN_DOWN, 4);
   shot("configuracao-som");
   g_bleState = 3;  // app Meshtastic ligada por Bluetooth
-  press(IN_DOWN, 8);
+  press(IN_DOWN, 19);
   shot("configuracao-app");
   {  // o mapa online (comum às apps): rede Wi-Fi e estilo
     tilenet::Prefs& tp = tilenet::prefs();
@@ -872,15 +874,15 @@ int main() {
     snprintf(tp.ssid, sizeof(tp.ssid), "Casa");
     snprintf(tp.pass, sizeof(tp.pass), "palavra-passe");
     tilenet::simState() = tilenet::ST_IDLE;
-    press(IN_DOWN, 21);
+    press(IN_DOWN, 10);
     shot("configuracao-mapa");
     tp = tilenet::Prefs();
-    press(IN_UP, 21);
+    press(IN_UP, 10);
   }
 
   // ── modo de ajuste: ←→ só mudam o valor depois de OK ──
   press(IN_UP, 100);
-  press(IN_DOWN, 51);  // Volume (depois das 4 linhas por canal)
+  press(IN_DOWN, 65);  // Volume (depois das 4 linhas por canal)
   const uint8_t vol0 = g_snd.volume;
   press(IN_RIGHT);  // sem OK: muda de separador, o volume fica
   check(g_snd.volume == vol0, "sem OK o trackball n\xC3\xA3o muda o volume");
@@ -905,12 +907,14 @@ int main() {
     rui->hasPublicKey = true;
   }
   press(IN_UP, 100);
-  press(IN_DOWN, 69);  // Segurança (até "Gerar chaves novas")
+  press(IN_DOWN, 83);  // Segurança (até "Gerar chaves novas")
   shot("configuracao-seguranca");
+  press(IN_DOWN, 18);  // memória de definições e restos do MeshDeck
+  shot("configuracao-memoria");
   press(IN_DOWN, 200);  // fim da lista: aviso de independência
   shot("configuracao-aviso");
   press(IN_UP, 200);
-  press(IN_DOWN, 69);
+  press(IN_DOWN, 83);
   openDm(peers[2].num);
   shot("dm-pki");
   key(0x08);

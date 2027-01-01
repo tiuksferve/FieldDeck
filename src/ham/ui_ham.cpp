@@ -233,7 +233,7 @@ static int satRows(SatRow* out, int cap, uint32_t now) {
   int g[4];
   const int ng = D.sats->geos(g, 4);
   for (int i = 0; i < ng && n < cap; i++) out[n++] = SatRow{g[i], sat::Pass(), true};
-  static sat::Db::Item items[40];
+  static sat::Db::Item (&items)[40] = psram::cold<sat::Db::Item[40]>();
   const int k = D.sats->upcoming(now, items, 40);
   for (int i = 0; i < k && n < cap; i++) out[n++] = SatRow{items[i].sat, items[i].p, false};
   return n;
@@ -268,7 +268,7 @@ static void drawSatList() {
            L("m\xC3\xADn", "min"), hamcfg::get().minEl, L("h\xC3\xA1", "age"), age < 0 ? 0 : age);
   txt(8, TOP + 9, buf, age > 14 ? C_ORANGE : C_DIM, F_SMALL, textdatum_t::middle_left);
   if (db.busy()) txt(W - 8, TOP + 9, L("a calcular\xE2\x80\xA6", "computing\xE2\x80\xA6"), C_GOLD, F_SMALL, textdatum_t::middle_right);
-  static SatRow rows[44];
+  static SatRow (&rows)[44] = psram::cold<SatRow[44]>();
   const int n = satRows(rows, 44, now);
   const int RH = 20, y0 = TOP + 18, visible = (BOTTOM - y0) / RH;
   if (satSel >= n) satSel = n ? n - 1 : 0;
@@ -491,7 +491,7 @@ static void handleSat(const InputEvent& ev) {
     }
     return;
   }
-  static SatRow rows[44];
+  static SatRow (&rows)[44] = psram::cold<SatRow[44]>();
   const int n = now ? satRows(rows, 44, now) : 0;
   if (ev.kind == IN_UP) { if (satSel > 0) satSel--; return; }
   if (ev.kind == IN_DOWN) { if (satSel + 1 < n) satSel++; return; }
@@ -522,7 +522,7 @@ static void satAlarms(uint32_t now) {
   static uint32_t lastCheck = 0;
   if (now == lastCheck) return;
   lastCheck = now;
-  static sat::Db::Item items[12];
+  static sat::Db::Item (&items)[12] = psram::cold<sat::Db::Item[12]>();
   const int n = D.sats->upcoming(now, items, 12);
   for (int i = 0; i < n; i++) {
     const sat::Pass& p = items[i].p;
@@ -1503,7 +1503,7 @@ static int calcRows(CalcRow* r) {
 }
 
 static void calcGet(int i, FieldView& fv) {
-  static CalcRow rows[16];
+  static CalcRow (&rows)[16] = psram::cold<CalcRow[16]>();
   calcRows(rows);
   const CalcRow& r = rows[i];
   fv.type = r.type;
@@ -1808,7 +1808,7 @@ static void drawTools() {
     case TL_CWTX: drawCwTx(); return;
     case TL_IDTIMER: drawIdTimer(); return;
     default: {
-      static CalcRow rows[16];
+      static CalcRow (&rows)[16] = psram::cold<CalcRow[16]>();
       const int n = calcRows(rows);
       if (calcSel >= n) calcSel = 0;
       drawFieldList(n, calcSel, calcTop, calcGet, BOTTOM);
@@ -1823,7 +1823,7 @@ static void openTool(int t) {
   calcTop = 0;
   scroll = 0;
   editing = false;
-  static CalcRow rows[16];
+  static CalcRow (&rows)[16] = psram::cold<CalcRow[16]>();
   const int n = (t <= TL_BANDS) ? calcRows(rows) : 0;
   calcSel = 0;
   for (int i = 0; i < n; i++)
@@ -1879,7 +1879,7 @@ static void handleTools(const InputEvent& ev) {
     default: break;
   }
   // calculadoras
-  static CalcRow rows[16];
+  static CalcRow (&rows)[16] = psram::cold<CalcRow[16]>();
   const int n = calcRows(rows);
   if (editing) {
     if (ev.kind == IN_KEY && ev.key == '\r') {

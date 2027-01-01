@@ -204,21 +204,6 @@ static const char* const NODE_MENU_EN[] = {"Message", "Traceroute", "Navigate", 
                                           "Request position", "Request NodeInfo", "Favourite", "Reset key"};
 static constexpr int NODE_MENU_N = 8;
 
-// Confirmação de acções destrutivas: a mesma tecla duas vezes em 3 s.
-static int confirmWhat = 0;
-static uint32_t confirmUntil = 0;
-static bool confirmed(int what, const char* ask) {
-  const uint32_t now = millis();
-  if (confirmWhat == what && int32_t(confirmUntil - now) > 0) {
-    confirmWhat = 0;
-    return true;
-  }
-  confirmWhat = what;
-  confirmUntil = now + 3000;
-  toast(ask);
-  return false;
-}
-
 static void hopsText(const Node& n, char* out, size_t cap) {
   if (n.viaMqtt) snprintf(out, cap, "MQTT");
   else if (n.hops == 0) snprintf(out, cap, "%s", L("direto", "direct"));
@@ -691,7 +676,7 @@ static void drawChat() {
   }
   cv.drawFastHLine(0, TOP + 22, W, C_LINE);
   // índices das mensagens desta conversa (mais recente primeiro)
-  static uint16_t idx[MAX_MESSAGES];
+  static uint16_t (&idx)[MAX_MESSAGES] = psram::cold<uint16_t[MAX_MESSAGES]>();
   int n = 0;
   for (size_t i = D.msgs->count(); i-- > 0;)
     if (D.msgs->keyOf(D.msgs->at(i), local) == chatKey) idx[n++] = uint16_t(i);
@@ -828,10 +813,10 @@ static void handleMsgs(const InputEvent& ev) {
 // ── Mapa ────────────────────────────────────────────────────────────────────
 // O mapa (online, guardado no cartão, ou o radar) vem do kit; aqui só se diz o
 // que desenhar.
-static MapPt mapPts[MAX_NODES];
 static MapSeg mapSegs[48];
 
 static MapScene buildScene() {
+  static MapPt (&mapPts)[MAX_NODES] = psram::cold<MapPt[MAX_NODES]>();
   MapScene s;
   const uint32_t now = millis();
   const GpsState& g = gps::state();
@@ -1655,11 +1640,14 @@ enum CfgField {
   CF_H_LORA, CF_REGION, CF_PRESET, CF_SLOT, CF_POWER, CF_HOPS, CF_ROLE, CF_BOOST, CF_IGN_MQTT, CF_OK_MQTT,
   CF_H_CH, CF_IMPORT, CF_CH_FIRST, CF_CH_LAST = CF_CH_FIRST + MAX_CHANNELS * 4 - 1,
   CF_H_POS, CF_GPS, CF_PREC, CF_NI_MIN, CF_POS_MIN, CF_TEL_MIN,
+  CF_H_NB, CF_NB_ON, CF_NB_H, CF_NB_LORA,
+  CF_H_MQ, CF_MQ_ON, CF_MQ_NOTE, CF_MQ_ADDR, CF_MQ_USER, CF_MQ_PASS, CF_MQ_ROOT, CF_MQ_CRYPT, CF_MQ_JSON, CF_MQ_TLS,
+  CF_MQ_PROXY, CF_MQ_MAP,
   CF_H_SND, CF_SND_ON, CF_SND_VOL, CF_SND_DM, CF_SND_CH_FIRST, CF_SND_CH_LAST = CF_SND_CH_FIRST + MAX_CHANNELS - 1,
   CF_H_APP, CF_BLE, CF_BLE_STATE, CF_BLE_PIN, CF_BLE_RESET,
   CF_H_SEC, CF_SEC_STATE, CF_SEC_PUB, CF_SEC_EXPORT, CF_SEC_IMPORT, CF_SEC_NEW,
   CF_MAP, CF_MAP_LAST = CF_MAP + MAPCF_ROWS - 1,
-  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG,
+  CF_H_SYS, CF_LANG, CF_THEME, CF_COMPASS, CF_TZ, CF_DST, CF_BRIGHT, CF_SCREEN, CF_TOUCH, CF_SDLOG, CF_NVS, CF_NVS_OLD,
   CF_H_ACT, CF_SAVE, CF_NODEINFO, CF_DEL_DMS, CF_CLEAR, CF_RESET, CF_REBOOT, CF_LAUNCHER,
   CF_H_ABOUT, CF_NOTE_FIRST, CF_NOTE_LAST = CF_NOTE_FIRST + NOTE_LINES - 1,
   CF_COUNT
@@ -1724,6 +1712,27 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_NI_MIN: lab("NodeInfo a cada (min)", "NodeInfo every (min)"); num(c.nodeInfoMin); break;
     case CF_POS_MIN: lab("Posi\xC3\xA7\xC3\xA3o a cada (min)", "Position every (min)"); num(c.positionMin); break;
     case CF_TEL_MIN: lab("Telemetria a cada (min)", "Telemetry every (min)"); num(c.telemetryMin); break;
+    case CF_H_NB: fv.type = FT_HEADER; lab("Informa\xC3\xA7\xC3\xA3o de vizinhos", "Neighbour info"); break;
+    case CF_NB_ON: lab("Enviar os meus vizinhos", "Send my neighbours"); yes(c.neighbor.enabled); break;
+    case CF_NB_H: lab("  a cada (h)", "  every (h)"); num(long(c.neighbor.secs / 3600)); break;
+    case CF_NB_LORA: lab("  tamb\xC3\xA9m pelo r\xC3\xA1" "dio", "  over LoRa too"); yes(c.neighbor.overLora);
+      if (c.neighbor.overLora && !D.mesh->neighborLoraOk())
+        snprintf(fv.value, sizeof(fv.value), "%s", L("sim (n\xC3\xA3o no p\xC3\xBA" "blico)", "on (not on public)"));
+      break;
+    case CF_H_MQ: fv.type = FT_HEADER; lab("MQTT (da app Meshtastic)", "MQTT (from the Meshtastic app)"); break;
+    case CF_MQ_ON: lab("MQTT ativo", "MQTT enabled"); yes(c.mqtt.enabled); break;
+    case CF_MQ_NOTE: fv.type = FT_INFO; lab("Liga\xC3\xA7\xC3\xA3o ao servidor", "Server connection");
+      snprintf(fv.value, sizeof(fv.value), "%s", L("o T-Deck n\xC3\xA3o liga", "not made by the T-Deck")); break;
+    case CF_MQ_ADDR: fv.type = FT_TEXT; lab("  servidor", "  server"); snprintf(fv.value, sizeof(fv.value), "%s", c.mqtt.address); break;
+    case CF_MQ_USER: fv.type = FT_TEXT; lab("  utilizador", "  username"); snprintf(fv.value, sizeof(fv.value), "%s", c.mqtt.username); break;
+    case CF_MQ_PASS: fv.type = FT_TEXT; lab("  palavra-passe", "  password");
+      snprintf(fv.value, sizeof(fv.value), "%s", c.mqtt.password[0] ? "********" : ""); break;
+    case CF_MQ_ROOT: fv.type = FT_TEXT; lab("  t\xC3\xB3pico raiz", "  root topic"); snprintf(fv.value, sizeof(fv.value), "%s", c.mqtt.root); break;
+    case CF_MQ_CRYPT: lab("  cifrar", "  encryption"); yes(c.mqtt.encryption); break;
+    case CF_MQ_JSON: lab("  JSON", "  JSON"); yes(c.mqtt.json); break;
+    case CF_MQ_TLS: lab("  TLS", "  TLS"); yes(c.mqtt.tls); break;
+    case CF_MQ_PROXY: lab("  pelo telem\xC3\xB3vel (proxy)", "  through the phone (proxy)"); yes(c.mqtt.proxy); break;
+    case CF_MQ_MAP: lab("  aparecer no mapa p\xC3\xBA" "blico", "  public map reporting"); yes(c.mqtt.mapReport); break;
     case CF_H_SND: fv.type = FT_HEADER; lab("Som", "Sound"); break;
     case CF_SND_ON: lab("Avisos sonoros", "Sound alerts"); yes(sound::settings().on); break;
     case CF_SND_VOL: lab("Volume", "Volume"); num(sound::settings().volume, " / 10"); break;
@@ -1771,6 +1780,20 @@ static void cfgGet(int i, FieldView& fv) {
     case CF_BRIGHT: lab("Brilho (1\xE2\x80\x93" "16)", "Brightness (1\xE2\x80\x93" "16)"); num(c.brightness); break;
     case CF_SCREEN: lab("Desligar ecr\xC3\xA3 (s, 0 = nunca)", "Screen off (s, 0 = never)"); num(c.screenOffS); break;
     case CF_SDLOG: lab("Registo CSV no cart\xC3\xA3o", "CSV log on SD"); yes(c.sdLog); break;
+    case CF_NVS: {
+      fv.type = FT_INFO;
+      lab("Mem\xC3\xB3ria de defini\xC3\xA7\xC3\xB5" "es", "Settings memory");
+      uint32_t f = 0, t = 0;
+      nvsroom::usable(f, t);
+      if (t) snprintf(fv.value, sizeof(fv.value), L("%u%% livre", "%u%% free"), unsigned(f * 100 / t));
+      break;
+    }
+    case CF_NVS_OLD:
+      fv.type = FT_ACTION;
+      lab("Limpar restos do MeshDeck", "Clear MeshDeck leftovers");
+      if (const uint32_t n = nvsroom::oldEntries()) snprintf(fv.value, sizeof(fv.value), "%u KB", unsigned((n * 32 + 1023) / 1024));
+      else snprintf(fv.value, sizeof(fv.value), "%s", L("nada", "none"));
+      break;
     case CF_H_ACT: fv.type = FT_HEADER; lab("A\xC3\xA7\xC3\xB5" "es", "Actions"); break;
     case CF_SAVE: fv.type = FT_ACTION; lab("Guardar e aplicar", "Save & apply");
       snprintf(fv.value, sizeof(fv.value), "%s", cfgDirty ? L("altera\xC3\xA7\xC3\xB5" "es por guardar", "unsaved changes") : ""); break;
@@ -1847,6 +1870,10 @@ static void cfgCommitEdit() {
   switch (cfgSel) {
     case CF_LONG: snprintf(c.longName, sizeof(c.longName), "%s", editBuf); break;
     case CF_SHORT: snprintf(c.shortName, sizeof(c.shortName), "%.4s", editBuf); break;
+    case CF_MQ_ADDR: snprintf(c.mqtt.address, sizeof(c.mqtt.address), "%s", editBuf); break;
+    case CF_MQ_USER: snprintf(c.mqtt.username, sizeof(c.mqtt.username), "%s", editBuf); break;
+    case CF_MQ_PASS: snprintf(c.mqtt.password, sizeof(c.mqtt.password), "%s", editBuf); break;
+    case CF_MQ_ROOT: snprintf(c.mqtt.root, sizeof(c.mqtt.root), "%s", editBuf); break;
     default:
       if (!isChField(cfgSel)) break;
       if (chRow(cfgSel) == CH_NAME) {
@@ -1873,7 +1900,7 @@ static void handleConfig(const InputEvent& ev) {
   if (editing) {
     if (ev.kind == IN_KEY && ev.key == '\r') { cfgCommitEdit(); editing = false; }
     else if (ev.kind == IN_KEY && ev.key == 0x08) backspaceUtf8(editBuf);
-    else if (ev.kind == IN_KEY) appendKey(editBuf, sizeof(editBuf), ev.key, 60);
+    else if (ev.kind == IN_KEY) appendKey(editBuf, sizeof(editBuf), ev.key, cfgSel == CF_MQ_PASS || cfgSel == CF_MQ_ROOT ? 31 : 60);
     else if (ev.kind == IN_CLICK) cycleAccent(editBuf, sizeof(editBuf));
     return;
   }
@@ -1893,11 +1920,11 @@ static void handleConfig(const InputEvent& ev) {
   if (cfgSel >= CF_H_ABOUT) return;  // o aviso é só texto
   bool changed = true;
   switch (cfgSel) {
-    case CF_LONG: case CF_SHORT:
+    case CF_LONG: case CF_SHORT: case CF_MQ_ADDR: case CF_MQ_USER: case CF_MQ_PASS: case CF_MQ_ROOT:
       if (!click) return;
       editing = true;
       cfgGet(cfgSel, fv);
-      snprintf(editBuf, sizeof(editBuf), "%s", fv.value);
+      snprintf(editBuf, sizeof(editBuf), "%s", cfgSel == CF_MQ_PASS ? "" : fv.value);  // a palavra-passe escreve-se de novo
       changed = false;
       break;
     case CF_LICENSED: c.isLicensed = !c.isLicensed; break;
@@ -1973,6 +2000,21 @@ static void handleConfig(const InputEvent& ev) {
     case CF_NI_MIN: clampAdd(c.nodeInfoMin, delta * 15, 0, 1440); break;
     case CF_POS_MIN: clampAdd(c.positionMin, delta * 5, 0, 1440); break;
     case CF_TEL_MIN: clampAdd(c.telemetryMin, delta * 5, 0, 1440); break;
+    case CF_NB_ON: c.neighbor.enabled = !c.neighbor.enabled; break;
+    case CF_NB_H: {
+      int h = int(c.neighbor.secs / 3600);
+      clampAdd(h, delta, 4, 168);
+      c.neighbor.secs = uint32_t(h) * 3600;
+      break;
+    }
+    case CF_NB_LORA: c.neighbor.overLora = !c.neighbor.overLora; break;
+    case CF_MQ_ON: c.mqtt.enabled = !c.mqtt.enabled; break;
+    case CF_MQ_NOTE: changed = false; break;
+    case CF_MQ_CRYPT: c.mqtt.encryption = !c.mqtt.encryption; break;
+    case CF_MQ_JSON: c.mqtt.json = !c.mqtt.json; break;
+    case CF_MQ_TLS: c.mqtt.tls = !c.mqtt.tls; break;
+    case CF_MQ_PROXY: c.mqtt.proxy = !c.mqtt.proxy; break;
+    case CF_MQ_MAP: c.mqtt.mapReport = !c.mqtt.mapReport; break;
     case CF_LANG: c.lang = c.lang ? 0 : 1; break;
     case CF_THEME: c.theme = c.theme ? 0 : 1; break;
     case CF_COMPASS: c.compass = c.compass ? 0 : 1; break;
@@ -1981,6 +2023,14 @@ static void handleConfig(const InputEvent& ev) {
     case CF_BRIGHT: clampAdd(c.brightness, delta, 1, 16); backlightSet(c.brightness); break;
     case CF_SCREEN: clampAdd(c.screenOffS, delta * 30, 0, 3600); break;
     case CF_SDLOG: c.sdLog = !c.sdLog; break;
+    case CF_NVS: changed = false; break;
+    case CF_NVS_OLD:
+      if (!click) return;
+      changed = false;
+      if (!nvsroom::oldEntries()) { toast(L("N\xC3\xA3o h\xC3\xA1 restos do MeshDeck", "No MeshDeck leftovers")); break; }
+      if (!confirmed(CF_NVS_OLD, L("OK outra vez: apaga defini\xC3\xA7\xC3\xB5" "es e chaves do antigo MeshDeck", "OK again: deletes the old MeshDeck settings and keys"))) break;
+      toast(nvsroom::clearOld() ? L("Restos do MeshDeck apagados", "MeshDeck leftovers deleted") : L("Erro ao apagar", "Delete failed"));
+      break;
     case CF_BLE:
       if (!click && !delta) return;
       if (D.setBle) D.setBle(!(D.bleState && D.bleState()));

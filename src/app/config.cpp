@@ -208,43 +208,39 @@ int config::importChannelText(const char* text, char* err, size_t errCap) {
   return total ? total : -1;
 }
 
-#ifdef ARDUINO
+#if defined(ARDUINO) || defined(CFG_NVS_TEST)  // CFG_NVS_TEST: tests/host com um NVS simulado
 #include <Preferences.h>
 
 #include "app/appinfo.h"
+#include "app/nvspack.h"
 
-
-// Um blob só: a estrutura inteira. Se a versão ou o tamanho mudarem
-// (firmware novo), volta aos valores por defeito em vez de ler lixo.
+// Um blob só: a estrutura inteira, compactada. Quem diz a versão é o próprio
+// blob: a chave "ver" podia ficar com a nova quando o blob novo não cabia, e as
+// definições (que ainda lá estavam) passavam por inválidas. Se a versão e o
+// tamanho não baterem certo, ficam os valores por defeito em vez de lixo.
 bool config::load() {
   Preferences p;
   if (!p.begin(MD_MT_NVS_NS, true)) return false;
-  bool ok = false;
-  const uint16_t ver = p.getUShort("ver", 0);
-  const size_t len = p.getBytesLength("cfg");
-  if (ver == CONFIG_VERSION && len == sizeof(Config)) {
-    Config tmp;
-    ok = p.getBytes("cfg", &tmp, sizeof(Config)) == sizeof(Config) && tmp.version == CONFIG_VERSION;
-    if (ok) g_config = tmp;
-  } else if ((ver == 4 && len == offsetof(Config, ignoreMqtt)) || (ver == 5 && len == offsetof(Config, chUplink)) ||
-             (ver == 6 && len <= offsetof(Config, theme))) {
-    // Firmware anterior: os campos novos estão no fim e ficam com o valor por defeito.
-    Config tmp;
-    ok = p.getBytes("cfg", &tmp, len) == len && tmp.version == ver;
-    if (ok) {
-      tmp.version = CONFIG_VERSION;
-      g_config = tmp;
-    }
-  }
+  Config* tmp = new Config();
+  const size_t len = nvspack::read(p, (uint8_t*)tmp, sizeof(Config));
   p.end();
+  const uint16_t ver = len ? tmp->version : 0;
+  const bool ok = (ver == CONFIG_VERSION && len == sizeof(Config)) || (ver == 7 && len == offsetof(Config, mqtt)) ||
+                  (ver == 6 && len <= offsetof(Config, theme)) || (ver == 5 && len == offsetof(Config, chUplink)) ||
+                  (ver == 4 && len == offsetof(Config, ignoreMqtt));
+  if (ok) {  // os campos novos estão no fim e ficam com o valor por defeito
+    tmp->version = CONFIG_VERSION;
+    g_config = *tmp;
+  }
+  delete tmp;
   return ok;
 }
 
 bool config::save() {
   Preferences p;
   if (!p.begin(MD_MT_NVS_NS, false)) return false;
-  p.putUShort("ver", CONFIG_VERSION);
-  bool ok = p.putBytes("cfg", &g_config, sizeof(Config)) == sizeof(Config);
+  const bool ok = nvspack::write(p, (const uint8_t*)&g_config, sizeof(Config));
+  if (ok) p.putUShort("ver", CONFIG_VERSION);
   p.end();
   return ok;
 }

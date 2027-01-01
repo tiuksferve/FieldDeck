@@ -17,6 +17,8 @@
 #include <helpers/StaticPoolPacketManager.h>
 
 #include "app/appinfo.h"
+#include "app/nvspack.h"
+#include "app/psram.h"
 #include "app/platform.h"
 #include "app/tz.h"
 #include "board.h"
@@ -282,10 +284,13 @@ static bool rebootToLauncher() {
 }
 
 // ── espectro: enquanto varre, a rede não ouve nem emite (fica na fila) ──────
-static spec::Spectrum g_spec;
+static spec::Spectrum& spectrum() {  // 13 KB, na PSRAM
+  static spec::Spectrum& s = psram::cold<spec::Spectrum>();
+  return s;
+}
 static float measureRssi(float mhz) { return g_radio.rssiAt(mhz); }
 static bool scanSet(bool on) {
-  if (on && g_radio.scanBegin(g_spec.span().bwKHz)) return true;
+  if (on && g_radio.scanBegin(spectrum().span().bwKHz)) return true;
   if (g_radio.scanning() && !g_radio.reconfigure(loraParams()))
     ui::toast(TR("Erro ao configurar o LoRa", "LoRa setup error"));
   return false;
@@ -444,6 +449,28 @@ static void bleLoop() {
   }
   if (ble::takeConnected()) ui::toast(TR("App ligada por Bluetooth", "App connected over Bluetooth"));
   ble::takeDisconnected();
+  {
+    char l[100];
+    bool any = false;
+    while (ble::takeLog(l, sizeof(l))) {
+      if (!mc::config().sdLog) continue;
+      char line[160];
+      const int n = snprintf(line, sizeof(line), "%u,%u,", unsigned(time(nullptr)), unsigned(millis()));
+      csvText(l, line + n, sizeof(line) - n);
+      storage::appendLine(MD_SD_DIR "/bluetooth.csv", "epoch,uptime_ms,event", line);
+      any = true;
+    }
+    if (any) storage::flush();  // fica logo no cartão
+  }
+  if (ble::takeWrongPin()) {
+    char t[80];
+    snprintf(t, sizeof(t), TR("PIN errado. O desta app \xC3\xA9 %06u", "Wrong PIN. This app's PIN is %06u"), unsigned(ble::settings().pin));
+    ui::toast(t);
+  }
+  if (ble::takeBadKey())
+    ui::toast(TR("Elimine o T-Deck no telem\xC3\xB3vel e emparelhe de novo", "Forget the T-Deck on the phone, then pair again"));
+  if (ble::takeNotSaved())
+    ui::toast(TR("Mem\xC3\xB3ria cheia: emparelhamento n\xC3\xA3o guardado", "Memory full: pairing not saved"));
   ble::poll();
 }
 
@@ -461,6 +488,7 @@ void setup() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
   mc::load();
+  nvspack::shrink("fd-meshtastic");  // as do M-Powered, se ainda no formato antigo: a NVS é comum
   tilenet::loadPrefs();  // mapa online e Wi-Fi: comuns a todas as apps
   g_mgr = new StaticPoolPacketManager(24);
   g_tables = psramNew<SimpleMeshTables>();
@@ -472,6 +500,12 @@ void setup() {
   ch.applyConfig = [] {  // a app mudou definições: aplica e avisa no ecrã
     applyConfig();
     if (mc::lastSaveOk()) ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es alteradas pela app", "Settings changed by the app"));
+  };
+  ch.refusedApp = [](uint8_t cmd) {
+    char t[40];
+    snprintf(t, sizeof(t), "definicao inicial recusada, comando %u", cmd);
+    ble::note(t);
+    ui::toast(TR("Defini\xC3\xA7\xC3\xB5" "es iniciais da app recusadas", "Initial settings from the app refused"));
   };
   ch.reboot = reboot;
   ch.batteryMv = batteryMv;
@@ -492,7 +526,7 @@ void setup() {
     s.maxDelayMs = g_radio.maxReadDelayMs();
     s.loopMaxMs = g_loopMaxPrev > g_loopMax ? g_loopMaxPrev : g_loopMax;
   };
-  deps.spectrum = &g_spec;
+  deps.spectrum = &spectrum();
   deps.scan = scanSet;
   ui::begin(deps);
   ui::splash(TR("Defini\xC3\xA7\xC3\xB5" "es carregadas (" MD_NVS_NS ")", "Settings loaded (" MD_NVS_NS ")"));
@@ -530,7 +564,7 @@ void setup() {
     int nm = 0, nx = 0;
     loadState(nm, nx);
     // #hashtags a testar nos canais ouvidos (um por linha, além dos comuns)
-    static char names[2048];
+    static char (&names)[2048] = psram::cold<char[2048]>();
     const size_t n = storage::readFile(MD_SD_DIR "/hashtags.txt", (uint8_t*)names, sizeof(names) - 1);
     if (n) g_node->setCandidateNames(names, n);
     snprintf(line, sizeof(line), TR("Do cart\xC3\xA3o: %d mensagens \xC2\xB7 sinal de %d contactos%s", "From SD: %d messages \xC2\xB7 signal of %d contacts%s"), nm > 0 ? nm : 0,
@@ -572,7 +606,7 @@ void loop() {
   }
   // A varrer o espectro, o Dispatcher fica parado: os envios esperam na fila
   // (emitir com o rádio noutra frequência falharia e perdia-se o pacote).
-  if (g_radio.scanning()) g_spec.tick(measureRssi, 12, millis());
+  if (g_radio.scanning()) spectrum().tick(measureRssi, 12, millis());
   else g_node->loop();
   bleLoop();
 

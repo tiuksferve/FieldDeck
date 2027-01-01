@@ -18,9 +18,11 @@
 #include "app/appinfo.h"
 #include "app/geo.h"
 #include "app/platform.h"
+#include "app/psram.h"
 #include "hw/rxpump.h"
 #include "hw/gps.h"
 #include "hw/input.h"
+#include "hw/nvsroom.h"
 #include "hw/power.h"
 #include "hw/storage.h"
 #include "hw/tilenet.h"
@@ -1307,6 +1309,21 @@ static void toastSet(const char* text, uint32_t ms) {
 #endif
 }
 
+// Confirmação de acções destrutivas: a mesma tecla duas vezes em 3 s.
+static int confirmWhat = 0;
+static uint32_t confirmUntil = 0;
+static bool confirmed(int what, const char* ask) {
+  const uint32_t now = millis();
+  if (confirmWhat == what && int32_t(confirmUntil - now) > 0) {
+    confirmWhat = 0;
+    return true;
+  }
+  confirmWhat = what;
+  confirmUntil = now + 3000;
+  toast(ask);
+  return false;
+}
+
 static const char* helpTitle = "";
 // A ajuda ⓘ: "Tecla|o que faz;…". Os textos compridos passam à linha (até 3);
 // se a caixa não couber, a letra fica mais pequena. Fecha com qualquer tecla ou
@@ -1315,8 +1332,8 @@ static void drawHelp() {
   if (!helpOpen || !hintText[0] || tabGrid) return;
   constexpr int MAX_SEGS = 12, MAX_LINES = 3;
   struct Seg { char key[24], label[160]; };
-  static Seg segs[MAX_SEGS];
-  static char lines[MAX_SEGS][MAX_LINES + 1][120];
+  static Seg (&segs)[MAX_SEGS] = psram::cold<Seg[MAX_SEGS]>();
+  static char (&lines)[MAX_SEGS][MAX_LINES + 1][120] = psram::cold<char[MAX_SEGS][MAX_LINES + 1][120]>();
   static int nLines[MAX_SEGS];
   int n = 0;
   for (const char* s = hintText; *s;) {

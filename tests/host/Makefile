@@ -8,7 +8,7 @@ PY ?= $(HOME)/.venvs/pio/bin/python
 # Python com o pacote "meshcore" (pip install meshcore) para o teste do Companion.
 MCPY ?= $(PY)
 
-all: meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests voice_tests airguard_tests
+all: meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests voice_tests airguard_tests blebonds_tests config_nvs_tests nvsroom_tests
 
 meshtool: meshtool.cpp $(PROTO) $(wildcard ../../src/*/*.h)
 	$(CXX) $(CXXFLAGS) -o $@ meshtool.cpp $(PROTO) -lmbedcrypto
@@ -30,13 +30,16 @@ test: all
 	ASAN_OPTIONS=detect_leaks=0 ./mapper_tests
 	./ham_tests
 	./airguard_tests
+	./blebonds_tests
+	./config_nvs_tests
+	./nvsroom_tests
 	ASAN_OPTIONS=detect_leaks=0 ./voice_tests
 	$(PY) -I test_phoneapi.py ./phone_sim
 	@if $(MCPY) -I -c "import meshcore" 2>/dev/null; then $(MCPY) -I test_companion.py ./mc_phone_sim; \
 	 else echo "test_companion.py saltado: falta o pacote meshcore (MCPY=… com pip install meshcore)"; fi
 
 clean:
-	rm -f meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests voice_tests airguard_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/screenshots_radio sim/screenshots_voice sim/lgfx_c.a mc_c.a c2.a
+	rm -f meshtool unit_tests mc_tests mc_config_tests phone_sim mc_phone_sim gesture_tests mapper_tests ham_tests voice_tests airguard_tests blebonds_tests config_nvs_tests nvsroom_tests sim/screenshots sim/screenshots_mc sim/screenshots_mapper sim/screenshots_radio sim/screenshots_voice sim/lgfx_c.a mc_c.a c2.a
 
 # Capturas de ecrã: o ui.cpp verdadeiro desenhado num sprite LovyanGFX em memória.
 LGFX = ../../.pio/libdeps/tdeck/LovyanGFX/src
@@ -117,6 +120,15 @@ HAM_SRC = $(filter-out ../../src/ham/ham_main.cpp ../../src/ham/ham_config.cpp .
 # Duty cycle (hw/airguard) entre arranques, com NVS e relógio simulados.
 airguard_tests: airguard_tests.cpp nvs_stub/Preferences.h ../../src/hw/airguard.cpp ../../src/hw/airguard.h ../../src/app/airledger.h
 	$(CXX) -std=gnu++17 -O1 -g -w -fsanitize=address,undefined -Invs_stub -I../../src -o $@ airguard_tests.cpp
+
+nvsroom_tests: nvsroom_tests.cpp nvs_sim/nvs.h ../../src/hw/nvsroom.h
+	$(CXX) $(CXXFLAGS) -Invs_sim -o $@ nvsroom_tests.cpp
+
+config_nvs_tests: config_nvs_tests.cpp nvs_stub/Preferences.h ../../src/app/config.cpp ../../src/app/config.h ../../src/app/nvspack.h
+	$(CXX) $(CXXFLAGS) -DCFG_NVS_TEST -DMD_MT_NVS_NS_T='"fd-meshtastic"' -Invs_stub -o $@ config_nvs_tests.cpp ../../src/app/config.cpp ../../src/mesh/meshproto.cpp -lmbedcrypto
+
+blebonds_tests: blebonds_tests.cpp nvs_stub/Preferences.h ../../src/hw/blebonds.h ../../src/hw/blerpa.h
+	$(CXX) $(CXXFLAGS) -Invs_stub -o $@ blebonds_tests.cpp -lmbedcrypto
 
 ham_tests: ham_tests.cpp $(HAM_SRC) $(wildcard ../../src/ham/*.h)
 	$(CXX) $(CXXFLAGS) -I$(SGP4) -o $@ ham_tests.cpp $(HAM_SRC) $(SGP4_SRC)

@@ -150,6 +150,16 @@ toque longo liga e desliga o som da conversa.
 e emparelhe com o PIN de 6 dígitos que aparece no T-Deck. A chave privada nunca
 sai do T-Deck.
 
+Cada app tem o seu PIN: o do M-Powered não serve no MeshCore. O PIN fica no ecrã
+enquanto emparelha, e um PIN errado é assinalado. Se falhar várias vezes, o T-Deck
+espera mais entre tentativas: elimine-o na lista Bluetooth do telemóvel e volte a
+emparelhar.
+
+**Memória de definições:** todas as apps partilham uma pequena memória interna para
+as definições e os emparelhamentos. **Configuração › Sistema** mostra quanto está
+livre. Se usou o projeto quando se chamava MeshDeck, **Limpar restos do MeshDeck**
+apaga essas definições e chaves antigas.
+
 ## A hora
 
 O MeshCore precisa de uma hora certa para as mensagens. Com GPS, a hora vem
