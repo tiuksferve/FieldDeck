@@ -37,7 +37,7 @@ struct Config {
   uint8_t kochLevel = 2;
   uint8_t idMin = 10;          // temporizador de identificação (0 = desligado)
   // sistema
-  bool lang = false;           // false = pt-PT
+  bool lang = true;            // true = English (por defeito), false = pt-PT
   int16_t tzMin = 0;
   bool euDst = true;
   uint8_t brightness = 12;

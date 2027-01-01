@@ -136,11 +136,12 @@ pio run -e tdeck -t upload
 
 This replaces the Launcher, if you have it.
 
-### Switch to English
+### Language
 
-The apps start in Portuguese. In each app, open the last tab (**Configuração**)
-and set **Sistema › Idioma** to *English*. In M-Powered and MeshCore, finish with
-**Save & apply**.
+The apps start in English and also speak Portuguese. To switch, open **Settings**
+(the last tab) in each app and set **System › Language** to *Português*. In
+M-Powered and MeshCore, finish with **Actions › Save & apply**. Updating an app
+keeps the language you already had.
 
 The [Quick guide](FieldDeck-Quick-Guide.pdf) takes you from there.
 
@@ -199,6 +200,15 @@ for example 10 % per hour and 500 mW in 869.4–869.65 MHz.
 
 Suggestions and problems: open an issue, or write to ct7bra.radio@gmail.com.
 Say which app and version you use (shown on the boot screen) and what happened.
+
+## Licence
+
+FieldDeck is free software under the [GNU General Public License v3.0](LICENSE).
+You may use, study, change and share it. If you distribute it, changed or not,
+the source code must go with it under the same licence.
+
+Third-party parts keep their own licences, listed below. The M-Powered logo and
+the other trademarks are not covered by the GPL.
 
 ## Credits and legal notice
 

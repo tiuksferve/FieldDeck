@@ -125,22 +125,24 @@ static void xmlText(const char* in, char* out, size_t cap) {
   out[o] = 0;
 }
 
-size_t kmlPlacemark(const Sample& s, char* out, size_t cap) {
+size_t kmlPlacemark(const Sample& s, char* out, size_t cap, bool en) {
   char name[48], desc[96];
   xmlText(s.name[0] ? s.name : "?", name, sizeof(name));
   const char* style;
   char st[8];
   if (s.kind == K_PROBE_FAIL) {
     style = "fail";
-    snprintf(desc, sizeof(desc), "%s: sonda sem resposta", netName(s.net));
+    snprintf(desc, sizeof(desc), en ? "%s: probe, no reply" : "%s: sonda sem resposta", netName(s.net));
   } else {
     snprintf(st, sizeof(st), "s%u", snrLevel(s.hasUp && s.snrUp < s.snr ? s.snrUp : s.snr));
     style = st;
     if (s.kind == K_PROBE_OK)
-      snprintf(desc, sizeof(desc), "%s sonda: volta %.1f dB, ida %.1f dB, %d saltos", netName(s.net), s.snr, s.snrUp,
+      snprintf(desc, sizeof(desc), en ? "%s probe: back %.1f dB, out %.1f dB, %d hops" : "%s sonda: volta %.1f dB, ida %.1f dB, %d saltos",
+               netName(s.net), s.snr, s.snrUp,
                s.hops);
     else
-      snprintf(desc, sizeof(desc), "%s: ouvido %.1f dB / %d dBm, %d saltos", netName(s.net), s.snr, s.rssi, s.hops);
+      snprintf(desc, sizeof(desc), en ? "%s: heard %.1f dB / %d dBm, %d hops" : "%s: ouvido %.1f dB / %d dBm, %d saltos",
+               netName(s.net), s.snr, s.rssi, s.hops);
   }
   int n = snprintf(out, cap,
                    "<Placemark><name>%s</name><description>%s</description><styleUrl>#%s</styleUrl>"

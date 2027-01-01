@@ -39,6 +39,19 @@ As apps não apagam os dados umas das outras: cada uma tem as suas definições
 (na memória do T-Deck) e a sua pasta no cartão. Pode passar da Meshtastic para
 a MeshCore e voltar sem perder nada.
 
+## Mudar para português
+
+As apps arrancam em inglês. Faça isto uma vez em cada app:
+
+1. Abra o último separador, **Settings** (Configuração).
+2. Em **System** (Sistema), escolha **Language** (Idioma) e carregue em OK.
+   Escolha *Português* e carregue outra vez em OK.
+3. No M-Powered e no MeshCore, termine com **Save & apply**, em *Actions*. As
+   outras apps gravam logo.
+
+Ao atualizar uma app, a língua que já tinha mantém-se. Os menus deste manual
+aparecem com os nomes em português.
+
 ## Ao ligar
 
 Aparece uma animação com o nome FieldDeck na cor da app, o nome da app e um

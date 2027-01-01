@@ -145,6 +145,8 @@ static const Message* lastMsg(Node3& n) { return n.msgs.count() ? &n.msgs.at(n.m
 static void testMesh() {
   config::reset();
   Config& c = config::get();
+  CHECK(c.lang == 1, "de fábrica em inglês");
+  c.lang = 0;  // as respostas do bot verificam-se em português
   c.role = mesh::ROLE_CLIENT;
   c.nodeInfoMin = c.positionMin = c.telemetryMin = 0;  // sem difusões periódicas no teste
   memset(g_link, 0, sizeof(g_link));

@@ -545,7 +545,7 @@ int main() {
   c.automations.channelMask = 0;
   c.tzMin = 0;
   c.favorites[0] = peers[0].num;
-  if (getenv("FIELDDECK_LANG_EN")) c.lang = 1;  // capturas em inglês
+  c.lang = getenv("FIELDDECK_LANG_EN") ? 1 : 0;  // capturas em inglês ou português
   c.favorites[1] = peers[2].num;
 
   g_gps.present = g_gps.fix = true;

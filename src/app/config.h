@@ -66,7 +66,7 @@ struct Config {
   uint16_t telemetryMin = 30;
   bool gpsEnabled = true;
   // Ecrã e sistema
-  uint8_t lang = 0;         // 0 = pt, 1 = en
+  uint8_t lang = 1;         // 0 = pt, 1 = en (por defeito)
   int16_t tzMin = 0;        // Portugal continental
   bool euDst = true;        // hora de verão da UE
   uint8_t brightness = 12;  // 1–16 (o controlador do T-Deck tem 16 níveis)

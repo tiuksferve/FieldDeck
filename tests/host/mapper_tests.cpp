@@ -188,7 +188,7 @@ int main() {
     size_t n = cov::kmlHeader(kml, sizeof(kml), "teste");
     CHECK(n > 100 && strstr(kml, "<kml") && strstr(kml, "Style id=\"s3\""));
     snprintf(s.name, sizeof(s.name), "A<B&C");
-    n = cov::kmlPlacemark(s, kml, sizeof(kml));
+    n = cov::kmlPlacemark(s, kml, sizeof(kml), true);
     CHECK(strstr(kml, "A&lt;B&amp;C") && strstr(kml, "-9.1394000,38.7139000") && strstr(kml, "#s0"));
     CHECK(cov::snrLevel(7) == 0 && cov::snrLevel(2) == 1 && cov::snrLevel(-4) == 2 && cov::snrLevel(-12) == 3);
   }

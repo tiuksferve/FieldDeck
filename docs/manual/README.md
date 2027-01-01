@@ -39,13 +39,13 @@ Launcher, not *Install*. Each *Install* adds another copy.
 The apps do not erase each other's data. Each has its own settings (in the
 T-Deck's memory) and its own folder on the card.
 
-## Switching to English
+## Language
 
-The apps start in Portuguese. Do this once in each app:
+The apps start in English. To use one in Portuguese, do this once in each app:
 
-1. Open the last tab, **Configuração** (Settings).
-2. Under **Sistema** (System), select **Idioma** (Language) and press OK. Choose
-   *English* and press OK again.
+1. Open the last tab, **Settings**.
+2. Under **System**, select **Language** and press OK. Choose *Português* and
+   press OK again.
 3. In M-Powered and MeshCore, finish with **Save & apply** under *Actions*. The
    other apps save at once.
 

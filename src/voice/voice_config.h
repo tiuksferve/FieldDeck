@@ -32,7 +32,7 @@ struct Config {
   bool saveSd = true;        // guardar as falas no cartão (.c2)
   uint32_t selfId = 0;       // id deste T-Deck (aleatório na 1.ª vez)
   // sistema
-  bool lang = false;         // false = pt-PT
+  bool lang = true;          // true = English (por defeito), false = pt-PT
   uint8_t theme = 0;
   int16_t tzMin = 0;
   bool euDst = true;

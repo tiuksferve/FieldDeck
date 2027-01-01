@@ -259,7 +259,7 @@ int main() {
   mkdir("out-radio", 0755);
   g_snd.on = true;
   hamcfg::Config& c = hamcfg::get();
-  if (getenv("FIELDDECK_LANG_EN")) c.lang = 1;  // capturas em inglês
+  c.lang = getenv("FIELDDECK_LANG_EN") ? 1 : 0;  // capturas em inglês ou português
   snprintf(c.call, sizeof(c.call), "CT7BRA");
   snprintf(c.ssid, sizeof(c.ssid), "Casa");
   snprintf(c.qrzKey, sizeof(c.qrzKey), "0000-0000-0000-0000");  // falsa
@@ -321,10 +321,10 @@ int main() {
     snprintf(m, cap, "QRZ: %d enviados", n);
     return true;
   };
-  deps.update = [](ui::Update, char* m, size_t cap) { snprintf(m, cap, "Sem liga\xC3\xA7\xC3\xA3o Wi-Fi"); return false; };
-  deps.wifiConnect = [](char* m, size_t cap) { snprintf(m, cap, "Sem liga\xC3\xA7\xC3\xA3o Wi-Fi"); return false; };
+  deps.update = [](ui::Update, char* m, size_t cap) { snprintf(m, cap, SL("Sem liga\xC3\xA7\xC3\xA3o Wi-Fi", "No Wi-Fi connection")); return false; };
+  deps.wifiConnect = [](char* m, size_t cap) { snprintf(m, cap, SL("Sem liga\xC3\xA7\xC3\xA3o Wi-Fi", "No Wi-Fi connection")); return false; };
   deps.wifiUp = [] { return g_cluster == ui::CL_ON; };
-  deps.wifiInfo = [](char* out, size_t cap) { snprintf(out, cap, g_cluster == ui::CL_ON ? "192.168.1.57 \xC2\xB7 -61 dBm" : "desligado"); };
+  deps.wifiInfo = [](char* out, size_t cap) { snprintf(out, cap, g_cluster == ui::CL_ON ? "192.168.1.57 \xC2\xB7 -61 dBm" : SL("desligado", "off")); };
   deps.clusterSet = [](bool on) { g_cluster = on ? ui::CL_ON : ui::CL_OFF; };
   deps.clusterState = [] { return int8_t(g_cluster); };
   deps.position = [](double& lat, double& lon, double& alt, bool& gps) {

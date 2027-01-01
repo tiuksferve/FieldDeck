@@ -49,7 +49,7 @@ struct ConfigT {
   bool shareLocation = true;   // posição nos anúncios (adverts)
   uint8_t advertHours = 12;    // anúncio em inundação a cada N h (0 = só à mão)
   bool autoAdd = true;         // adicionar contactos ao ouvir anúncios
-  uint8_t lang = 0;            // 0 = português, 1 = English
+  uint8_t lang = 1;            // 0 = português, 1 = English (por defeito)
   int16_t tzMin = 0;
   bool euDst = true;
   uint8_t brightness = 12;

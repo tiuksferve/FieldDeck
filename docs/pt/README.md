@@ -107,6 +107,10 @@ Alternativa sem PlatformIO: gravar `dist/FieldDeck-TDeck-full.bin` no endereço
 
 ### 2. Primeiro arranque
 
+As apps arrancam em **inglês**. Para português, em cada app: *Settings › System ›
+Language › Português*; no M-Powered e no MeshCore, termine com *Actions › Save &
+apply*. Quem já tinha a app instalada mantém a língua que usava.
+
 Cada app arranca com uma animação no estilo da do DashDeck (`src/ui/bootanim.h`).
 O nome FieldDeck forma-se com pixels que voam até ao lugar e se fundem no texto,
 na cor da app (Meshtastic verde, MeshCore azul, Cobertura laranja, Rádio lilás).
@@ -877,6 +881,14 @@ ligam-se como se fossem a app (`test_phoneapi.py`, `test_companion.py`).
 
 Sugestões e problemas: ct7bra.radio@gmail.com. Indique a app, a versão
 (aparece no ecrã de arranque) e o que aconteceu.
+
+## Licença
+
+O FieldDeck é software livre, com a licença
+[GNU General Public License v3.0](../../LICENSE). Pode usar, estudar, alterar e
+partilhar. Quem o distribuir, alterado ou não, tem de dar também o código-fonte,
+com a mesma licença. Os componentes de terceiros mantêm as suas licenças, e o
+logótipo M-Powered e as outras marcas não estão cobertos pela GPL.
 
 ## Aviso legal e duty cycle
 

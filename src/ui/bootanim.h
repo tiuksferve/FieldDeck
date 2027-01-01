@@ -101,7 +101,8 @@ static float frand() {
 // ── estado ──────────────────────────────────────────────────────────────────
 struct State {
   BootApp app = BOOT_MESHTASTIC;
-  const char* label = "";
+  const char* label = "";    // nome da app em português
+  const char* labelEn = "";  // e em inglês
   uint32_t accent = 0;
   const char* libs = "";
   char ver[16] = "";
@@ -519,7 +520,7 @@ static void render(float t) {
   if (la > 0 && S.app == BOOT_MESHTASTIC)
     drawMPowered(W / 2 - MPWR_BIG_W / 2, LABEL_Y - 4 + int(6 * (1 - ease(la))), true, int(la * 256));
   else if (la > 0)
-    txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), langEn && !strcmp(S.label, "para MeshCore") ? "for MeshCore" : S.label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
+    txt(W / 2, LABEL_Y + int(6 * (1 - ease(la))), langEn ? S.labelEn : S.label, c565(mix(bgAt(LABEL_Y + 8), 0xE8EBF0, int(la * 220))),
         F_TITLE, textdatum_t::top_center);
   // créditos
   const int ca = int(clampf((t - 2.2f) / 0.5f) * 256);
@@ -541,27 +542,31 @@ static void start(BootApp app, const char* version) {
   S.app = app;
   switch (app) {
     case BOOT_MESHTASTIC:
-      S.label = "";  // no lugar do nome: o logótipo M-Powered
+      S.label = S.labelEn = "";  // no lugar do nome: o logótipo M-Powered
       S.accent = 0x67EA94;  // verde
       S.libs = "RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 TinyGPS++ \xC2\xB7 NimBLE \xC2\xB7 Inter";
       break;
     case BOOT_MESHCORE:
       S.label = "para MeshCore";
+      S.labelEn = "for MeshCore";
       S.accent = 0x4AA3FF;  // azul
       S.libs = "MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 NimBLE \xC2\xB7 Inter";
       break;
     case BOOT_MAPPER:
       S.label = "Cobertura";
+      S.labelEn = "Coverage";
       S.accent = 0xFF9A4D;  // laranja
       S.libs = "M-Powered + MeshCore \xC2\xB7 RadioLib \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
     case BOOT_RADIO:
       S.label = "R\xC3\xA1" "dio";
+      S.labelEn = "Radio";
       S.accent = 0xB89CFF;  // lilás
       S.libs = "SGP4 \xC2\xB7 CelesTrak \xC2\xB7 REP \xC2\xB7 HamQSL \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;
     case BOOT_VOICE:
       S.label = "Voz";
+      S.labelEn = "Voice";
       S.accent = 0xFF7AA2;  // rosa
       S.libs = "Codec2 \xC2\xB7 RadioLib \xC2\xB7 AES-256-CCM \xC2\xB7 LovyanGFX \xC2\xB7 Inter";
       break;

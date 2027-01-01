@@ -43,7 +43,7 @@ bool fromCsv(const char* line, Sample& s);  // false para o cabeçalho ou lixo
 // ── KML (Google Earth, QGIS) ──
 // Pontos com o estilo do nível do SNR, numa pasta por rede.
 size_t kmlHeader(char* out, size_t cap, const char* title);
-size_t kmlPlacemark(const Sample& s, char* out, size_t cap);
+size_t kmlPlacemark(const Sample& s, char* out, size_t cap, bool en);
 size_t kmlFooter(char* out, size_t cap);
 
 // ── memória ──

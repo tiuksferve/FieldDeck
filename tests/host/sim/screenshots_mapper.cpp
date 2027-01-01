@@ -317,7 +317,7 @@ int main() {
   g_mtLink[2][1] = 4.25f;
 
   mc::defaults(mc::config());
-  if (getenv("FIELDDECK_LANG_EN")) mapcfg::get().lang = 1;  // capturas em inglês
+  mapcfg::get().lang = getenv("FIELDDECK_LANG_EN") ? 1 : 0;  // capturas em inglês ou português
   M = new mc::Node(envM.radio, envM.clock, envM.rng, envM.rtc, envM.mgr, envM.tables);
   M->begin(nullptr, 0);
   M->setName("CT7BRA T-Deck");

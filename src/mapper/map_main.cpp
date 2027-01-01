@@ -244,7 +244,7 @@ static bool kmlLine(const char* line, void* p) {
   cov::Sample s;
   if (!cov::fromCsv(line, s)) return true;
   char buf[512];
-  const size_t len = cov::kmlPlacemark(s, buf, sizeof(buf));
+  const size_t len = cov::kmlPlacemark(s, buf, sizeof(buf), mapcfg::get().lang);
   k.ok = k.ok && storage::writeChunk(buf, len);
   k.n++;
   return k.ok;
@@ -255,13 +255,13 @@ static bool exportKml(char* msg, size_t cap) {
   storage::flush();
   if (!storage::writeBegin(KML_FILE)) { snprintf(msg, cap, TR("Erro a escrever no SD", "SD write error")); return false; }
   char buf[1400];
-  storage::writeChunk(buf, cov::kmlHeader(buf, sizeof(buf), "FieldDeck Cobertura"));
+  storage::writeChunk(buf, cov::kmlHeader(buf, sizeof(buf), TR("FieldDeck Cobertura", "FieldDeck Coverage")));
   KmlCtx k;
   if (storage::exists(SAMPLES_FILE)) {
     storage::forEachLine(SAMPLES_FILE, kmlLine, &k);
   } else {  // sem CSV (gravação desligada): o que está em memória
     for (size_t i = g_store->count(); i-- > 0 && k.ok;) {
-      const size_t len = cov::kmlPlacemark(g_store->at(i), buf, sizeof(buf));
+      const size_t len = cov::kmlPlacemark(g_store->at(i), buf, sizeof(buf), mapcfg::get().lang);
       k.ok = storage::writeChunk(buf, len);
       k.n++;
     }

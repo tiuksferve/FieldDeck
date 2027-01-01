@@ -10,7 +10,7 @@
 
 namespace net {
 
-void configure(const char* ssid, const char* pass);
+void configure(const char* ssid, const char* pass, bool english);  // english: língua dos erros
 bool configured();
 // Liga (se ainda não estiver) e espera até timeoutMs. tick() é chamado durante a espera.
 bool connect(uint32_t timeoutMs, void (*tick)() = nullptr);

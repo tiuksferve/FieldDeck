@@ -204,7 +204,7 @@ static void netDone() {
 static bool netUp(char* msg, size_t cap) {
   const hamcfg::Config& c = hamcfg::get();
   if (!c.ssid[0]) { snprintf(msg, cap, TR("Configure a rede Wi-Fi primeiro", "Set up Wi-Fi first")); return false; }
-  net::configure(c.ssid, c.pass);
+  net::configure(c.ssid, c.pass, c.lang);
   if (!net::connect(12000)) { snprintf(msg, cap, TR("Sem liga\xC3\xA7\xC3\xA3o Wi-Fi", "No Wi-Fi connection")); return false; }
   if (!clk::trusted()) net::syncTime(4000);
   return true;
@@ -223,8 +223,8 @@ static bool wifiConnect(char* msg, size_t cap) {
 static bool wifiUp() { return net::up(); }
 
 static void wifiInfo(char* out, size_t cap) {
-  if (!hamcfg::get().ssid[0]) { snprintf(out, cap, "sem rede"); return; }
-  if (!net::up()) { snprintf(out, cap, "desligado"); return; }
+  if (!hamcfg::get().ssid[0]) { snprintf(out, cap, TR("sem rede", "no network")); return; }
+  if (!net::up()) { snprintf(out, cap, TR("desligado", "off")); return; }
   char ip[20];
   net::localIp(ip, sizeof(ip));
   snprintf(out, cap, "%s \xC2\xB7 %d dBm", ip, net::rssi());
@@ -253,7 +253,7 @@ static void writeSatsExample() {
   const int n = sat::defaultTransponders(tp, sat::Db::MAX_TP);
   if (!storage::writeBegin(SATS_EXAMPLE)) return;
   char line[200];
-  int k = snprintf(line, sizeof(line), "# Copie para satelites.csv e altere. Frequencias em MHz; kind FM|LIN|DIGI|BCN.\n%s\n",
+  int k = snprintf(line, sizeof(line), "# Copy to satelites.csv and edit / copie e altere. Frequencies in MHz; kind FM|LIN|DIGI|BCN.\n%s\n",
                    sat::TRANSPONDER_CSV_HEADER);
   bool ok = storage::writeChunk(line, size_t(k));
   static const char* kinds[] = {"FM", "LIN", "DIGI", "BCN"};
@@ -694,7 +694,7 @@ void setup() {
   }
   ui::splash(line);
   gps::begin(true);
-  net::configure(c.ssid, c.pass);
+  net::configure(c.ssid, c.pass, c.lang);
   ui::splash(c.ssid[0] ? TR("Wi-Fi configurado (liga s\xC3\xB3 quando for preciso)", "Wi-Fi set (connects only when needed)") : TR("Wi-Fi por configurar", "Wi-Fi not set up"));
   Serial.printf("FieldDeck R\xC3\xA1" "dio %s\n", FIELDDECK_VERSION);
   ui::splashDone();

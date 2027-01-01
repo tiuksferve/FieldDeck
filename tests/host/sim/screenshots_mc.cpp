@@ -294,7 +294,7 @@ int main() {
   if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
   mc::Config& c = mc::config();
   mc::defaults(c);
-  if (getenv("FIELDDECK_LANG_EN")) c.lang = 1;  // capturas em inglês
+  c.lang = getenv("FIELDDECK_LANG_EN") ? 1 : 0;  // capturas em inglês ou português
   snprintf(c.name, sizeof(c.name), "CT7BRA T-Deck");
   c.channel[1].enabled = true;
   snprintf(c.channel[1].name, sizeof(c.channel[1].name), "#lisboa");

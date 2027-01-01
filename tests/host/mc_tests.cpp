@@ -55,6 +55,7 @@ static const mc::Message* lastIn(mc::Node* n, uint8_t kind) {
 int main() {
   mc::Config& cfg = mc::config();
   mc::defaults(cfg);
+  cfg.lang = 0;  // os resumos verificam-se em português
 
   // Duty cycle ETSI: o canal por omissão (869,618 MHz, 62,5 kHz) fica nos 10 %,
   // e o MeshCore passa a esperar 9× o tempo de emissão em vez de 1×.

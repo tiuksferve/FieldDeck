@@ -15,6 +15,7 @@ namespace {
 
 char g_ssid[33] = "";
 char g_pass[65] = "";
+bool g_en = true;
 WiFiClient g_tcp;
 
 void setErr(char* err, size_t cap, const char* s) {
@@ -25,7 +26,8 @@ const char* UA = "FieldDeck-Radio/0.3 (T-Deck)";
 
 }  // namespace
 
-void configure(const char* ssid, const char* pass) {
+void configure(const char* ssid, const char* pass, bool english) {
+  g_en = english;
   snprintf(g_ssid, sizeof(g_ssid), "%s", ssid ? ssid : "");
   snprintf(g_pass, sizeof(g_pass), "%s", pass ? pass : "");
 }
@@ -68,7 +70,7 @@ void localIp(char* out, size_t cap) {
 }
 
 long get(const char* url, char* buf, size_t cap, char* err, size_t errCap, const char* ca) {
-  if (!up()) { setErr(err, errCap, "sem Wi-Fi"); return -1; }
+  if (!up()) { setErr(err, errCap, g_en ? "no Wi-Fi" : "sem Wi-Fi"); return -1; }
   WiFiClientSecure tls;
   WiFiClient plain;
   const bool https = !strncmp(url, "https://", 8);
@@ -85,7 +87,7 @@ long get(const char* url, char* buf, size_t cap, char* err, size_t errCap, const
   http.useHTTP10(true);
   static const char* keys[] = {"Transfer-Encoding"};
   http.collectHeaders(keys, 1);
-  if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(err, errCap, "URL inv\xC3\xA1lido"); return -1; }
+  if (!(https ? http.begin(tls, url) : http.begin(plain, url))) { setErr(err, errCap, g_en ? "invalid URL" : "URL inv\xC3\xA1lido"); return -1; }
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
     char m[48];
@@ -116,19 +118,19 @@ long get(const char* url, char* buf, size_t cap, char* err, size_t errCap, const
   const bool chunked = http.header("Transfer-Encoding").indexOf("chunked") >= 0;
   http.end();
   if (chunked) n = http::dechunk(buf, n);
-  if (n + 1 >= cap && (total < 0 || long(n) < total)) { setErr(err, errCap, "resposta grande demais"); return -1; }
-  if (total > 0 && long(n) < total) { setErr(err, errCap, "liga\xC3\xA7\xC3\xA3o interrompida"); return -1; }
+  if (n + 1 >= cap && (total < 0 || long(n) < total)) { setErr(err, errCap, g_en ? "reply too large" : "resposta grande demais"); return -1; }
+  if (total > 0 && long(n) < total) { setErr(err, errCap, g_en ? "connection lost" : "liga\xC3\xA7\xC3\xA3o interrompida"); return -1; }
   return long(n);
 }
 
 int post(const char* url, const char* body, const char* ca, char* resp, size_t cap, char* err, size_t errCap) {
-  if (!up()) { setErr(err, errCap, "sem Wi-Fi"); return -1; }
+  if (!up()) { setErr(err, errCap, g_en ? "no Wi-Fi" : "sem Wi-Fi"); return -1; }
   WiFiClientSecure tls;
   tls.setCACert(ca);
   HTTPClient http;
   http.setUserAgent(UA);
   http.setTimeout(15000);
-  if (!http.begin(tls, url)) { setErr(err, errCap, "URL inv\xC3\xA1lido"); return -1; }
+  if (!http.begin(tls, url)) { setErr(err, errCap, g_en ? "invalid URL" : "URL inv\xC3\xA1lido"); return -1; }
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   const int code = http.POST((uint8_t*)body, strlen(body));
   if (code <= 0) {

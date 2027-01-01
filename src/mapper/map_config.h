@@ -17,7 +17,7 @@ struct Config {
   bool saveSd = true;
   uint8_t filter = F_ALL;       // o que se vê no mapa e na lista
   bool probesOnly = false;
-  bool lang = false;            // false = pt-PT
+  bool lang = true;             // true = English (por defeito), false = pt-PT
   int16_t tzMin = 0;
   bool euDst = true;
   uint8_t brightness = 12;      // 1–16
