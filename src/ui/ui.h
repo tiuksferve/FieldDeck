@@ -51,6 +51,8 @@ void handle(const InputEvent& ev);
 void touch(uint8_t n, const int16_t* xs, const int16_t* ys);  // leitura do ecrã tátil (n = 0: levantou)
 void loop();        // redesenha quando há mudanças; desliga o ecrã
 #ifdef UI_LAYOUT_CHECK
+struct ChatProbe { float pos; bool free, typing; int sel, measured, at; };
+ChatProbe chatProbe();  // simuladores: a rolagem da conversa aberta
 void layoutProbe();  // simuladores: a ajuda do ecrã atual, à procura de textos cortados
 #endif
 bool animating();   // uma lista ainda está a deslizar (o próximo loop() desenha)

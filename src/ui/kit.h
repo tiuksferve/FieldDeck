@@ -291,7 +291,9 @@ struct ScrollArea {
   bool (*skip)(void* aux, int idx);  // opcional: linhas que não se escolhem (títulos)
   void* aux;
   int (*indexAt)(int px);  // alturas variáveis (pitch 0): a linha nessa posição
+  bool chat;               // conversa: rolada a contar de baixo, e sempre com o dedo
 };
+static bool chatTyping = false;  // há texto na caixa de escrita
 static ScrollArea scrollAreas[3];
 
 struct ScrollRows {
@@ -342,7 +344,7 @@ static void scrollArea(Scroll& s, int& sel, int* top, int y0, int y1, int pitch,
                        int (*indexAt)(int)) {
   if (nScrollAreas < int(sizeof(scrollAreas) / sizeof(scrollAreas[0])))
     scrollAreas[nScrollAreas++] = ScrollArea{&s, &sel, top, int16_t(y0), int16_t(y1), int16_t(pitch), int16_t(cols),
-                                             int16_t(count), int16_t(maxPos), nullptr, nullptr, indexAt};
+                                             int16_t(count), int16_t(maxPos), nullptr, nullptr, indexAt, false};
   cv.setClipRect(0, y0, W, y1 - y0);
   hitClipY0 = y0;
   hitClipY1 = y1;
@@ -464,6 +466,8 @@ static bool scrollWake(const InputEvent& ev) {
   for (int i = 0; i < nScrollAreas; i++) {
     const ScrollArea& a = scrollAreas[i];
     if (!a.s->free) continue;
+    // numa conversa escreve-se e envia-se sem sair de onde se está a ler
+    if (a.chat && (ev.kind == IN_KEY || (ev.kind == IN_CLICK && chatTyping))) return false;
     scrollPin(a, scrollFirstVisible(a));
     return ev.kind == IN_UP || ev.kind == IN_DOWN || ev.kind == IN_CLICK || (ev.kind == IN_KEY && ev.key == '\r');
   }
@@ -2666,56 +2670,184 @@ struct Bubble {
   uint32_t epoch = 0;
 };
 
-// Balões de baixo para cima; get(k) devolve o k-ésimo mais recente.
-static void drawBubbles(int n, int sel, int areaTop, int bottom, const std::function<void(int, Bubble&)>& get) {
-  char f[160];
-  cv.setClipRect(0, areaTop, W, bottom - areaTop);
-  int y = bottom - 2;
-  const int start = sel > 0 ? sel : 0;
-  char lines[8][120];
-  Bubble m, older;
-  for (int k = start; k < n && y > areaTop; k++) {
+// A conversa rola ao píxel, como as listas, mas conta-se de baixo: pos = 0 é a
+// mensagem mais recente encostada à caixa de escrita. As alturas medem-se uma
+// vez por mensagem e só até onde já se rolou (podem ser centenas).
+struct BubbleH { uint32_t key; int16_t h, row; };  // row: com o intervalo e o dia
+static constexpr int BUBBLE_CACHE = 800;
+static BubbleH* bubbleH = nullptr;
+static int bubbleN = 0;       // medidas: as [0, bubbleN) mais recentes
+
+static bool bubbleAlloc() {
+  if (bubbleH) return true;
+#ifdef ESP_PLATFORM
+  bubbleH = static_cast<BubbleH*>(heap_caps_malloc(sizeof(BubbleH) * BUBBLE_CACHE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+  bubbleH = static_cast<BubbleH*>(malloc(sizeof(BubbleH) * BUBBLE_CACHE));
+#endif
+  return bubbleH != nullptr;
+}
+// Conversa aberta: começa no fim, sem deslizar desde onde a outra ficou.
+static void chatReset(int* sel) {
+  Scroll& s = scrollOf(sel);
+  s.pos = s.vel = 0;
+  s.free = s.held = false;
+  s.rest = true;
+  bubbleN = 0;
+}
+// Mensagem enviada: desliza até ao fim.
+static void chatToEnd(int* sel) {
+  Scroll& s = scrollOf(sel);
+  s.vel = 0;
+  s.free = s.held = false;
+  *sel = -1;
+}
+// A mensagem mais recente que se vê (pelo menos metade) com `px` rolados.
+static int bubbleAt(int px) {
+  int acc = 0;
+  for (int k = 0; k < bubbleN; k++) {
+    if (acc + bubbleH[k].h / 2 >= px) return k;
+    acc += bubbleH[k].row;
+  }
+  return bubbleN ? bubbleN - 1 : 0;
+}
+
+// Balões de baixo para cima; get(k) devolve o k-ésimo mais recente e id(k) o
+// que o identifica (e a hora), sem formatar nada.
+static void drawBubbles(int n, int& sel, int areaTop, int bottom, const std::function<uint32_t(int, uint32_t&)>& id,
+                        const std::function<void(int, Bubble&)>& get) {
+  static constexpr int GAP = 6, DAY_H = 16, PAD = 2;
+  static constexpr int UNKNOWN = 1 << 24;  // ainda não se mediu até à mais antiga
+  Scroll& s = scrollOf(&sel);
+  const int viewH = bottom - areaTop;
+  char lines[8][120], f[160];
+  if (n > BUBBLE_CACHE) n = BUBBLE_CACHE;
+  if (!bubbleAlloc()) n = 0;
+  Bubble m;
+  uint32_t ep = 0;
+  auto measure = [&](int k) {
     m = Bubble();
     get(k, m);
-    const int maxW = 214;
-    int nl = wrap(m.text, maxW, lines, 8, F_BODY);
-    int bw = 0;
-    for (int i = 0; i < nl; i++) bw = max(bw, txtW(lines[i], F_BODY));
-    bw = max(bw, txtW(m.meta, F_SMALL) + (m.checks ? 16 : 0));
-    if (m.hasQuote) bw = max(bw, min(maxW, txtW(m.quote, F_SMALL) + 8));
-    bw += 16;
-    const int bh = 6 + (m.hasQuote ? 17 : 0) + nl * 15 + 15;
-    y -= bh;
-    const int bx = m.mine ? W - 6 - bw : 44;
-    if (m.showBadge) badge(4, y + bh - 17, m.badgeText, nodeColor(m.badgeId), 36, 16);
-    cv.fillRoundRect(bx, y, bw, bh, 9, m.mine ? C_MINE : C_PANEL2);
-    if (k == sel) cv.drawRoundRect(bx, y, bw, bh, 9, C_ACCENT);
-    if (m.highlight) cv.drawRoundRect(bx - 1, y - 1, bw + 2, bh + 2, 10, C_GOLD);
-    int ty = y + 4;
-    if (m.hasQuote) {
-      cv.fillRoundRect(bx + 7, ty + 1, 2, 13, 1, C_ACCENT);
-      fit(m.quote, bw - 22, f, sizeof(f), F_SMALL);
-      txt(bx + 13, ty, f, C_DIM, F_SMALL);
-      ty += 17;
-    }
-    for (int i = 0; i < nl; i++, ty += 15) txt(bx + 8, ty, lines[i], C_TEXT, F_BODY);
-    txt(bx + 8, ty, m.meta, m.metaColor, F_SMALL);
-    if (m.checks) icCheck(bx + 8 + txtW(m.meta, F_SMALL) + 4, ty + 3, C_ACCENT, m.checks == 2);
-    y -= 6;
-    // separador de dia entre esta e a anterior (mais antiga)
-    if (k + 1 < n) {
-      older = Bubble();
-      get(k + 1, older);
-      int32_t d0 = dayOf(m.epoch), d1 = dayOf(older.epoch);
-      if (d0 >= 0 && d1 >= 0 && d0 != d1) {
-        daySeparator(y - 6, d0);
-        y -= 16;
+    return int16_t(6 + (m.hasQuote ? 17 : 0) + wrap(m.text, 214, lines, 8, F_BODY) * 15 + 15);
+  };
+  // dia a escrever por cima da mensagem k (-1 = nenhum)
+  auto dayAbove = [&](int k) -> int32_t {
+    uint32_t e0 = 0, e1 = 0;
+    id(k, e0);
+    const int32_t d0 = dayOf(e0);
+    if (k + 1 >= n) return d0;
+    id(k + 1, e1);
+    const int32_t d1 = dayOf(e1);
+    return d0 >= 0 && d1 >= 0 && d0 != d1 ? d0 : -1;
+  };
+  auto rowH = [&](int k) { return int(bubbleH[k].row = int16_t(bubbleH[k].h + GAP + (dayAbove(k) >= 0 ? DAY_H : 0))); };
+
+  // Chegaram mensagens: as medidas, a escolha e o que se está a ler não mudam de sítio.
+  if (bubbleN && n) {
+    int shift = 0;
+    while (shift < n && id(shift, ep) != bubbleH[0].key) shift++;
+    if (shift == n) {
+      bubbleN = 0;  // outra conversa, ou apagada
+    } else if (shift) {
+      if (bubbleN > BUBBLE_CACHE - shift) bubbleN = BUBBLE_CACHE - shift;
+      memmove(bubbleH + shift, bubbleH, sizeof(BubbleH) * size_t(bubbleN));
+      bubbleN += shift;
+      int added = 0;
+      for (int k = 0; k < shift; k++) {
+        bubbleH[k].h = measure(k);
+        bubbleH[k].key = id(k, ep);
+        added += rowH(k);
       }
-    } else if (dayOf(m.epoch) >= 0 && y > areaTop + 12) {
-      daySeparator(y - 6, dayOf(m.epoch));
+      if (sel >= 0) sel += shift;
+      s.pos += float(added);  // sem nada escolhido nem rolado, desliza a partir daqui
+      if (sel < 0 && !s.free && s.pos > viewH) s.pos = float(viewH);
     }
   }
-  cv.clearClipRect();
+  if (bubbleN > n) bubbleN = n;
+  if (sel >= n) sel = n - 1;
+
+  int known = PAD;  // altura das já medidas
+  for (int k = 0; k < bubbleN; k++) known += rowH(k);
+  auto measureTo = [&](int px) {
+    while (bubbleN < n && known < px) {
+      bubbleH[bubbleN].h = measure(bubbleN);
+      bubbleH[bubbleN].key = id(bubbleN, ep);
+      known += rowH(bubbleN++);
+    }
+    return bubbleN < n ? UNKNOWN : known > viewH ? known - viewH : 0;
+  };
+  const float dt = scrollDt(s);
+  int maxPos;
+  if (s.free) {
+    sel = -1;
+    maxPos = measureTo(int(s.pos) + viewH + 1);
+    scrollFling(s, dt, maxPos);
+    maxPos = measureTo(int(s.pos) + viewH + 1);
+    if (s.pos > maxPos) { s.pos = float(maxPos); s.vel = 0; s.rest = true; }
+    if (!s.held && s.vel == 0 && s.pos < 1) { s.pos = 0; s.free = false; }  // voltou ao fim
+  } else {
+    // a escolhida fica em baixo, junto à caixa de escrita
+    int target = 0;
+    for (int k = 0; k < sel; k++) {
+      if (k >= bubbleN) measureTo(known + 1);
+      target += rowH(k);
+    }
+    maxPos = measureTo(max(target, int(s.pos)) + viewH + 1);
+    scrollEase(s, dt, float(target), maxPos);
+  }
+  if (!s.rest) uiAnim = true;
+
+  static int noTop = 0;
+  scrollArea(s, sel, &noTop, areaTop, bottom, 0, 1, n, maxPos > 32767 ? 32767 : maxPos, bubbleAt);
+  scrollAreas[nScrollAreas - 1].chat = true;
+
+  int y = bottom - PAD + int(lroundf(s.pos));
+  for (int k = 0; k < bubbleN && y > areaTop; k++) {
+    const int bh = bubbleH[k].h;
+    const int32_t day = dayAbove(k);
+    y -= bh;
+    if (y < bottom) {
+      m = Bubble();
+      get(k, m);
+      const int maxW = 214;
+      const int nl = wrap(m.text, maxW, lines, 8, F_BODY);
+      int bw = 0;
+      for (int i = 0; i < nl; i++) bw = max(bw, txtW(lines[i], F_BODY));
+      bw = max(bw, txtW(m.meta, F_SMALL) + (m.checks ? 16 : 0));
+      if (m.hasQuote) bw = max(bw, min(maxW, txtW(m.quote, F_SMALL) + 8));
+      bw += 16;
+      const int bx = m.mine ? W - 6 - bw : 44;
+      if (m.showBadge) badge(4, y + bh - 17, m.badgeText, nodeColor(m.badgeId), 36, 16);
+      cv.fillRoundRect(bx, y, bw, bh, 9, m.mine ? C_MINE : C_PANEL2);
+      if (k == sel) cv.drawRoundRect(bx, y, bw, bh, 9, C_ACCENT);
+      if (m.highlight) cv.drawRoundRect(bx - 1, y - 1, bw + 2, bh + 2, 10, C_GOLD);
+      int ty = y + 4;
+      if (m.hasQuote) {
+        cv.fillRoundRect(bx + 7, ty + 1, 2, 13, 1, C_ACCENT);
+        fit(m.quote, bw - 22, f, sizeof(f), F_SMALL);
+        txt(bx + 13, ty, f, C_DIM, F_SMALL);
+        ty += 17;
+      }
+      for (int i = 0; i < nl; i++, ty += 15) txt(bx + 8, ty, lines[i], C_TEXT, F_BODY);
+      txt(bx + 8, ty, m.meta, m.metaColor, F_SMALL);
+      if (m.checks) icCheck(bx + 8 + txtW(m.meta, F_SMALL) + 4, ty + 3, C_ACCENT, m.checks == 2);
+    }
+    y -= GAP;
+    if (day >= 0) {  // separador de dia entre esta e a anterior (mais antiga)
+      if (y - 12 < bottom) daySeparator(y - 6, day);
+      y -= DAY_H;
+    }
+  }
+  // barra: com mensagens por medir, a altura total é estimada pela média
+  ScrollRows r{};
+  r.s = &s;
+  r.y0 = areaTop;
+  r.y1 = bottom;
+  const int total = bubbleN ? int(long(known) * n / bubbleN) : 0;
+  r.maxPos = total > viewH ? total - viewH : 0;
+  r.off = r.maxPos - int(lroundf(s.pos));
+  if (r.off < 0) r.off = 0;
+  scrollEnd(r);
   if (!n) {
     txt(W / 2, 96, L("Sem mensagens ainda.", "No messages yet."), C_DIM, F_BODY, textdatum_t::top_center);
     txt(W / 2, 114, L("Escreve e carrega Enter.", "Type and press Enter."), C_FAINT, F_SMALL, textdatum_t::top_center);
@@ -2726,6 +2858,7 @@ static void drawBubbles(int n, int sel, int areaTop, int bottom, const std::func
 static void composeBox(int bottom, const char* compose, const char* replyLine, size_t maxBytes) {
   char buf[160], f[160];
   int cy = bottom + 2;
+  chatTyping = compose[0] != 0;
   if (replyLine) {
     cv.fillRoundRect(10, cy + 1, 2, 11, 1, C_GOLD);
     fit(replyLine, W - 30, f, sizeof(f), F_SMALL);
@@ -2786,6 +2919,7 @@ static DragMode dragMode = DM_NONE;
 static int dragAcc = 0;
 static Scroll* dragScroll = nullptr;  // DM_PIXEL: a lista que segue o dedo
 static int dragMax = 0;
+static int dragDir = -1;              // conversa: +1 (conta-se de baixo)
 static float dragVel = 0;             // px/s, para a inércia ao largar
 static uint32_t dragMs = 0;
 static bool swallowTap = false;       // o toque parou uma lista a deslizar
@@ -2890,10 +3024,11 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
         const ScrollArea* sa = horiz ? nullptr : scrollAreaAt(g.y);
         if (map && !(horiz && edge)) dragMode = DM_PAN;
         else if (horiz && hit && hit->kind == HK_ROW && (hit->flags & HF_ADJ) && *hit->sel == hit->value) dragMode = DM_ADJ;
-        else if (sa && sa->maxPos > 0) {
+        else if (sa && (sa->maxPos > 0 || sa->chat)) {
           dragMode = DM_PIXEL;  // a lista segue o dedo, sem escolher nada
           dragScroll = sa->s;
-          dragMax = sa->maxPos;
+          dragDir = sa->chat ? 1 : -1;
+          dragMax = sa->chat ? 1 << 24 : sa->maxPos;  // a conversa acerta o fim ao desenhar
           dragScroll->free = true;
           dragScroll->held = true;
           dragScroll->vel = 0;
@@ -2904,13 +3039,13 @@ static void touchGesture(const TouchHooks& h, const Gesture& g) {
       }
       if (dragMode == DM_PIXEL) {
         Scroll& s = *dragScroll;
-        s.pos -= g.dy;
+        s.pos += dragDir * g.dy;
         if (s.pos < 0) s.pos = 0;
         if (s.pos > dragMax) s.pos = float(dragMax);
         const uint32_t now = millis();
         const float dt = float(now - dragMs);
         if (dt > 0) {
-          const float v = -g.dy * 1000.0f / (dt < 8 ? 8 : dt);
+          const float v = dragDir * g.dy * 1000.0f / (dt < 8 ? 8 : dt);
           dragVel = dt > 100 ? v : dragVel * 0.35f + v * 0.65f;
         }
         dragMs = now;

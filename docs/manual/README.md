@@ -91,6 +91,7 @@ choose *Settings › System › Theme › light*. It changes at once, in every a
 | `‹` before the title | go back |
 | swipe sideways | next or previous tab. On the map a finger drags the map: to change tab, swipe from the top bar, the bottom bar or the edge of the screen |
 | drag up or down | the list follows your finger without selecting anything. A quick flick keeps it moving and a tap stops it |
+| drag inside a conversation | the messages follow your finger in the same way. You can type and send from there, and a new message does not move what you are reading |
 | tap a row | open it; in the settings, select it (switches change at once) |
 | on the map: drag, pinch, double tap | move and zoom |
 

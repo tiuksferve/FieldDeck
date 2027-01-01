@@ -1005,5 +1005,71 @@ int main() {
   shot("nos-toque-trackball");
   drag(160, 190, 160, 110, 4);  // deslize rápido: a lista continua com inércia
   shot("nos-toque-inercia");
+
+  // ── conversa: rola ao píxel com o dedo ──
+  {
+    auto put = [&](uint32_t i, const char* t) {
+      Message m;
+      m.id = 0x51000000u + i;
+      m.from = peers[i % 3].num;
+      m.to = 0xFFFFFFFF;
+      m.ms = g_simMs;
+      m.epoch = platform::epoch();
+      m.snr = 4.5f;
+      m.hops = 1;
+      snprintf(m.text, sizeof(m.text), "%s %u", t, unsigned(i));
+      g_msgs.add(m);
+    };
+    for (uint32_t i = 0; i < 40; i++) put(i, i % 4 ? SL("Mensagem de teste", "Test message") : SL("Uma mensagem mais comprida, para ocupar duas linhas no bal\xC3\xA3o da conversa", "A longer message, to take two lines in the chat bubble"));
+    key('2');
+    key(0x08);
+    press(IN_UP, 40);
+    press(IN_CLICK);  // canal 0
+    draw();
+    ui::ChatProbe cs = ui::chatProbe();
+    check(cs.pos == 0 && cs.sel == -1, "conversa: abre no fim");
+    dragStop(160, 80, 160, 117);
+    draw();
+    cs = ui::chatProbe();
+    check(fabsf(cs.pos - 37) < 0.5f && cs.free && cs.sel == -1, "conversa: segue o dedo ao pixel, sem escolher");
+    shot("conversa-toque-rolar");
+    key('a');
+    draw();
+    cs = ui::chatProbe();
+    check(fabsf(cs.pos - 37) < 0.5f && cs.typing, "conversa: escrever nao tira do sitio");
+    key(0x08);
+    const int before = cs.at;
+    put(100, SL("Chegou agora", "Just arrived"));
+    draw();
+    cs = ui::chatProbe();
+    check(cs.pos > 60 && cs.at == before + 1, "conversa: mensagem nova nao mexe no que se le");
+    const float p0 = cs.pos;
+    drag(160, 80, 160, 140, 4);
+    const float p1 = ui::chatProbe().pos;
+    draw();
+    cs = ui::chatProbe();
+    check(p1 >= p0 + 59 && cs.pos > p1 + 40, "conversa: inercia ao largar");
+    const float p2 = cs.pos;
+    press(IN_UP);
+    draw();
+    cs = ui::chatProbe();
+    check(!cs.free && cs.sel > 0 && fabsf(cs.pos - p2) < 45, "conversa: o trackball escolhe a que se ve");
+    shot("conversa-toque-trackball");
+    for (int i = 0; i < 40; i++) drag(160, 70, 160, 170, 3);
+    draw();
+    cs = ui::chatProbe();
+    const float top = cs.pos;
+    drag(160, 70, 160, 170, 3);
+    draw();
+    cs = ui::chatProbe();
+    check(cs.pos == top && cs.measured > 40, "conversa: para na mais antiga");
+    shot("conversa-toque-inicio");
+    key('o');
+    key('k');
+    key('\r');
+    draw();
+    cs = ui::chatProbe();
+    check(cs.pos == 0 && !cs.free, "conversa: ao enviar volta ao fim");
+  }
   return g_checkFail ? 1 : 0;
 }

@@ -516,6 +516,7 @@ static void openChat(const ConvKey& k) {
   chatKey = k;
   inChat = true;
   msgSel = -1;
+  chatReset(&msgSel);
   replyTo = 0;
   D.msgs->markRead(k, D.mesh->localNum());
   dirty = true;
@@ -694,12 +695,16 @@ static void drawChat() {
   int n = 0;
   for (size_t i = D.msgs->count(); i-- > 0;)
     if (D.msgs->keyOf(D.msgs->at(i), local) == chatKey) idx[n++] = uint16_t(i);
-  if (msgSel >= n) msgSel = n - 1;
   // caixa de escrita
   const int composeH = replyTo ? 40 : 26;
   const int bottom = BOTTOM - composeH;
   const int areaTop = TOP + 23;
-  drawBubbles(n, msgSel, areaTop, bottom, [&](int k, Bubble& b) {
+  const auto msgId = [&](int k, uint32_t& epoch) {
+    const Message& m = D.msgs->at(idx[k]);
+    epoch = m.epoch;
+    return m.id ^ (m.from * 31u) ^ (m.ms * 2654435761u);
+  };
+  drawBubbles(n, msgSel, areaTop, bottom, msgId, [&](int k, Bubble& b) {
     const Message& m = D.msgs->at(idx[k]);
     b.text = m.text;
     b.mine = m.from == local;
@@ -799,7 +804,7 @@ static void handleMsgs(const InputEvent& ev) {
         if (Message* sent = D.mesh->sendText(chatKey, compose, replyTo)) {
           compose[0] = 0;
           replyTo = 0;
-          msgSel = -1;
+          chatToEnd(&msgSel);
           if (sent->status == MSG_FAILED && sent->errorReason == 39)
             toast(L("Sem a chave dele: pedida NodeInfo, tente daqui a pouco", "No key yet: NodeInfo requested, retry soon"));
         } else {
@@ -1265,13 +1270,16 @@ static void drawMetrics() {
       chartCard(8, y, hw, BOTTOM - 5 - y, L("Saltos", "Hops"), "0 \xE2\x80\xA6 7", h, 8, mh, C_GOLD);
       const int kx = 8 + hw + 6;
       cv.fillRoundRect(kx, y, hw, BOTTOM - 5 - y, 7, C_PANEL);
+      // quatro linhas de 15 px: números grandes cabem inteiros
       snprintf(v, sizeof(v), "%u", unsigned(m.hopExhausted));
-      kvRow(kx, y + 2, hw, L("hop limit esgotado", "hop limit hit"), v,
-            m.rxTotal ? badPctColor(m.hopExhausted * 100.0f / m.rxTotal, 20, 40) : C_TEXT);
-      snprintf(v, sizeof(v), "%u/%u", unsigned(m.rxDirect), unsigned(m.rxRelayed));
-      kvRow(kx, y + 23, hw, L("diretos/relay", "direct/relayed"), v);
+      kvRow(kx, y, hw, L("hop limit esgotado", "hop limit hit"), v,
+            m.rxTotal ? badPctColor(m.hopExhausted * 100.0f / m.rxTotal, 20, 40) : C_TEXT, false);
+      snprintf(v, sizeof(v), "%u", unsigned(m.rxDirect));
+      kvRow(kx, y + 15, hw, L("diretos", "direct"), v, C_TEXT, false);
+      snprintf(v, sizeof(v), "%u", unsigned(m.rxRelayed));
+      kvRow(kx, y + 30, hw, L("retransmitidos", "relayed"), v, C_TEXT, false);
       if (m.snrN)
-        txt(kx + 8, y + 54, m.avgSnr() < snrFairDb() ? L("sinal fraco: antena?", "weak: check antenna") : L("sinal razo\xC3\xA1vel", "signal fine"),
+        txt(kx + 8, y + 48, m.avgSnr() < snrFairDb() ? L("sinal fraco: antena?", "weak: check antenna") : L("sinal razo\xC3\xA1vel", "signal fine"),
             m.avgSnr() < snrFairDb() ? C_ORANGE : C_ACCENT, F_SMALL);
       break;
     }
@@ -2446,6 +2454,10 @@ void begin(const Deps& deps) {
 }
 
 #ifdef UI_LAYOUT_CHECK
+ChatProbe chatProbe() {
+  const Scroll& s = scrollOf(&msgSel);
+  return ChatProbe{s.pos, s.free, compose[0] != 0, msgSel, bubbleN, bubbleAt(int(s.pos))};
+}
 // Simuladores: desenha o ecrã atual com a ajuda aberta (os textos que não cabem saem como LAYOUT).
 void layoutProbe() {
   const bool was = helpOpen;

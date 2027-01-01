@@ -92,6 +92,7 @@ escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda 
 | `‹` antes do título | voltar atrás |
 | deslizar para o lado | separador seguinte ou anterior. No mapa, o dedo desloca o mapa: para mudar de separador, deslize a partir da barra de cima, da de baixo ou da beira do ecrã |
 | arrastar para cima ou para baixo | a lista segue o dedo, sem escolher nada; um deslize rápido continua a andar e um toque pára-a |
+| arrastar dentro de uma conversa | as mensagens seguem o dedo da mesma forma. Pode escrever e enviar a partir daí, e uma mensagem nova não mexe no que está a ler |
 | tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
 | no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |
 

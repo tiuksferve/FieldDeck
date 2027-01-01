@@ -688,6 +688,30 @@ int main() {
   drag(160, 190, 160, 110, 4);  // deslize rápido: a lista continua com inércia
   shot("contactos-toque-inercia");
 
+  // ── conversa: rola ao píxel com o dedo ──
+  openConv(mc::CONV_CHANNEL, 0);
+  for (int i = 0; i < 12; i++) {
+    char t[64];
+    snprintf(t, sizeof(t), "Mensagem de teste %d", i);
+    me->sendChannel(0, t);
+    step(1500);
+  }
+  draw();
+  {
+    ui::Scroll& cs = ui::scrollOf(&ui::msgSel);
+    check(cs.pos == 0 && ui::msgSel == -1, "conversa: abre no fim");
+    dragStop(160, 80, 160, 117);
+    const float p = cs.pos;
+    check(fabsf(p - 37) < 0.5f && cs.free && ui::msgSel == -1, "conversa: segue o dedo ao pixel, sem escolher");
+    shot("conversa-toque-rolar");
+    press(IN_UP);
+    draw();
+    check(!cs.free && ui::msgSel > 0 && fabsf(cs.pos - p) < 45, "conversa: o trackball escolhe a que se ve");
+    press(IN_DOWN, 20);
+    draw();
+    check(cs.pos == 0 && ui::msgSel == -1, "conversa: trackball ate ao fim");
+  }
+
   // ── emoji na lista e na conversa: do tamanho da letra, sem sair da linha ──
   rui->node->sendDm(K(me), "\xF0\x9F\xA4\x96 Bot: recebido \xF0\x9F\x93\xA1\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD \xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\x87\xB5\xF0\x9F\x87\xB9 ok");
   step(1000);

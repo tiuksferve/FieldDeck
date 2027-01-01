@@ -642,6 +642,7 @@ static void openChat(const ConvKey& k) {
   chatKey = k;
   inChat = true;
   msgSel = -1;
+  chatReset(&msgSel);
   replyTo = 0;
   NODE.markRead(k);
   dirty = true;
@@ -868,9 +869,13 @@ static void drawChat() {
   cv.drawFastHLine(0, TOP + 22, W, C_LINE);
   static uint16_t idx[mc::MAX_MSGS];
   const int n = chatIndex(idx, mc::MAX_MSGS);
-  if (msgSel >= n) msgSel = n - 1;
   const int bottom = BOTTOM - (replyTo ? 40 : 26);
-  drawBubbles(n, msgSel, TOP + 23, bottom, [&](int k, Bubble& b) {
+  const auto msgId = [&](int k, uint32_t& epoch) {
+    const Message& m = NODE.messageAt(idx[k]);
+    epoch = m.epoch;
+    return m.id ^ (m.author * 31u) ^ (m.ms * 2654435761u);
+  };
+  drawBubbles(n, msgSel, TOP + 23, bottom, msgId, [&](int k, Bubble& b) {
     const Message& m = NODE.messageAt(idx[k]);
     b.text = m.text;
     char who[32];
@@ -1000,7 +1005,7 @@ static void handleMsgs(const InputEvent& ev) {
           snprintf(out, sizeof(out), "%s", compose);
         }
         bool ok = chatKey.kind == mc::CONV_CHANNEL ? NODE.sendChannel(int(chatKey.key), out) : NODE.sendDm(chatKey.key, out);
-        if (ok) { compose[0] = 0; msgSel = -1; replyTo = 0; }
+        if (ok) { compose[0] = 0; chatToEnd(&msgSel); replyTo = 0; }
         else toast(L("N\xC3\xA3o foi poss\xC3\xADvel enviar", "Could not send"));
       } else if (ev.key == 0x08) {
         if (compose[0]) backspaceUtf8(compose);
