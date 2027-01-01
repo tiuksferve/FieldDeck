@@ -375,6 +375,46 @@ static void background(uint32_t ms) {
   }
 }
 
+// FIELDDECK_FULL_DAY=1: junta às métricas as 24 h anteriores de uma rede fictícia com movimento de dia e
+// pouco à noite, para os gráficos aparecerem cheios (capturas das brochuras).
+static float gauss() {
+  float s = 0;
+  for (int i = 0; i < 12; i++) s += float(platform::random32() % 10000) / 10000.f;
+  return s - 6;
+}
+static float dayLoad(uint32_t ms) {  // 0,25 de madrugada … 1 ao fim da tarde
+  const float h = fmodf(9.0f + ms / 3600000.0f, 24.0f);  // EPOCH0 é às 09:00
+  return 0.25f + 0.75f * powf(0.5f + 0.5f * cosf((h - 17.5f) * 3.14159f / 12), 1.3f);
+}
+static void fullDay() {
+  static const uint16_t ports[] = {3, 3, 3, 3, 3, 67, 67, 67, 67, 4, 4, 1, 1, 71, 70, 5};
+  static const uint8_t hopsOf[] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4};
+  static const int relays[] = {0, 0, 0, 0, 1, 1, 8, 8, 5, 4};
+  const uint32_t now = g_simMs, H = 3600000;
+  for (int ago = 23; ago >= 0; ago--) {
+    const uint32_t from = (now / H - ago) * H, len = ago ? H : now % H;
+    const int n = ago < 6 ? 6 : int(95 * dayLoad(from)) + platform::random32() % 12;  // as últimas já têm a rede simulada
+    for (int i = 0; i < n; i++) {
+      const uint32_t t = from + uint64_t(len) * i / n;
+      const int hops = hopsOf[platform::random32() % sizeof(hopsOf)];
+      const float snr = std::min(11.5f, std::max(-19.5f, 2.5f - hops * 1.2f + 4.6f * gauss()));
+      g_metrics.onRx(t, 500 + platform::random32() % 700, snr, int16_t(-99 + 2.3f * snr + 6 * gauss()), hops,
+                     uint8_t(3 - std::min(hops, 3)), false, true, ports[platform::random32() % 16],
+                     hops ? uint8_t(peers[relays[platform::random32() % 10]].num) : 0);
+      if (i % 2 == 0) g_metrics.onTx(t, 900 + platform::random32() % 900, true);
+      if (i % 9 == 0) g_metrics.onDuplicate(t);
+    }
+  }
+  for (int i = 0; i < CHUTIL_SAMPLES; i++)
+    g_metrics.chutil[i] = std::max(0.4f, 15.0f * dayLoad(now - uint32_t(CHUTIL_SAMPLES - 1 - i) * 600000) + 2.2f * gauss());
+  g_metrics.chutilHead = 0;
+  g_metrics.chutilCount = CHUTIL_SAMPLES;
+  for (int i = 0; i < 18; i++) {
+    g_metrics.onDmSent();
+    g_metrics.onDmResult(i != 7, 1400 + platform::random32() % 3800);
+  }
+}
+
 // ── ecrã → PNG ──────────────────────────────────────────────────────────────
 static void putU32(std::vector<uint8_t>& v, uint32_t x) {
   for (int i = 3; i >= 0; i--) v.push_back(uint8_t(x >> (8 * i)));
@@ -530,6 +570,8 @@ static void openDm(uint32_t num) {
 int main() {
   mkdir("out", 0755);
   if (const char* sd = getenv("FIELDDECK_SD")) g_sdRoot = sd;
+  const bool day = getenv("FIELDDECK_FULL_DAY") != nullptr;
+  if (day) g_simMs += 24UL * 3600 * 1000;
   config::reset();
   Config& c = config::get();
   snprintf(c.longName, sizeof(c.longName), "CT7BRA T-Deck");
@@ -663,6 +705,7 @@ int main() {
   step(60000);
   // Mais umas horas de rede para as métricas.
   background(25UL * 60 * 1000);
+  if (day) fullDay();
 
   // ── capturas ──
   // As DMs de cima acordam o ecrã com o aviso animado; uma tecla fecha-o.

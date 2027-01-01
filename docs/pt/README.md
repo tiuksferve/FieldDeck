@@ -411,7 +411,7 @@ make -C tests/host test
 
 ### Capturas de ecrã
 
-`make -C tests/host screenshots` compila o `ui.cpp` com o LovyanGFX para Linux (sprite em memória, `tests/host/sim/`) e grava os PNG em `tests/host/sim/out/`. Com `FIELDDECK_SD=pasta` (onde existe `pasta/maps/…`) o mapa usa mosaicos. Os nós, nomes e posições são inventados.
+`make -C tests/host screenshots` compila o `ui.cpp` com o LovyanGFX para Linux (sprite em memória, `tests/host/sim/`) e grava os PNG em `tests/host/sim/out/`. Com `FIELDDECK_SD=pasta` (onde existe `pasta/maps/…`) o mapa usa mosaicos. Com `FIELDDECK_FULL_DAY=1` as métricas ficam com 24 h de tráfego inventado (usado nas brochuras). Os nós, nomes e posições são inventados.
 
 `make -C tests/host screenshots-mc` faz o mesmo para a interface MeshCore (`tests/host/sim/out-mc/`), com uma rede MeshCore simulada e chaves geradas na hora.
 

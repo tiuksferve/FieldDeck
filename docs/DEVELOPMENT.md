@@ -172,6 +172,7 @@ names and positions are made up.
 ```bash
 export FIELDDECK_LANG_EN=1           # English (Portuguese without it)
 export FIELDDECK_SD=/path/to/card    # optional: a folder with maps/{z}/{x}/{y}
+export FIELDDECK_FULL_DAY=1          # optional: 24 h of made-up traffic in the M-Powered metrics
 make -C tests/host screenshots       # M-Powered → tests/host/sim/out/
 make -C tests/host screenshots-mc    # MeshCore  → out-mc/
 make -C tests/host screenshots-map   # Coverage  → out-map/

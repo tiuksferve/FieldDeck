@@ -549,6 +549,7 @@ int main() {
 
   // Repetidores: entrar no Monsanto com palavra-passe e pedir o estado.
   key('6');
+  step(3000);  // o aviso anterior já saiu
   shot("repetidores");
   ui::focusKey = K(mons);
   ui::rptDetail = true;
@@ -583,6 +584,7 @@ int main() {
   ui::focusKey = K(rui->node);
   key('4');
   press(IN_DOWN);  // um nível mais afastado: vê-se o Monsanto no caminho
+  step(3000);
   shot("mapa-caminho");
   key('0');
   g_sdMaps = false;
