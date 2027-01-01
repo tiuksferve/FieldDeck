@@ -24,7 +24,7 @@ trackball. You don't need a phone or a computer to use them.
 | 🔵 **FieldDeck for MeshCore** | A complete MeshCore client: contacts, repeaters, rooms, #hashtag channels | [meshcore.md](docs/manual/meshcore.md) |
 | 🟠 **FieldDeck Coverage** | Maps how far both networks reach, with two-way probes and KML export | [coverage.md](docs/manual/coverage.md) |
 | 🟣 **FieldDeck Radio** | Amateur radio tools: satellites with Doppler, ADIF log, repeaters, DX cluster, CW | [radio.md](docs/manual/radio.md) |
-| 🩷 **FieldDeck Voice** *(prototype)* | Encrypted voice messages over LoRa, with position and an emergency mode | [voice.md](docs/manual/voice.md) |
+| 🔴 **FieldDeck Voice** *(prototype)* | Encrypted voice messages over LoRa, with position and an emergency mode | [voice.md](docs/manual/voice.md) |
 
 All five share the same interface and the same SD card. With the
 [Launcher](https://github.com/bmorcelli/Launcher) you can switch between them
@@ -96,7 +96,7 @@ without a cable. Each app keeps its own settings and data.
 - An ADIF log with QRZ upload and Cabrillo for contests.
 - Portuguese repeaters by distance, DX cluster, CW trainer, and antenna and coax calculators.
 
-### 🩷 Voice: voice messages over LoRa
+### 🔴 Voice: voice messages over LoRa
 
 | Recording | Messages | Emergency |
 |:---:|:---:|:---:|
