@@ -31,11 +31,12 @@ Ver [FieldDeck para MeshCore](#fielddeck-para-meshcore), [FieldDeck Cobertura](#
 > testadas no aparelho. A secção [Instalar e verificar](#instalar-e-verificar)
 > é a lista de verificação.
 
-**Versão 0.3.0:** nova navegação. Cada separador tem um ícone numa barra em
+**Versão 0.3.1:** cada separador tem um ícone numa barra em
 baixo (tocável), as teclas de cada ecrã passaram para uma ajuda (ⓘ ao lado do
 título, ou `?`) e os Nós e Contactos aparecem em cartões de duas colunas.
-As listas deslizam suavemente, com o trackball e com o dedo, e o ecrã só recebe
-as linhas que mudaram.
+As listas e as conversas deslizam suavemente, com o trackball e com o dedo, e o
+ecrã só recebe as linhas que mudaram. O tempo no ar da última hora vê-se em
+todas as apps que emitem.
 
 ---
 

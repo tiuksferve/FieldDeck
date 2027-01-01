@@ -31,7 +31,7 @@ All five share the same interface and the same SD card. With the
 without a cable. Each app keeps its own settings and data.
 
 > [!NOTE]
-> **Status: beta 0.3.0.** Some features may be missing, and not every situation
+> **Status: beta 0.3.1.** Some features may be missing, and not every situation
 > has been tested on the device yet. Voice is a prototype. The screenshots come
 > from the real interface code running in a simulator with made-up data.
 

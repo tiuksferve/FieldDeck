@@ -290,7 +290,7 @@ static void testLog() {
   Station st;
   st.call = "CT7BRA";
   st.myRef = "CT-0001";
-  size_t at = adifHeader(all, sizeof(all), "0.3.0");
+  size_t at = adifHeader(all, sizeof(all), "0.3.1");
   for (int i = 0; i < log.count(); i++) {
     adifRecord(log.at(i), st, rec, sizeof(rec));
     at += snprintf(all + at, sizeof(all) - at, "\n%s", rec);
@@ -365,7 +365,7 @@ static void testLog() {
   ct.name = "CQ-WW-SSB";
   ct.call = "CT7BRA";
   ct.grid = "IM58";
-  ct.version = "0.3.0";
+  ct.version = "0.3.1";
   cabrilloHeader(ct, "SSB", all, sizeof(all));
   check(!strncmp(all, "START-OF-LOG: 3.0\n", 18) && strstr(all, "CONTEST: CQ-WW-SSB\n") && strstr(all, "CALLSIGN: CT7BRA\n"),
         "cabeçalho Cabrillo");

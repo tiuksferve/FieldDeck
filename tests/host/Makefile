@@ -82,7 +82,7 @@ mc_phone_sim: mc_phone_sim.cpp mc_sim.h $(MC_SRC) ../../src/mc/mc_companion.cpp 
 	  ../../src/mc/mc_companion.cpp sim/stub/rng_stub.cpp mc_c.a
 
 # Capturas da interface MeshCore (rede simulada com o código oficial do MeshCore).
-sim/screenshots_mc: sim/screenshots_mc.cpp mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/specview.h ../../src/ui/kit.h ../../src/ui/bootanim.h $(MC_SRC) \
+sim/screenshots_mc: sim/screenshots_mc.cpp ../../src/app/appinfo.h mc_sim.h ../../src/mc/ui_mc.cpp ../../src/ui/specview.h ../../src/ui/kit.h ../../src/ui/bootanim.h $(MC_SRC) \
                     $(wildcard ../../src/mc/*.h) sim/lgfx_c.a mc_c.a
 	$(CXX) $(SIMFLAGS) $(MCDEFS) $(MCINC) -o $@ sim/screenshots_mc.cpp $(MC_SRC) ../../src/app/spectrum.cpp sim/stub/rng_stub.cpp \
 	  $(LGFX_SRC) sim/lgfx_c.a mc_c.a -lz -lpthread

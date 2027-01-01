@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "app/appinfo.h"
 #include "hw/chunked.h"
 #include "hw/clock.h"
 
@@ -22,7 +23,7 @@ void setErr(char* err, size_t cap, const char* s) {
   if (err && cap) snprintf(err, cap, "%s", s);
 }
 
-const char* UA = "FieldDeck-Radio/0.3 (T-Deck)";
+const char* UA = "FieldDeck-Radio/" FIELDDECK_VERSION " (T-Deck)";
 
 }  // namespace
 

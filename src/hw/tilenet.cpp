@@ -16,7 +16,7 @@ namespace {
 
 constexpr const char* NVS_NS = "fd-shared";  // comum a todas as apps
 constexpr const char* URL = "https://tile.openstreetmap.org/%d/%u/%u.png";
-constexpr const char* UA = "FieldDeck/0.3 (LILYGO T-Deck; tile cache on SD card)";
+constexpr const char* UA = "FieldDeck/" FIELDDECK_VERSION " (LILYGO T-Deck; tile cache on SD card)";
 constexpr size_t BUF = 192 * 1024;         // o maior mosaico OSM ronda os 100 KB
 constexpr uint32_t WANT_TTL_MS = 8000;     // um pedido que não se repete morre
 constexpr uint32_t IDLE_OFF_MS = 90000;    // sem pedidos: desliga o Wi-Fi
