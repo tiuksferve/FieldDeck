@@ -528,6 +528,8 @@ void setup() {
                 newKeys, exportKeys, importKey};
   deps.spectrum = &g_spec;
   deps.scan = scanSet;
+  deps.dutyHeld = [] { return g_radio.dutyHeld(); };
+  deps.airInfo = [](AirInfo& a) { g_radio.airInfo(a); };
   ui::begin(deps);
   ui::splash(TR("Defini\xC3\xA7\xC3\xB5" "es carregadas", "Settings loaded"));
   ui::splashWait(400);

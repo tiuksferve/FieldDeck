@@ -3,6 +3,7 @@
 // Uma rede fictícia (nomes e posições inventados) envia pacotes Meshtastic
 // reais, cifrados, ao router do firmware; o ecrã é um sprite LovyanGFX em
 // memória. Uso: make -C tests/host screenshots  →  tests/host/sim/out/*.png
+#include "air_demo.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -621,6 +622,8 @@ int main() {
   deps.bleState = [] { return g_bleState; };
   deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
   deps.touchEnabled = [] { return true; };
+  deps.airInfo = demoAir;
+  deps.dutyHeld = [] { return g_airFull; };
   deps.spectrum = &g_spec;
   deps.scan = [](bool on) { g_scanning = on; return on; };
   ui::begin(deps);
@@ -1071,5 +1074,13 @@ int main() {
     cs = ui::chatProbe();
     check(cs.pos == 0 && !cs.free, "conversa: ao enviar volta ao fim");
   }
+  // ── duty cycle esgotado ──
+  g_airFull = true;
+  key('\x08');
+  key('1');
+  key('6');
+  for (int i = 0; i < 8 && ui::metricsShown() != 2; i++) press(IN_DOWN);
+  shot("metricas-sem-tempo-no-ar");
+  g_airFull = false;
   return g_checkFail ? 1 : 0;
 }

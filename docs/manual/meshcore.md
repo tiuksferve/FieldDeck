@@ -57,7 +57,7 @@ the interface:
 | **Map** | contacts with a position (discovered ones not added yet are grey) and the path to the chosen contact, repeater by repeater: bright green and thick for the direct route, dark green and thin for the path of the last advert, dashed where a repeater's position is missing. Without a GPS fix, your position is the last one known |
 | **Navigation** | compass, distance and bearing to a contact (the top follows your GPS course or stays north: *Settings › System*) |
 | **Repeaters** | log in to a repeater, see its status and open rooms |
-| **Metrics** | overview, signal quality, time to confirmation, last-hop repeaters and radio reception (CRC errors and delays reading packets) |
+| **Metrics** | overview, signal quality, time to confirmation, last-hop repeaters, radio reception (CRC errors and delays reading packets) and the airtime used in the last hour |
 | **Sniffer** | every packet heard, with the MeshCore types |
 | **Spectrum** | the 868 MHz band, with the noise and how busy the network's channel is (below) |
 | **Settings** | name, public key, adverts, radio, channels, position, sound, Bluetooth, online map (Wi-Fi and style, shared by the apps), system |

@@ -107,9 +107,23 @@ enforces the limit, in every app:
 
 - messages wait in the queue and go out when there is airtime again;
 - all the apps share the same count;
+- the hour slides: the count does not reset on the hour. Each transmission stops counting 60
+  minutes after it was sent, so airtime comes back little by little;
 - switching off, restarting or changing app does not clear it;
 - with GPS time, the time spent switched off is deducted. Without GPS, stored
-  usage counts as recent until the clock is set.
+  usage counts as recent until the clock is set, and then ages only while the T-Deck is on.
+
+**Where to see the airtime used:**
+
+| App | Where |
+|---|---|
+| M-Powered | *Metrics*, page 3 (Channel & airtime) |
+| MeshCore | *Metrics*, page 5 (Airtime), with each minute of the last hour |
+| Coverage | *Live*, the line at the bottom |
+| Voice | *Talk* (bottom bar) and *Airtime* |
+
+It shows the seconds used and the limit, for example *20 of 360 s*, how much is free and when the
+next part frees up. The figure is the same in every app.
 
 **Bottom bar:** one icon per tab, always visible. The current tab sits in a green
 pill, and Messages has a red dot when there are unread messages.

@@ -192,6 +192,10 @@ for example 10 % per hour and 500 mW in 869.4–869.65 MHz.
 - The limit is checked in the radio driver, below every app. No setting bypasses it.
 - All the apps share one count over a sliding hour. It is kept in flash, so
   switching off, restarting or changing app does not clear it.
+- The hour slides: it does not reset on the hour. Each transmission stops counting 60 minutes
+  after it was sent, so airtime comes back little by little.
+- M-Powered and MeshCore (*Metrics*), Coverage (*Live*) and Voice show the airtime used, the
+  limit and when the next part frees up.
 - When the limit runs out, `DUTY` appears in the top bar and sending waits.
 - The amateur radio profile in Voice has no airtime limit. It needs a licence,
   sends unencrypted and puts the callsign in every packet.

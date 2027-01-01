@@ -61,7 +61,7 @@ one, so you can move without watching the screen.
 | | What it shows |
 |---|---|
 | **Map** | samples coloured by signal (green for 5 dB or more, then yellow, orange, and red below −10 dB). Circle = Meshtastic, square = MeshCore, ring = probe. The route of each network's last probe is drawn hop by hop with its SNR: out in bright green, back in dark green, dashed where a position is missing. `F` filters by network |
-| **Live** | both networks side by side: last packet heard, last probe, replies |
+| **Live** | both networks side by side: last packet heard, last probe, replies / probes sent. Below, the airtime used in the last hour |
 | **Samples** | the list of samples; OK shows the chosen one on the map |
 | **Spectrum** | the spectrum analyser (below) |
 | **Settings** | network, alternate, targets, distance and time between probes, sound, KML export, delete, online map (Wi-Fi and style, shared by the apps) |

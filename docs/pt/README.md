@@ -953,7 +953,11 @@ sub-banda ETSI da frequência; só o perfil de radioamador dispensa o da banda.
   conta.** Num corte de energia perdem-se no máximo uns 3 s.
 - Com hora de confiança (GPS, telemóvel, ou reinício sem corte de energia), o
   tempo que esteve desligado desconta-se. Sem ela, o que estava guardado conta
-  como se fosse de agora, por cautela, até o GPS acertar a hora.
+  como se fosse de agora, por cautela, até o GPS acertar a hora, e envelhece com
+  o tempo ligado. Enquanto houver tempo na conta, regrava-se a cada 5 minutos,
+  para essa idade não se perder ao reiniciar.
+- A hora é deslizante: cada emissão deixa de contar 60 minutos depois. O valor
+  vê-se nas *Métricas* (M-Powered e MeshCore), na *Medição* (Cobertura) e na Voz.
 - Com o limite esgotado:
   - o M-Powered guarda as mensagens na fila ("DUTY" na barra);
   - o MeshCore espera para enviar ("DUTY" na barra);

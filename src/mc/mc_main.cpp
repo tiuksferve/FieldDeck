@@ -483,6 +483,7 @@ void setup() {
   ui::McDeps deps{g_node,  applyConfig, reboot,    rebootToLauncher, saveContacts, radioOk, sdOk,
                   bleState, setBle,     blePin,    newBlePin,        appName,      touchEnabled, touch::setEnabled};
   deps.dutyHeld = dutyHeld;
+  deps.airInfo = [](AirInfo& a) { g_radio.airInfo(a); };
   deps.radioStats = [](ui::RadioStats& s) {
     s.rx = g_radio.rxCount();
     s.crc = g_radio.crcErrors();

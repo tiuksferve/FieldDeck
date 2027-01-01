@@ -144,6 +144,7 @@ bool LoRaRadio::transmit(const uint8_t* buf, size_t len) {
 }
 
 bool LoRaRadio::txAllowed(size_t len) { return ok_ && airguard::allows(airtimeMs(len)); }
+void LoRaRadio::airInfo(AirInfo& out) { airguard::info(out, airtimeMs(255)); }
 bool LoRaRadio::dutyHeld() { return ok_ && (airguard::held() || !txAllowed(255)); }  // nem o maior pacote cabe
 
 bool LoRaRadio::channelBusy() {

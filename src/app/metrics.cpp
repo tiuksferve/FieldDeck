@@ -77,6 +77,7 @@ void Metrics::onTx(uint32_t nowMs, uint32_t airMs, bool rebroadcast) {
   HourBucket& b = bucket(nowMs);
   b.tx++;
   b.txAirMs += airMs;
+  txAir_.add(nowMs, airMs);
   addAir(minBucketId_, minAir_, nowMs, airMs);
 }
 
@@ -107,16 +108,6 @@ float Metrics::channelUtilization(uint32_t nowMs) const {
   for (int i = 0; i < 6; i++)
     if (id - minBucketId_[i] < 6) sum += minAir_[i];
   return sum * 100.0f / 60000.0f;
-}
-
-uint32_t Metrics::txAirLastHourMs(uint32_t nowMs) const {
-  // Hora actual inteira + a fracção da anterior que ainda cabe na janela.
-  const HourBucket* cur = hour(nowMs, 0);
-  const HourBucket* prev = hour(nowMs, 1);
-  uint32_t into = nowMs % HOUR_MS;
-  uint32_t ms = cur ? cur->txAirMs : 0;
-  if (prev) ms += uint32_t(uint64_t(prev->txAirMs) * (HOUR_MS - into) / HOUR_MS);
-  return ms;
 }
 
 float Metrics::airUtilTx(uint32_t nowMs) const { return txAirLastHourMs(nowMs) * 100.0f / HOUR_MS; }

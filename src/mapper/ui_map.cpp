@@ -376,10 +376,9 @@ static void netCard(uint8_t net, int x, int y, int w, int h) {
       txt(x + 8, yy, L("sem resposta", "no reply"), C_RED, F_SMALLB);
     }
   }
-  yy += 13;
-  if (lp.sent) {
-    snprintf(buf, sizeof(buf), "%u/%u %s", lp.ok, lp.sent, L("respostas", "replies"));
-    txt(x + 8, yy, buf, C_DIM, F_SMALL);
+  if (lp.sent && !(act && e.probing())) {  // respostas / sondas enviadas
+    snprintf(buf, sizeof(buf), "%u/%u", lp.ok, lp.sent);
+    txt(x + w - 8, yy, buf, C_DIM, F_SMALL, textdatum_t::top_right);
   }
   hitAdd(x, y, w, h, HK_KEY, net == cov::NET_MT ? 'm' : 'c');
 }
@@ -401,9 +400,12 @@ static void drawLive() {
   txt(W - 12, y + 21, buf, C_DIM, F_SMALL, textdatum_t::middle_right);
   hitAdd(6, y, W - 12, 30, HK_KEY, 'r');
   y += 35;
-  const int ch = BOTTOM - y - 17, cw = (W - 18) / 2;
+  const int ch = BOTTOM - y - 30, cw = (W - 18) / 2;
   netCard(cov::NET_MT, 6, y, cw, ch);
   netCard(cov::NET_MC, 12 + cw, y, cw, ch);
+  AirInfo air;
+  if (D.airInfo) D.airInfo(air);
+  airStrip(air, 12, BOTTOM - 21, W - 24);
   // GPS
   const GpsState& g = gps::state();
   if (g.fix) snprintf(buf, sizeof(buf), "GPS %u sat \xC2\xB7 %.5f, %.5f \xC2\xB7 %u %s", g.sats, g.lat, g.lon,

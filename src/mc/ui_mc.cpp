@@ -94,7 +94,7 @@ static bool pwEditing = false;
 
 // Métricas, sniffer, configuração
 static int metricsPage = 0;
-static constexpr int METRICS_PAGES = 4;
+static constexpr int METRICS_PAGES = 5;
 static int snifSel = 0;
 static bool snifDetail = false;
 static int cfgSel = 1, cfgTop = 0;
@@ -1709,10 +1709,12 @@ static void handleRepeaters(const InputEvent& ev) {
 static void drawMetrics() {
   const mc::Metrics& m = NODE.metrics();
   const uint32_t now = millis();
+  AirInfo air;
+  if (D.airInfo) D.airInfo(air);
   char buf[96], v[48], sub[48];
   static const char* titlesPt[] = {"Vis\xC3\xA3o geral", "Qualidade RF e entrega", "Tr\xC3\xA1" "fego e repetidores",
-                                   "Rece\xC3\xA7\xC3\xA3o do r\xC3\xA1" "dio"};
-  static const char* titlesEn[] = {"Overview", "RF quality & delivery", "Traffic & repeaters", "Radio reception"};
+                                   "Rece\xC3\xA7\xC3\xA3o do r\xC3\xA1" "dio", "Tempo no ar"};
+  static const char* titlesEn[] = {"Overview", "RF quality & delivery", "Traffic & repeaters", "Radio reception", "Airtime"};
   txt(8, TOP + 10, (langEn ? titlesEn : titlesPt)[metricsPage], C_TEXT, F_BOLD, textdatum_t::middle_left);
   int px = W - 8 - (METRICS_PAGES - 1) * 6 - 12;
   for (int i = 0; i < METRICS_PAGES; i++) {
@@ -1741,11 +1743,10 @@ static void drawMetrics() {
       kpi(8 + 2 * (gw + 6), y, gw, gh, L("SNR m\xC3\xA9" "dio", "Avg SNR"), m.snrN ? v : "-",
           m.avgSnr() < snrFairDb() ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
       y += gh + 6;
-      const float up = now / 1000.0f;
-      snprintf(v, sizeof(v), "%.2f%%", up > 0 ? NODE.airTxMs() / 10.0f / up : 0);
-      snprintf(sub, sizeof(sub), "RX %.1f%%", up > 0 ? NODE.airRxMs() / 10.0f / up : 0);
-      kpi(8, y, gw, gh, "Airtime TX", v, sub,
-          dutyColor(up > 0 ? NODE.airTxMs() / 10.0f / up : 0, etsi::dutyPercent(mc::config().freqMHz, mc::config().bwKHz)));
+      snprintf(v, sizeof(v), "%.2f%%", air.pct());
+      if (air.unlimited()) snprintf(sub, sizeof(sub), "%s", L("sem limite", "no limit"));
+      else snprintf(sub, sizeof(sub), L("limite %.0f%%", "limit %.0f%%"), air.limitPct);
+      kpi(8, y, gw, gh, L("TX (1 h)", "TX (1 h)"), v, sub, airColor(air));
       if (m.dmSent) {
         snprintf(v, sizeof(v), "%lu%%", (unsigned long)(m.dmAcked * 100 / m.dmSent));
         snprintf(sub, sizeof(sub), "%lu %s %lu", (unsigned long)m.dmAcked, L("de", "of"), (unsigned long)m.dmSent);
@@ -1833,6 +1834,20 @@ static void drawMetrics() {
       yy += RH + 10;
       txt(W / 2, yy, L("Atrasos longos com muito tr\xC3\xA1" "fego podem perder pacotes.", "Long delays in heavy traffic can lose packets."),
           C_FAINT, F_SMALL, textdatum_t::top_center);
+      break;
+    }
+    case 4: {
+      const int ph = BOTTOM - 5 - y - gh - 6;
+      airCardFull(air, 8, y, CW, ph);
+      y += ph + 6;
+      const float up = now / 1000.0f;
+      const char* since = L("desde que ligou", "since power-on");
+      snprintf(v, sizeof(v), "%.2f%%", up > 0 ? NODE.airTxMs() / 10.0f / up : 0);
+      kpi(8, y, gw, gh, L("TX m\xC3\xA9" "dio", "Avg TX"), v, since, C_ORANGE);
+      snprintf(v, sizeof(v), "%.1f%%", up > 0 ? NODE.airRxMs() / 10.0f / up : 0);
+      kpi(8 + gw + 6, y, gw, gh, L("RX m\xC3\xA9" "dio", "Avg RX"), v, since, C_BLUE);
+      snprintf(v, sizeof(v), "%lu", (unsigned long)m.txTotal);
+      kpi(8 + 2 * (gw + 6), y, gw, gh, L("Pacotes TX", "Packets TX"), v, since, C_PURPLE);
       break;
     }
     case 2: {

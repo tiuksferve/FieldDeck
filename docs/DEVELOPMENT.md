@@ -225,7 +225,11 @@ band limit. **Every transmission must go through `LoRaRadio::transmit`.**
 - It is kept in NVS: written as soon as 3 s are pending, otherwise at most once a minute, and
   before a restart. A power cut loses about 3 s at most.
 - With a trusted clock, the time spent switched off is deducted. Without one, stored usage counts
-  as recent.
+  as recent, and it ages with uptime. While the ledger is not empty it is rewritten every
+  5 minutes, so that age survives restarts without a clock.
+- `LoRaRadio::airInfo` fills an `AirInfo` (used, limit, per minute, when it frees up) for the
+  screens; `kit.h` draws it (`airCardFull`, `airStrip`).
+- `airguard_tests` covers power cuts and restarts, with and without a clock.
 
 Limits per app:
 

@@ -3,6 +3,7 @@
 //
 // Nomes, posições e palavras-passe são inventados; as chaves são geradas na
 // hora. Uso: make -C tests/host screenshots-mc  →  tests/host/sim/out-mc/*.png
+#include "air_demo.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -340,6 +341,8 @@ int main() {
   deps.blePin = [] { return uint32_t(482915); };  // PIN de exemplo (no T-Deck é aleatório)
   deps.appName = [] { return "MeshCore (Android)"; };
   deps.touchEnabled = [] { return true; };
+  deps.airInfo = demoAir;
+  deps.dutyHeld = [] { return g_airFull; };
   ui::begin(deps);
 
   ui::splash(SL("Defini\xC3\xA7\xC3\xB5" "es carregadas (fd-meshcore)", "Settings loaded (fd-meshcore)"));
@@ -721,5 +724,12 @@ int main() {
   shot("conversa-emoji");
   key(0x08);
   shot("mensagens-emoji");
+  // ── duty cycle esgotado ──
+  g_airFull = true;
+  ui::inChat = false;
+  ui::tab = ui::T_METRICS;
+  ui::metricsPage = 4;
+  shot("metricas-sem-tempo-no-ar");
+  g_airFull = false;
   return g_checkFail ? 1 : 0;
 }

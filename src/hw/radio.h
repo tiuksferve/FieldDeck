@@ -1,6 +1,7 @@
 // radio.h — SX1262 do T-Deck através do RadioLib (partilha o SPI com ecrã e SD).
 // Comum às apps: os parâmetros LoRa vêm de cada protocolo.
 #pragma once
+#include "app/airledger.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,6 +40,7 @@ class LoRaRadio {
   bool dutyHeld();             // ficou um pacote de fora há pouco, ou a hora está cheia
   bool channelBusy();                             // cabeçalho LoRa a meio
   uint32_t airtimeMs(size_t len);
+  void airInfo(AirInfo& out);  // duty cycle da última hora, para o ecrã
   // Espectro: fixa o filtro e mede o RSSI instantâneo (dBm) em qualquer
   // frequência. Depois, reconfigure() devolve o rádio a uma rede. Enquanto
   // varre, não emite nem recebe (transmit() falha, channelBusy() fica true).

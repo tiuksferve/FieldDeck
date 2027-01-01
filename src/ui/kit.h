@@ -14,6 +14,7 @@
 #include <functional>
 
 #include "ui/mpowered_logo.h"
+#include "app/airledger.h"
 #include "app/appinfo.h"
 #include "app/geo.h"
 #include "app/platform.h"
@@ -1695,6 +1696,75 @@ static void kpi(int x, int y, int w, int h, const char* k, const char* v, const 
   txt(x + 9, y + 17, f, C_TEXT, F_TITLE);
   fit(sub, w - 14, f, sizeof(f), F_SMALL);
   txt(x + 9, y + 35, f, C_FAINT, F_SMALL);
+}
+
+// ── tempo no ar da última hora (duty cycle) ─────────────────────────────────
+// A conta é do rádio: todas as apps, e também o que se emitiu antes de reiniciar.
+static uint16_t airColor(const AirInfo& a) { return a.waitMs ? C_RED : dutyColor(a.pct(), a.limitPct); }
+static void fmtAirS(char* out, size_t cap, uint32_t ms) { snprintf(out, cap, ms && ms < 10000 ? "%.1f" : "%.0f", ms / 1000.0); }
+static void airUsedText(const AirInfo& a, char* out, size_t cap) {
+  char u[12];
+  fmtAirS(u, sizeof(u), a.usedMs);
+  if (a.unlimited()) snprintf(out, cap, L("%s s \xC2\xB7 sem limite", "%s s \xC2\xB7 no limit"), u);
+  else snprintf(out, cap, L("%s de %u s", "%s of %u s"), u, unsigned(a.limitMs / 1000));
+}
+static void airBar(const AirInfo& a, int x, int y, int w) {
+  cv.fillRoundRect(x, y, w, 4, 2, C_LINE);
+  if (a.unlimited() || !a.limitMs || !a.usedMs) return;
+  int fw = a.usedMs >= a.limitMs ? w : int(int64_t(w) * a.usedMs / a.limitMs);
+  cv.fillRoundRect(x, y, fw < 3 ? 3 : fw, 4, 2, airColor(a));
+}
+// Uma linha (ecrãs sem espaço para o cartão).
+static void airStrip(const AirInfo& a, int x, int y, int w) {
+  char b[48];
+  const char* t = L("Tempo no ar (1 h)", "Airtime (1 h)");
+  txt(x, y, t, C_DIM, F_SMALL, textdatum_t::middle_left);
+  airUsedText(a, b, sizeof(b));
+  txt(x + w, y, b, airColor(a), F_SMALLB, textdatum_t::middle_right);
+  const int x0 = x + txtW(t, F_SMALL) + 8, x1 = x + w - txtW(b, F_SMALLB) - 8;
+  if (x1 - x0 > 20) airBar(a, x0, y - 2, x1 - x0);
+}
+// Cartão: usado e limite, barra, o que liberta a seguir e quanto está livre.
+// Com altura (≥ 70), também cada minuto da última hora, o de agora à direita.
+static constexpr int AIR_CARD_H = 42;
+static void airCardFull(const AirInfo& a, int x, int y, int w, int h) {
+  char b[72], s[12];
+  cv.fillRoundRect(x, y, w, h, 7, C_PANEL);
+  txt(x + 8, y + 10, L("Tempo no ar \xC2\xB7 \xC3\xBAltima hora", "Airtime \xC2\xB7 last hour"), C_DIM, F_SMALL, textdatum_t::middle_left);
+  airUsedText(a, b, sizeof(b));
+  txt(x + w - 8, y + 10, b, airColor(a), F_BOLD, textdatum_t::middle_right);
+  airBar(a, x + 8, y + 20, w - 16);
+  const int old = a.oldest();
+  if (a.waitMs == UINT32_MAX) {
+    snprintf(b, sizeof(b), "%s", L("o maior pacote n\xC3\xA3o cabe no limite", "the largest packet exceeds the limit"));
+  } else if (a.waitMs) {
+    snprintf(b, sizeof(b), L("esgotado: volta daqui a %u min", "used up: back in %u min"), unsigned((a.waitMs + 59999) / 60000));
+  } else if (old >= 0) {
+    fmtAirS(s, sizeof(s), a.mins[old]);
+    snprintf(b, sizeof(b), L("liberta %s s daqui a %d min", "%s s frees up in %d min"), s, AirLedger::N - old);
+  } else {
+    snprintf(b, sizeof(b), "%s", L("nada emitido", "nothing sent"));
+  }
+  txt(x + 8, y + 33, b, a.waitMs ? C_RED : C_DIM, F_SMALL, textdatum_t::middle_left);
+  if (!a.unlimited()) {
+    fmtAirS(s, sizeof(s), a.freeMs());
+    snprintf(b, sizeof(b), L("livre %s s", "%s s free"), s);
+    txt(x + w - 8, y + 33, b, C_DIM, F_SMALL, textdatum_t::middle_right);
+  }
+  if (h < 70) return;
+  const int by = y + 44, bh = h - 44 - 18, cw = w - 16;
+  uint32_t peak = a.unlimited() ? 1 : a.limitMs / AirLedger::N;  // o limite gasto por igual
+  for (uint32_t m : a.mins) peak = max(peak, m);
+  for (int k = 0; k < AirLedger::N; k++) {
+    if (!a.mins[k]) continue;
+    const int bx = x + 8 + cw - (k + 1) * cw / AirLedger::N, bw = cw / AirLedger::N - 1;
+    const int v = max(1, int(int64_t(bh) * a.mins[k] / peak));
+    cv.fillRect(bx, by + bh - v, bw, v, k == old && !a.unlimited() ? C_GOLD : C_BLUE);
+  }
+  cv.drawFastHLine(x + 8, by + bh, cw, C_LINE);
+  txt(x + 8, y + h - 8, L("h\xC3\xA1 60 min", "60 min ago"), C_FAINT, F_SMALL, textdatum_t::middle_left);
+  txt(x + w - 8, y + h - 8, L("agora", "now"), C_FAINT, F_SMALL, textdatum_t::middle_right);
+  txt(x + w / 2, y + h - 8, L("todas as apps, por minuto", "all apps, per minute"), C_FAINT, F_SMALL, textdatum_t::middle_center);
 }
 
 // ── campos editáveis (definições) ───────────────────────────────────────────

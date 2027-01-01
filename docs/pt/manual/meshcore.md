@@ -55,7 +55,7 @@ forma, por isso a interface também:
 | **Mapa** | os contactos com posição (os descobertos, ainda por adicionar, a cinzento) e o caminho até ao contacto escolhido, repetidor a repetidor: verde vivo e grosso pela rota direta, verde escuro e fino pelo caminho do último advert, tracejado onde falta a posição de um repetidor. Online pelo Wi-Fi e guardado no cartão (*Configuração › Mapa*). Sem fix de GPS, a sua posição é a última conhecida |
 | **Navegação** | bússola, distância e rumo até um contacto (o cimo segue o rumo do GPS ou fica no norte, à escolha em *Configuração › Sistema*) |
 | **Repetidores** | entrar num repetidor, ver o estado dele e abrir as rooms |
-| **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação, repetidores do último salto e receção do rádio (erros de CRC e atrasos a ler pacotes) |
+| **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação, repetidores do último salto, receção do rádio (erros de CRC e atrasos a ler pacotes) e o tempo no ar gasto na última hora |
 | **Sniffer** | todos os pacotes ouvidos, com os tipos MeshCore |
 | **Espectro** | a banda dos 868 MHz, com o ruído e a ocupação do canal da rede (abaixo) |
 | **Configuração** | nome, chave pública, adverts, rádio, canais, posição, som, Bluetooth, mapa online (Wi-Fi e estilo, comuns às apps), sistema |

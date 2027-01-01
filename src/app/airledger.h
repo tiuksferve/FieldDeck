@@ -91,6 +91,31 @@ class AirLedger {
   uint32_t shift_ = 0;
 };
 
+// O estado do duty cycle, para mostrar no ecrã (todas as apps somadas).
+struct AirInfo {
+  uint32_t usedMs = 0;              // emitido na última hora
+  uint32_t limitMs = UINT32_MAX;    // UINT32_MAX = sem limite
+  float limitPct = 100;
+  uint32_t waitMs = 0;              // até caber o maior pacote (0 = já cabe)
+  uint32_t mins[AirLedger::N] = {}; // ms emitidos há a minutos
+
+  void from(const AirLedger& l, uint32_t nowMs, float pct, uint32_t biggestMs) {
+    usedMs = l.lastHourMs(nowMs);
+    limitPct = pct;
+    limitMs = pct >= 100 ? UINT32_MAX : uint32_t(pct * 36000.0f);
+    waitMs = limitMs == UINT32_MAX ? 0 : l.waitForMs(nowMs, limitMs, biggestMs);
+    l.snapshot(nowMs, mins);
+  }
+  bool unlimited() const { return limitMs == UINT32_MAX; }
+  float pct() const { return usedMs / 36000.0f; }  // % da hora
+  uint32_t freeMs() const { return unlimited() ? UINT32_MAX : usedMs < limitMs ? limitMs - usedMs : 0; }
+  int oldest() const {  // o minuto mais antigo com emissões (o próximo a sair), -1 = nenhum
+    for (int a = AirLedger::N - 1; a >= 0; a--)
+      if (mins[a]) return a;
+    return -1;
+  }
+};
+
 // O que fica na NVS (comum às apps: a NVS é a mesma em todas as partições).
 struct AirRecord {
   static constexpr uint32_t MAGIC = 0x41495231;  // "AIR1"

@@ -107,9 +107,23 @@ cada hora (por exemplo 10 % nos 869,4–869,65 MHz). É o próprio rádio que ob
 a cumprir o limite, em todas as apps:
 - as mensagens esperam na fila e saem quando voltar a haver tempo;
 - a conta é a mesma para todas as apps;
+- a hora é deslizante: a conta não volta a zero à hora certa. Cada emissão deixa
+  de contar 60 minutos depois de sair, e o tempo volta aos poucos;
 - a conta não se apaga ao desligar, ao reiniciar ou ao mudar de app;
 - com a hora do GPS, o tempo em que esteve desligado desconta-se. Sem GPS,
-  conta como recente até haver hora.
+  conta como recente até haver hora, e só envelhece com o T-Deck ligado.
+
+**Onde ver o tempo no ar gasto:**
+
+| App | Onde |
+|---|---|
+| M-Powered | *Métricas*, página 3 (Canal e airtime) |
+| MeshCore | *Métricas*, página 5 (Tempo no ar), com cada minuto da última hora |
+| Cobertura | *Medição*, a linha de baixo |
+| Voz | *Falar* (barra de baixo) e *Tempo no ar* |
+
+Mostra os segundos gastos e o limite, por exemplo *20 de 360 s*, quanto está
+livre e quando se liberta a parte seguinte. O valor é o mesmo em todas as apps.
 
 **Barra de baixo:** um ícone por separador, sempre à vista. O separador atual
 fica numa pílula verde e as Mensagens têm um ponto vermelho quando há mensagens

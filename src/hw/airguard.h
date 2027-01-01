@@ -14,7 +14,9 @@
 //    (num corte de energia perdem-se no máximo uns 3 s);
 //  · com hora de confiança (GPS, telemóvel, reinício sem corte) desconta-se o
 //    tempo que passou desligado; sem ela conta tudo como recente, até a hora
-//    ficar de confiança.
+//    ficar de confiança;
+//  · enquanto houver tempo emitido na conta, regrava-se de 5 em 5 minutos mesmo
+//    sem emitir: assim a conta também envelhece quando se reinicia sem hora.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -33,6 +35,7 @@ void refused();               // um pacote ficou de fora
 bool held();                  // recusou há menos de 30 s, ou a hora está cheia
 uint32_t usedMs();            // na última hora (também o que veio de antes)
 uint32_t waitMs(uint32_t needMs);
+void info(AirInfo& out, uint32_t biggestMs);  // para o ecrã
 AirLedger& ledger();
 void poll();                  // grava quando é preciso e acerta a idade com a hora
 void flush();                 // grava já (antes de reiniciar)

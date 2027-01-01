@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "app/airledger.h"
 #include "app/automations.h"
 #include "app/messages.h"
 #include "app/metrics.h"
@@ -40,6 +41,8 @@ struct Deps {
   // espectro: os dados e ligar/desligar o varrimento (a rede pára e volta)
   spec::Spectrum* spectrum = nullptr;
   bool (*scan)(bool on) = nullptr;
+  bool (*dutyHeld)() = nullptr;  // duty cycle esgotado: DUTY na barra de cima
+  void (*airInfo)(AirInfo& out) = nullptr;  // duty cycle da última hora (métricas)
 };
 
 void begin(const Deps& deps);
@@ -52,6 +55,7 @@ void touch(uint8_t n, const int16_t* xs, const int16_t* ys);  // leitura do ecr�
 void loop();        // redesenha quando há mudanças; desliga o ecrã
 #ifdef UI_LAYOUT_CHECK
 struct ChatProbe { float pos; bool free, typing; int sel, measured, at; };
+int metricsShown();     // simuladores: a página das métricas
 ChatProbe chatProbe();  // simuladores: a rolagem da conversa aberta
 void layoutProbe();  // simuladores: a ajuda do ecrã atual, à procura de textos cortados
 #endif

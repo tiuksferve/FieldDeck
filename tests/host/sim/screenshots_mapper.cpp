@@ -3,6 +3,7 @@
 //
 // O percurso, os nomes e as posições são inventados. Uso:
 //   make -C tests/host screenshots-map  →  tests/host/sim/out-map/*.png
+#include "air_demo.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -355,6 +356,8 @@ int main() {
   deps.radioOk = [] { return true; };
   deps.sdOk = [] { return true; };
   deps.touchEnabled = [] { return true; };
+  deps.airInfo = demoAir;
+  deps.dutyHeld = [] { return g_airFull; };
   deps.setTouch = [](bool) {};
   deps.radioInfo = [](uint8_t net, char* out, size_t cap) {
     snprintf(out, cap, "%s", net == cov::NET_MT ? "869,525 MHz \xC2\xB7 LongFast" : "869,618 MHz \xC2\xB7 SF8 \xC2\xB7 62.5 kHz");

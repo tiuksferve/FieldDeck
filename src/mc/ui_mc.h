@@ -5,6 +5,7 @@
 
 #include "hw/input.h"
 #include "mc/mc_node.h"
+#include "app/airledger.h"
 #include "app/spectrum.h"
 
 namespace ui {
@@ -40,6 +41,7 @@ struct McDeps {
   spec::Spectrum* spectrum = nullptr;
   bool (*scan)(bool on) = nullptr;
   bool (*dutyHeld)() = nullptr;  // duty cycle esgotado: DUTY na barra de cima
+  void (*airInfo)(AirInfo& out) = nullptr;  // duty cycle da última hora (métricas)
 };
 
 void begin(const McDeps& deps);

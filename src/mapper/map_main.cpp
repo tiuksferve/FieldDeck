@@ -459,6 +459,7 @@ void setup() {
                    rebootToLauncher, radioOk, sdOk, touchEnabled, touch::setEnabled, radioInfo,
                    &g_spec, scanSet, netFreq};
   deps.dutyHeld = dutyHeld;
+  deps.airInfo = [](AirInfo& a) { g_radio.airInfo(a); };
   ui::begin(deps);
   ui::splash(hadMt ? TR("Defini\xC3\xA7\xC3\xB5" "es M-Powered carregadas", "M-Powered settings loaded") : TR("M-Powered: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)", "M-Powered: no settings (defaults)"));
   ui::splash(hadMc ? TR("Defini\xC3\xA7\xC3\xB5" "es MeshCore (fd-meshcore)", "MeshCore settings (fd-meshcore)") : TR("MeshCore: sem defini\xC3\xA7\xC3\xB5" "es (valores por defeito)", "MeshCore: no settings (defaults)"));

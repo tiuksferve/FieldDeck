@@ -3,6 +3,7 @@
 // fiabilidade, latência, vizinhança e alcance. Tudo em RAM; o histórico longo
 // fica no CSV do cartão SD.
 #pragma once
+#include "app/airledger.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -45,7 +46,7 @@ class Metrics {
   // ── airtime (como o firmware: janela de 1 min para ChU, 1 h para TX) ──
   float channelUtilization(uint32_t nowMs) const;  // %
   float airUtilTx(uint32_t nowMs) const;           // % da última hora
-  uint32_t txAirLastHourMs(uint32_t nowMs) const;
+  uint32_t txAirLastHourMs(uint32_t nowMs) const { return txAir_.lastHourMs(nowMs); }
 
   // ── leitura ──
   uint32_t rxTotal = 0, rxDecoded = 0, rxUndecodable = 0, rxMqtt = 0, rxDirect = 0, rxRelayed = 0;
@@ -81,4 +82,5 @@ class Metrics {
   uint32_t minBucketId_[6] = {0};
   uint32_t minAir_[6] = {0};
   uint32_t lastSampleMs_ = 0;
+  AirLedger txAir_;  // a mesma janela deslizante do rádio (hw/airguard)
 };

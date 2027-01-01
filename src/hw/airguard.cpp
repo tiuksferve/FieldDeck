@@ -17,21 +17,32 @@ static uint32_t g_unsavedMs = 0, g_lastSaveMs = 0, g_refusedMs = 0;
 
 static constexpr uint32_t SAVE_AIR_MS = 3000;   // guarda logo com 3 s por guardar
 static constexpr uint32_t SAVE_EVERY_MS = 60000;
+static constexpr uint32_t SAVE_AGE_MS = 5 * 60000;  // sem emitir: só para a idade não se perder
+static bool g_stored = false;                       // o que está na NVS tem emissões
+static bool g_txSinceBoot = false;
+
+// A hora a guardar. Sem hora de confiança e sem nada emitido neste arranque,
+// a de quando se guardou mais o tempo ligado: passou pelo menos isso.
+static uint32_t epochToSave() {
+  if (const uint32_t e = clk::trustedEpoch()) return e;
+  return g_needShift && !g_txSinceBoot ? g_savedEpoch + millis() / 1000 : 0;
+}
 
 static void save() {
   AirRecord r;
-  r.fill(g_led, millis(), clk::trustedEpoch());
+  r.fill(g_led, millis(), epochToSave());
   Preferences p;
   if (p.begin("airguard", false)) {
     p.putBytes("rec", &r, sizeof(r));
     p.end();
   }
+  g_stored = !r.empty();
   g_unsavedMs = 0;
   g_lastSaveMs = millis();
 }
 
 static void onShutdown() {
-  if (g_unsavedMs) save();
+  if (g_unsavedMs || g_stored) save();
 }
 
 void begin() {
@@ -50,6 +61,7 @@ void begin() {
     r.restoreInto(g_led, AirRecord::shiftMin(r.epoch, boot));
     g_savedEpoch = r.epoch;
     g_needShift = r.epoch && !boot;
+    g_stored = true;
   }
   esp_register_shutdown_handler(onShutdown);
 }
@@ -67,6 +79,7 @@ bool allows(uint32_t airMs) {
 void onTx(uint32_t airMs) {
   begin();
   g_led.add(millis(), airMs);
+  g_txSinceBoot = true;
   g_unsavedMs += airMs ? airMs : 1;
   if (g_unsavedMs >= SAVE_AIR_MS) save();
 }
@@ -89,6 +102,11 @@ uint32_t waitMs(uint32_t needMs) {
   return g_led.waitForMs(millis(), limitMs(), needMs);
 }
 
+void info(AirInfo& out, uint32_t biggestMs) {
+  begin();
+  out.from(g_led, millis(), g_pct, biggestMs);
+}
+
 AirLedger& ledger() {
   begin();
   return g_led;
@@ -102,11 +120,12 @@ void poll() {
       g_led.setShift(AirRecord::shiftMin(g_savedEpoch, e - millis() / 1000));
     }
   }
-  if (g_unsavedMs && millis() - g_lastSaveMs >= SAVE_EVERY_MS) save();
+  const uint32_t since = millis() - g_lastSaveMs;
+  if ((g_unsavedMs && since >= SAVE_EVERY_MS) || (g_stored && since >= SAVE_AGE_MS)) save();
 }
 
 void flush() {
-  if (g_begun && g_unsavedMs) save();
+  if (g_begun && (g_unsavedMs || g_stored)) save();
 }
 
 }  // namespace airguard

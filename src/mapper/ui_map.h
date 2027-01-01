@@ -5,6 +5,7 @@
 
 #include "hw/input.h"
 #include "mapper/engine.h"
+#include "app/airledger.h"
 #include "app/spectrum.h"
 
 namespace ui {
@@ -28,6 +29,7 @@ struct MapDeps {
   bool (*scan)(bool on);
   float (*netFreq)(uint8_t net);
   bool (*dutyHeld)() = nullptr;  // duty cycle esgotado: DUTY na barra de cima
+  void (*airInfo)(AirInfo& out) = nullptr;  // duty cycle da última hora (métricas)
 };
 
 void begin(const MapDeps& deps);

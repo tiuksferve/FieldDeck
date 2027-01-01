@@ -168,7 +168,7 @@ static void drawTopBar() {
   tb.unread = unsigned(D.msgs->unreadTotal(D.mesh->localNum()));
   if (!D.radioOk()) tb.alert = "LoRa!";
   else if (specRunning()) { tb.alert = "ESP"; tb.alertColor = C_GOLD; }
-  else if (D.mesh->dutyCycleBlocked()) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
+  else if (D.dutyHeld ? D.dutyHeld() : D.mesh->dutyCycleBlocked()) { tb.alert = "DUTY"; tb.alertColor = C_ORANGE; }
   tb.ble = D.bleState ? D.bleState() : 0;
   tb.back = (tab == T_NODES && nodeDetail) || (tab == T_MSGS && inChat) || (tab == T_SNIFFER && snifDetail) ||
             (tab == T_CONFIG && editing);
@@ -1128,6 +1128,8 @@ static void handleTrace(const InputEvent& ev) {
 static void drawMetrics() {
   const Metrics& m = *D.metrics;
   const uint32_t now = millis();
+  AirInfo air;
+  if (D.airInfo) D.airInfo(air);
   char buf[96], v[48], sub[48];
   static const char* titlesPt[] = {"Vis\xC3\xA3o geral", "N\xC3\xB3 local", "Canal e airtime", "Qualidade RF",
                                    "Tr\xC3\xA1" "fego", "Fiabilidade e lat\xC3\xAAncia", "Vizinhan\xC3\xA7" "a e alcance",
@@ -1164,9 +1166,9 @@ static void drawMetrics() {
           m.avgSnr() < snrFairDb() ? L("sinal fraco", "weak signal") : L("sinal razo\xC3\xA1vel", "signal fine"), snrColor(m.avgSnr()));
       y += gh + 6;
       snprintf(v, sizeof(v), "%.1f%%", m.channelUtilization(now));
-      snprintf(sub, sizeof(sub), "TX %.2f%% / %.0f%%", m.airUtilTx(now), D.mesh->region().dutyCycle);
+      snprintf(sub, sizeof(sub), air.unlimited() ? "TX %.2f%%" : "TX %.2f%% / %.0f%%", air.pct(), air.limitPct);
       kpi(8, y, gw, gh, L("Canal (ChU)", "Channel (ChU)"), v, sub,
-          worseColor(chutilColor(m.channelUtilization(now)), dutyColor(m.airUtilTx(now), D.mesh->region().dutyCycle)));
+          worseColor(chutilColor(m.channelUtilization(now)), airColor(air)));
       if (m.dmSent) {
         snprintf(v, sizeof(v), "%u%%", unsigned(m.dmAcked * 100 / m.dmSent));
         snprintf(sub, sizeof(sub), "%u %s %u", unsigned(m.dmAcked), L("de", "of"), unsigned(m.dmSent));
@@ -1233,23 +1235,25 @@ static void drawMetrics() {
         mx = max(mx, s[i]);
       }
       snprintf(buf, sizeof(buf), "ChU %.1f%% %s", m.channelUtilization(now), L("agora", "now"));
-      const int h1 = 92;
+      const int h1 = 60;
       uint16_t sc[CHUTIL_SAMPLES];
       for (int i = 0; i < n; i++) sc[i] = chutilColor(s[i]);
       if (n) chartCard(8, y, CW, h1, buf, L("a cada 10 min", "every 10 min"), s, n, mx, C_CYAN, -1, sc);
       else {
         cv.fillRoundRect(8, y, CW, h1, 7, C_PANEL);
         txt(16, y + 5, buf, C_DIM, F_SMALL);
-        txt(W / 2, y + 46, L("primeira amostra aos 10 min", "first sample at 10 min"), C_FAINT, F_SMALL, textdatum_t::top_center);
+        txt(W / 2, y + 30, L("primeira amostra aos 10 min", "first sample at 10 min"), C_FAINT, F_SMALL, textdatum_t::top_center);
       }
-      y += h1 + 6;
+      y += h1 + 5;
+      airCardFull(air, 8, y, CW, AIR_CARD_H);
+      y += AIR_CARD_H + 5;
       float duty[HOURS];
       for (int i = 0; i < HOURS; i++) {
         const HourBucket* b = m.hour(now, HOURS - 1 - i);
         duty[i] = b ? b->txAirMs / 36000.0f : 0;  // % da hora
       }
-      const float limit = D.mesh->region().dutyCycle;
-      snprintf(buf, sizeof(buf), "%s", L("Duty cycle TX por hora", "TX duty cycle per hour"));
+      const float limit = air.limitPct;
+      snprintf(buf, sizeof(buf), "%s", L("TX desta app, hora a hora (24 h)", "This app's TX, hour by hour (24 h)"));
       snprintf(v, sizeof(v), "%s %.0f%%", L("limite", "limit"), limit);
       uint16_t dc[HOURS];
       for (int i = 0; i < HOURS; i++) dc[i] = dutyColor(duty[i], limit);
@@ -2454,6 +2458,7 @@ void begin(const Deps& deps) {
 }
 
 #ifdef UI_LAYOUT_CHECK
+int metricsShown() { return metricsPage; }
 ChatProbe chatProbe() {
   const Scroll& s = scrollOf(&msgSel);
   return ChatProbe{s.pos, s.free, compose[0] != 0, msgSel, bubbleN, bubbleAt(int(s.pos))};
