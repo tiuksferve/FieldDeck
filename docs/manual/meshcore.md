@@ -1,173 +1,176 @@
-# FieldDeck para MeshCore
+# FieldDeck for MeshCore
 
 [← Manual](README.md)
 
-## O que é
+## What it is
 
-Um cliente [MeshCore](https://github.com/meshcore-dev/MeshCore) completo no
-T-Deck, como a app companion mas sem telemóvel. Usa a biblioteca oficial do
-MeshCore, por isso fala com qualquer nó, repetidor ou room MeshCore.
+A complete [MeshCore](https://github.com/meshcore-dev/MeshCore) client on the
+T-Deck, like the companion app but without a phone. It uses the official MeshCore
+library, so it talks to any MeshCore node, repeater or room.
 
-## Para que serve
+| Contacts | Direct message | Channels |
+|:---:|:---:|:---:|
+| ![Contacts](../screenshots/meshcore/contacts.png) | ![Direct message](../screenshots/meshcore/direct-message.png) | ![Channels](../screenshots/meshcore/channels.png) |
 
-Para conversar numa rede MeshCore, onde as mensagens viajam por
-**repetidores** fixos e não por todos os nós. A rede organiza-se de outra
-forma, por isso a interface também:
+## What it is for
 
-- em vez de *nós*, há **contactos**: cada um tem uma chave e um tipo (pessoa,
-  repetidor, room ou sensor) e aparece quando se ouve o anúncio dele (*advert*);
-- as mensagens diretas seguem um **caminho** de repetidores, e o T-Deck mostra
-  quando foram entregues;
-- as **rooms** são salas de conversa guardadas num servidor da rede.
+Chatting on a MeshCore network, where messages travel through fixed **repeaters**
+rather than through every node. The network is organised differently, and so is
+the interface:
 
-## Primeiros passos
+- instead of *nodes* there are **contacts**. Each has a key and a type (person,
+  repeater, room or sensor) and appears when its announcement (*advert*) is heard;
+- direct messages follow a **path** of repeaters, and the T-Deck shows when they
+  were delivered;
+- **rooms** are chat rooms kept on a server in the network.
 
-1. Ligue a antena e o T-Deck. No primeiro arranque, a identidade do nó (a sua
-   chave) é criada e guardada.
-2. Em **Configuração**, escreva o nome do nó.
-3. Escolha o preset de rádio da sua comunidade. Em Portugal:
-   *Portugal 868* (869,618 MHz, SF7, 62,5 kHz, 4/6). Também há EU/UK Narrow e
-   Wide, EUA, Austrália, Nova Zelândia, ou valores à mão.
-   Logo abaixo, *Hash de rota* diz com quantos bytes cada repetidor se
-   identifica no caminho das mensagens que envia: 2 bytes por defeito (até 32
-   saltos e muito menos confusão entre repetidores), 1 byte para redes com
-   repetidores antigos, 3 bytes para redes muito grandes. As mensagens que
-   recebe chegam sempre, seja qual for o tamanho. A app MeshCore no telemóvel
-   também o pode mudar.
-   *Região (flood scope)*: se os repetidores da sua zona usam regiões, escreva
-   o nome da região (por exemplo `pt`, sem ou com `#`), igual ao dos
-   repetidores, maiúsculas incluídas. As mensagens que envia em inundação levam
-   então o código dessa região. Vazio = sem região (o normal).
-4. Em **Contactos**, carregue em `A` para enviar o seu advert: os outros passam
-   a vê-lo.
-5. Espere pelos adverts dos vizinhos. Os contactos aparecem sozinhos, se
-   *Configuração › Adicionar ao ouvir advert* estiver ligado. Se estiver
-   desligado, ficam em *descobertos* e adicionam-se em *Configuração ›
-   Adicionar descobertos*.
+## First steps
 
-## Separadores
+1. Attach the antenna and switch the T-Deck on. On first boot, the node's identity
+   (its key) is created and saved.
+2. In **Settings › Identity**, enter the node's name.
+3. Choose your community's radio preset. In Portugal: *Portugal 868* (869.618 MHz,
+   SF7, 62.5 kHz, 4/6). There are also EU/UK Narrow and Wide, USA, Australia and
+   New Zealand presets, or manual values.
+   - *Path hash* sets how many bytes each repeater uses to identify itself in the
+     path of the messages you send: 2 bytes by default (up to 32 hops and far less
+     confusion between repeaters), 1 byte for networks with old repeaters, 3 bytes
+     for very large networks. Messages sent to you arrive whatever the size. The
+     MeshCore phone app can change it too.
+   - *Region (flood scope)*: if the repeaters in your area use regions, enter the
+     region's name (for example `pt`, with or without `#`), exactly as on the
+     repeaters, including capitals. Messages you flood then carry that region's
+     code. Empty means no region, which is the usual case.
+4. Finish with **Settings › Save & apply**.
+5. In **Contacts**, press `A` to send your advert, so that others can see you.
+6. Wait for your neighbours' adverts. Contacts appear by themselves if *Settings ›
+   Add on advert* is on. If it is off, they stay *discovered* and you add them with
+   *Settings › Add discovered*.
 
-| | O que mostra |
+## Tabs
+
+| | What it shows |
 |---|---|
-| **Contactos** | pessoas, repetidores, rooms e sensores ouvidos, em cartões de dois por linha: tipo, saltos, sinal (ouvidos diretamente) ou distância, e há quanto tempo foram ouvidos |
-| **Mensagens** | canais, conversas diretas e rooms. Num canal, ↑↓ escolhe uma mensagem e `OK` responde (sai como `@[Nome] texto`, como na app MeshCore; as respostas mostram a mensagem citada). `Del` duas vezes apaga a conversa (num canal, só as mensagens) |
-| **Canais** | os canais de grupo ouvidos no ar, mesmo os que ainda não tem, e a procura por `#nome` |
-| **Mapa** | os contactos com posição (os descobertos, ainda por adicionar, a cinzento) e o caminho até ao contacto escolhido, repetidor a repetidor: verde vivo e grosso pela rota direta, verde escuro e fino pelo caminho do último advert, tracejado onde falta a posição de um repetidor. Online pelo Wi-Fi e guardado no cartão (*Configuração › Mapa*). Sem fix de GPS, a sua posição é a última conhecida |
-| **Navegação** | bússola, distância e rumo até um contacto (o cimo segue o rumo do GPS ou fica no norte, à escolha em *Configuração › Sistema*) |
-| **Repetidores** | entrar num repetidor, ver o estado dele e abrir as rooms |
-| **Métricas** | visão geral, qualidade do sinal, tempo até à confirmação, repetidores do último salto e receção do rádio (erros de CRC e atrasos a ler pacotes) |
-| **Sniffer** | todos os pacotes ouvidos, com os tipos MeshCore |
-| **Espectro** | a banda dos 868 MHz, com o ruído e a ocupação do canal da rede (abaixo) |
-| **Configuração** | nome, chave pública, adverts, rádio, canais, posição, som, Bluetooth, mapa online (Wi-Fi e estilo, comuns às apps), sistema |
+| **Contacts** | people, repeaters, rooms and sensors heard, as cards, two per row: type, hops, signal (if heard directly) or distance, and when last heard |
+| **Messages** | channels, direct conversations and rooms. On a channel, ↑↓ chooses a message and `OK` replies (sent as `@[Name] text`, as in the MeshCore app; replies show the quoted message). `Del` twice deletes the conversation (on a channel, only the messages) |
+| **Channels** | the group channels heard on the air, even those you don't have yet, and a search by `#name` |
+| **Map** | contacts with a position (discovered ones not added yet are grey) and the path to the chosen contact, repeater by repeater: bright green and thick for the direct route, dark green and thin for the path of the last advert, dashed where a repeater's position is missing. Without a GPS fix, your position is the last one known |
+| **Navigation** | compass, distance and bearing to a contact (the top follows your GPS course or stays north: *Settings › System*) |
+| **Repeaters** | log in to a repeater, see its status and open rooms |
+| **Metrics** | overview, signal quality, time to confirmation, last-hop repeaters and radio reception (CRC errors and delays reading packets) |
+| **Sniffer** | every packet heard, with the MeshCore types |
+| **Spectrum** | the 868 MHz band, with the noise and how busy the network's channel is (below) |
+| **Settings** | name, public key, adverts, radio, channels, position, sound, Bluetooth, online map (Wi-Fi and style, shared by the apps), system |
 
-## Espectro
+## Spectrum
 
-O separador **Espectro** mostra a banda dos 868 MHz: quem está a emitir, onde
-está o ruído e como está o canal da rede. O rádio mede o nível de sinal numa
-frequência de cada vez e percorre a faixa.
+![Spectrum](../screenshots/meshcore/spectrum.png)
 
-- **gráfico:** o último varrimento (barras), os máximos (amarelo) e o ruído de
-  fundo (cinzento). A linha MC marca a frequência da rede e o traço por baixo a
-  largura do canal. As sub-bandas da UE com limite de 1 % e 10 % ficam
-  sombreadas;
-- **cascata:** uma linha por varrimento, a mais recente em cima, com a cor pelo
-  sinal acima do ruído;
-- **indicadores do canal** (por baixo da cascata):
+The **Spectrum** tab shows the 868 MHz band: who is transmitting, where the noise
+is and how the network's channel is doing. The radio measures the signal level on
+one frequency at a time as it steps through the span.
 
-| Indicador | O que diz |
+- **graph:** the last sweep (bars), the peaks (yellow) and the noise floor (grey).
+  The MC line marks the network's frequency, and the mark below it the width of
+  the channel. The EU sub-bands with 1 % and 10 % limits are shaded;
+- **waterfall:** one line per sweep, newest at the top, coloured by the signal
+  above the noise;
+- **channel indicators** (below the waterfall):
+
+| Indicator | What it tells you |
 |---|---|
-| ruído | o ruído de fundo no canal da rede. Verde abaixo de −105 dBm; laranja ou vermelho quer dizer interferência perto (um carregador, um ecrã, outro rádio) |
-| descodifica até | o sinal mais fraco que ainda se lê com este ruído e o SF da rede (o SNR mínimo do LoRa). Com mais ruído, o alcance encolhe |
-| ocupação | em quantos varrimentos recentes o canal tinha alguém a emitir (6 dB acima do fundo) |
-| máx. fora do canal | o sinal mais forte no resto da faixa desde o último `X`: um vizinho barulhento ou outra rede |
-| sub-banda | o limite de emissão da sub-banda onde a rede está (10 % por hora em 869,4–869,65 MHz) |
+| noise | the noise floor on the network's channel. Green below −105 dBm; orange or red means interference nearby (a charger, a screen, another radio) |
+| decodes down to | the weakest signal that can still be read with this noise and the network's SF (LoRa's minimum SNR). More noise means less range |
+| busy | in how many recent sweeps someone was transmitting on the channel (6 dB above the floor) |
+| max. off-channel | the strongest signal in the rest of the span since the last `X`: a noisy neighbour or another network |
+| sub-band | the transmit limit of the network's sub-band (10 % per hour in 869.4–869.65 MHz) |
 
-| Tecla | |
+| Key | |
 |---|---|
-| OK | começa ou pára o varrimento |
-| ↑ / ↓ | ↑ pormenor: 2 MHz centrados na frequência da rede (passos de 25 kHz); ↓ banda toda: 863–870 MHz (passos de 100 kHz) |
-| ← → ou toque no gráfico | a varrer, move o cursor de frequência; parado, muda de separador |
-| `C` | cursor no canal da rede |
-| `F` | modo fixo: mede só a frequência do cursor e mostra os últimos 12 s e a ocupação |
-| `S` | som no modo fixo: tiques mais rápidos quanto mais forte o sinal (para procurar uma fonte ou apontar uma antena) |
-| `X` | limpa os máximos e a ocupação |
+| OK | start or stop sweeping |
+| ↑ / ↓ | ↑ detail: 2 MHz centred on the network's frequency (25 kHz steps); ↓ whole band: 863–870 MHz (100 kHz steps) |
+| ← → or a tap on the graph | while sweeping, moves the frequency cursor; when stopped, changes tab |
+| `C` | cursor on the network's channel |
+| `F` | fixed mode: measures only the cursor's frequency and shows the last 12 s and how busy it is |
+| `S` | sound in fixed mode: the stronger the signal, the faster the ticks (to find a source or aim an antenna) |
+| `X` | clear the peaks and the busy figure |
 
-Enquanto o espectro varre, o T-Deck **não recebe nem emite**: as mensagens
-que escrever, e as da app do telemóvel, esperam na fila. Ao sair do separador,
-travar o T-Deck ou o ecrã apagar, o rádio volta à rede sozinho (na barra de cima
-aparece `ESP` enquanto varre).
+While sweeping, the T-Deck **neither receives nor transmits**. Messages you
+write, and those from the phone app, wait in the queue. When you leave the tab,
+lock the T-Deck or the screen turns off, the radio returns to the network by
+itself. `ESP` shows in the top bar while sweeping.
 
-## Como fazer
+## How to…
 
-**Contactos:** `B` procura pelo nome ou pelo início da chave, `T` filtra por tipo, `S` muda a ordenação e `A` envia o seu
-advert. No contacto escolhido pode marcá-lo como favorito, repor o caminho
-(volta a procurar por inundação) ou removê-lo. O caminho aparece como
-"inundação", "direto" ou a lista de repetidores (por exemplo `Mons › Sint`).
+**Contacts:** `B` searches by name or by the start of the key, `T` filters by type,
+`S` changes the order and `A` sends your advert. On the chosen contact you can mark
+it as a favourite, reset the path (the next message floods to find it again) or
+remove it. The path shows as "flood", "direct" or the list of repeaters (for
+example `Mons › Sint`).
 
-**Mensagem direta:** escolha o contacto, escreva e carregue em Enter. O estado
-muda de *enviada* para *retransmitida* e depois para *entregue · 1,2 s* quando
-chega a confirmação. Sem confirmação, o T-Deck tenta 3 vezes; a última vai por
-inundação. Se nenhuma resultar, fica *sem ACK*.
+**Direct message:** choose the contact, type and press Enter. The status goes from
+*sent* to *relayed*, and then to *delivered · 1.2 s* when the confirmation arrives.
+Without one, the T-Deck tries 3 times, the last one by flood. If none works, it
+shows *no ACK*.
 
-**Canais:** além do canal *Public*, pode criar:
+**Channels:** besides the *Public* channel, you can create:
 
-- canais `#hashtag`: a chave sai do nome, por isso quem souber o nome entra;
-- canais privados, com chave aleatória, para partilhar só com quem quiser.
+- `#hashtag` channels: the key comes from the name, so anyone who knows the name
+  can join;
+- private channels with a random key, to share only with the people you choose.
 
-Em **Configuração › Canais**, clique num canal para escrever o nome (começado
-por `#` para um canal hashtag). A tecla **Espaço** liga e desliga o canal.
+In **Settings › Channels**, click a channel to type its name (starting with `#` for
+a hashtag channel). The **Space** key turns the channel on and off.
 
-Num canal não há confirmação. O T-Deck conta quantos repetidores ecoaram a
-mensagem.
+Channels have no delivery confirmation. The T-Deck counts how many repeaters
+echoed the message.
 
-**Encontrar canais:** o separador *Canais* lista cada canal de grupo que se
-ouve no ar. Cada pacote só traz um código de 1 byte (por exemplo `D6`). O
-T-Deck tenta dar-lhe nome com os canais que já tem, com o *Public* e com uma
-lista de `#hashtags` comuns. Só mostra um nome quando consegue decifrar a
-mensagem com ele, por isso não há nomes falsos.
+**Find channels:** the *Channels* tab lists every group channel heard on the air.
+Each packet only carries a 1-byte code (for example `D6`). The T-Deck tries to name
+it using the channels you already have, *Public* and a list of common `#hashtags`.
+It only shows a name when that name decrypts the message, so there are no false
+names.
 
-- **adicionado**: já está nas suas definições. `OK` abre a conversa.
-- **adicionar**: o nome foi descoberto. `OK` junta-o no primeiro lugar livre e
-  abre a conversa.
-- **privado**: ouve-se, mas sem a chave não se lê nem se sabe o nome. Peça a
-  chave a quem usa o canal.
+- **added**: already in your settings. `OK` opens the conversation.
+- **add**: the name was found. `OK` puts it in the first free slot and opens the
+  conversation.
+- **private**: it can be heard, but without the key it can be neither read nor
+  named. Ask someone who uses the channel for the key.
 
-`B` procura um nome: escreva-o (com ou sem `#`) e carregue em Enter. Se o canal
-já foi ouvido, fica escolhido na lista. Se ainda não, um segundo Enter junta-o
-na mesma. Para testar mais nomes de forma automática, ponha-os no cartão em
-`/fielddeck/meshcore/hashtags.txt`, um por linha.
+`B` searches for a name: type it (with or without `#`) and press Enter. If the
+channel has been heard, it is selected in the list. If not, a second Enter adds it
+anyway. To test more names automatically, put them on the card in
+`/fielddeck/meshcore/hashtags.txt`, one per line.
 
-**Repetidores e rooms:** em *Repetidores*, escolha um e entre com a
-palavra-passe (vazia para entrar como convidado). Pode pedir o estado: bateria,
-ruído, tempo de emissão, pacotes e duplicados. As rooms abrem-se daqui e
-funcionam como uma conversa.
+**Repeaters and rooms:** in *Repeaters*, choose one and log in with the password
+(empty to enter as a guest). You can request its status: battery, noise, airtime,
+packets and duplicates. Rooms open from here and work like a conversation.
 
-**Som:** avisos por canal, para diretas e para rooms. Em *Mensagens*, `M` ou um
-toque longo liga e desliga o som da conversa.
+**Sound:** alerts per channel, for direct messages and for rooms. In *Messages*, `M`
+or a long press turns the conversation's sound on or off.
 
-**App no telemóvel:** em **Configuração › App MeshCore no telemóvel
-(Companion) › Bluetooth**, ligue o Bluetooth. Na app MeshCore procure `MeshCore-<nome do nó>`
-e emparelhe com o PIN de 6 dígitos que aparece no T-Deck. A chave privada nunca
-sai do T-Deck.
+**Phone app:** in **Settings › MeshCore phone app (Companion)**, turn Bluetooth on.
+In the MeshCore app, look for `MeshCore-<node name>` and pair with the 6-digit PIN
+shown on the T-Deck. The private key never leaves the T-Deck.
 
-## A hora
+## The clock
 
-O MeshCore precisa de uma hora certa para as mensagens. Com GPS, a hora vem
-dele. Sem GPS, o T-Deck começa na data da versão do firmware e adota a hora
-mais recente dos adverts que ouvir.
+MeshCore needs the right time for its messages. With GPS, the time comes from it.
+Without GPS, the T-Deck starts at the firmware's build date and adopts the most
+recent time in the adverts it hears.
 
-## O que fica guardado
+## What is saved
 
-- Na memória do T-Deck: a identidade (chave) e as definições.
-- Na pasta `/fielddeck/meshcore/` do cartão: os contactos (`contacts.bin`), o
-  último sinal e caminho de cada um (`heard.bin`) e as mensagens. Tudo se repõe
-  ao ligar.
+- In the T-Deck's memory: the identity (key) and the settings.
+- In the `/fielddeck/meshcore/` folder on the card: the contacts (`contacts.bin`),
+  each one's last signal and path (`heard.bin`) and the messages. Everything is
+  restored at boot.
 
-## Problemas
+## Troubleshooting
 
-| | O que fazer |
+| | What to do |
 |---|---|
-| não aparece nenhum contacto | confirme o preset de rádio; envie o seu advert (`A`) e espere alguns minutos |
-| a mensagem direta fica *sem ACK* | o caminho pode ter mudado: reponha o caminho do contacto e tente de novo |
-| não consigo entrar num repetidor | confirme a palavra-passe; sem ela, entre como convidado |
-| `Sem cartão SD` | os contactos ficam só até desligar; use um cartão FAT32 até 32 GB |
+| no contacts appear | check the radio preset; send your advert (`A`) and wait a few minutes |
+| a direct message shows *no ACK* | the path may have changed: reset the contact's path and try again |
+| cannot log in to a repeater | check the password; without one, enter as a guest |
+| `No SD card` | contacts are only kept until you switch off; use a FAT32 card up to 32 GB |

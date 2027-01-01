@@ -1,13 +1,14 @@
-# Bibliotecas copiadas
+# Bundled libraries
 
-Usadas só pelo firmware FieldDeck MeshCore (`pio run -e tdeck-meshcore`).
+- **MeshCore/**: the MeshCore protocol core (packets, identities, encryption,
+  routing) and the chat layer (`helpers/BaseChatMesh`), copied unchanged from
+  [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore), commit
+  `0ec908371c9e3e6c9244edff323990cfcf794a88`. MIT licence (`MeshCore/LICENSE`).
+  Used by FieldDeck for MeshCore and FieldDeck Coverage.
+- **ed25519/**: Ed25519 by Orson Peters, as shipped with MeshCore. zlib licence.
+  Also used by the PKI direct messages of FieldDeck M-Powered.
+- **es7210/**: the T-Deck microphone driver. See [es7210/README.md](es7210/README.md).
 
-- **MeshCore/**: o núcleo do protocolo MeshCore (pacotes, identidades, cifra,
-  encaminhamento) e a camada de chat (`helpers/BaseChatMesh`), copiados sem
-  alterações de [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore),
-  commit `0ec908371c9e3e6c9244edff323990cfcf794a88`. Licença MIT (`MeshCore/LICENSE`).
-- **ed25519/**: Ed25519 de Orson Peters, como vem no MeshCore. Licença zlib.
-
-Usar o código oficial garante pacotes byte a byte iguais aos dos outros nós MeshCore.
-Para actualizar: copiar os mesmos ficheiros de uma versão nova e correr
-`make -C tests/host test`.
+Using the official code keeps the packets byte-for-byte identical to those of
+other MeshCore nodes. To update it, copy the same files from a newer version and
+run `make -C tests/host test`.

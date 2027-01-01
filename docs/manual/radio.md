@@ -1,131 +1,128 @@
-# FieldDeck Rádio
+# FieldDeck Radio
 
 [← Manual](README.md)
 
-## O que é
+## What it is
 
-Uma caixa de ferramentas para radioamadores no T-Deck: posição e locator,
-passagens de satélites com Doppler, Sol, Lua e propagação, registo de QSOs
-(ADIF, QRZ e Cabrillo para concursos), repetidores de Portugal, DX cluster,
-treino e emissão de CW e calculadoras de rádio.
+A toolbox for radio amateurs on the T-Deck: position and locator, satellite passes
+with Doppler, Sun, Moon and propagation, a QSO log (ADIF, QRZ, and Cabrillo for
+contests), Portuguese repeaters, DX cluster, CW training and sending, and radio
+calculators.
 
-## Para que serve
+| Satellite pass | Log | Repeaters |
+|:---:|:---:|:---:|
+| ![Satellite pass](../screenshots/radio/satellite-pass.png) | ![Log](../screenshots/radio/log.png) | ![Repeaters](../screenshots/radio/repeaters.png) |
 
-Para levar no bolso o que normalmente fica no computador da estação: numa
-atividade portátil (POTA, SOTA), a seguir um satélite, num concurso ou numa
-viagem. Não transmite em LoRa nem controla o rádio. Usa o GPS, o relógio, o
-cartão, o altifalante e o **Wi-Fi**. O Wi-Fi só se liga quando é preciso
-(atualizar dados, enviar ao QRZ, DX cluster) e desliga-se a seguir. Sem rede,
-aparece uma mensagem e tudo o resto continua a funcionar com os últimos dados
-guardados.
+## What it is for
 
-## Primeiros passos
+Carrying in your pocket what usually stays on the shack computer: for a portable
+activation (POTA, SOTA), a satellite pass, a contest or a trip. It does not
+transmit on LoRa and does not control your radio. It uses the GPS, the clock, the
+card, the speaker and **Wi-Fi**. Wi-Fi only turns on when it is needed (updating
+data, uploading to QRZ, DX cluster) and off again afterwards. Without a network you
+get a message, and everything else keeps working with the last data saved.
 
-1. Em **Configuração**, escreva o seu **indicativo**. Escreva também o
-   **locator**, para usar quando não houver GPS.
-2. Configure o **Wi-Fi** (nome da rede e palavra-passe) e o **fuso horário**.
-   A rede Wi-Fi é comum às apps FieldDeck: se já a escreveu noutra app (no
-   mapa online), já está aqui, e o que mudar aqui também muda nas outras.
-3. Em **Configuração › Actualizar pela Internet**, descarregue os dados: satélites (CelesTrak),
-   repetidores (REP) e propagação (hamqsl.com). Também pode carregar em `U`
-   nos separadores.
-4. Se usa o QRZ, escreva a **chave da API do logbook** (no site do QRZ:
-   *Logbook › Settings*). Fica só no T-Deck.
+## First steps
 
-A hora vem do GPS ou da internet (NTP). Sem hora certa não há passagens de
-satélites nem registo.
+1. In **Settings**, enter your **callsign**. Also enter your **locator**, for when
+   there is no GPS.
+2. Set up **Wi-Fi** (network name and password) and the **time zone**. The FieldDeck
+   apps share the Wi-Fi network: if you entered it in another app for the online
+   map, it is already here, and changing it here changes it there too.
+3. In **Settings › Update from the Internet**, download the data: satellites
+   (CelesTrak), repeaters (REP) and propagation (hamqsl.com). You can also press `U`
+   on the tabs.
+4. If you use QRZ, enter the **logbook API key** (on the QRZ site: *Logbook ›
+   Settings*). It stays on the T-Deck.
 
-Os algarismos `1` a `8` mudam de separador fora dos campos de texto.
+The time comes from GPS or the internet (NTP). Without the right time there are no
+satellite passes and no logging.
 
-## Separadores
+Digits `1` to `8` change tab outside text fields.
 
-### 1. Posição
-O locator com 6 e 10 caracteres, as coordenadas e a hora UTC e local. `L`
-pede um locator de destino e mostra a distância, o azimute e o percurso longo.
+## Tabs
 
-### 2. Satélites
-As próximas passagens nas 24 horas, acima da elevação mínima. O QO-100 aparece
-como "sempre"; o satélite que está a passar tem a marca "agora". Abra uma
-passagem para ver:
+### 1. Position
+The locator with 6 and 10 characters, the coordinates, and UTC and local time. `L`
+asks for a target locator and shows the distance, azimuth and long path.
 
-- o gráfico polar do percurso e o azimute e a elevação de agora;
-- as frequências já corrigidas do Doppler. ← → muda de transponder;
-- nos transponders lineares, ↑ ↓ sintoniza em passos de 1 kHz (o uplink acompanha,
-  invertido);
-- `R` regista o QSO com o satélite já preenchido.
+### 2. Satellites
+![Satellites](../screenshots/radio/satellites.png)
 
-Pode receber um aviso alguns minutos antes de o satélite nascer (*Configuração
-› Satélites › Aviso antes do AOS*). As frequências vêm de uma tabela incluída: confirme no site da
-AMSAT antes de um passe. Também pode usar a sua própria tabela (ver *O que fica
-guardado*).
+Passes in the next 24 hours above the minimum elevation. QO-100 shows as "always", and
+a satellite passing over shows "now". Open a pass to see:
 
-### 3. Sol e Lua
-Nascer e pôr do Sol, crepúsculo e a linha cinzenta (bom para DX em HF). Da
-Lua: posição, nascer e pôr, fase, distância e a perda EME a 2 m. Mostra também
-a propagação: índices solares (SFI, SSN, A, K, raios X) e o estado das bandas
-de dia e de noite.
+- the polar plot of the track, and the azimuth and elevation now;
+- the frequencies already corrected for Doppler. ← → changes transponder;
+- on linear transponders, ↑ ↓ tunes in 1 kHz steps (the uplink follows, inverted);
+- `R` logs the QSO with the satellite already filled in.
 
-### 4. Registo
-O livro de QSOs:
+You can get an alert a few minutes before the satellite rises (*Settings ›
+Satellites › Alert before AOS*). The frequencies come from a built-in table: check
+them on the AMSAT site before a pass. You can also use your own table (see *What is
+saved*).
 
-- **Registar:** escreva no campo escolhido; ↑ ↓ muda de campo e Enter regista.
-  ← → percorre as frequências habituais ou os modos.
-- **Avisos:** o T-Deck avisa se já trabalhou aquele indicativo e, em concurso,
-  se o contacto é duplicado (mesma banda e modo). O número de série do concurso
-  é automático.
-- **Lista:** `Q` envia ao QRZ (até 50 QSOs de cada vez; os enviados ficam
-  marcados), `C` exporta o Cabrillo do concurso e `D` duas vezes apaga um QSO.
+### 3. Sun & Moon
+Sunrise and sunset, twilight and the grey line (good for HF DX). For the Moon:
+position, rise and set, phase, distance and the EME loss at 2 m. It also shows
+propagation: solar indices (SFI, SSN, A, K, X-ray) and band conditions by day and
+by night.
 
-**Concurso:** em *Configuração › Concurso*, inicie o concurso antes de começar
-e termine-o no fim. Os QSOs feitos entretanto vão para o ficheiro Cabrillo.
+### 4. Log
+- **Logging:** type in the selected field; ↑ ↓ changes field and Enter logs. ← → goes
+  through the usual frequencies or the modes.
+- **Warnings:** the T-Deck tells you if you have already worked that callsign and, in a
+  contest, if the contact is a duplicate (same band and mode). The contest serial
+  number is automatic.
+- **List:** `Q` uploads to QRZ (up to 50 QSOs at a time; uploaded ones are marked),
+  `C` exports the contest Cabrillo and `D` twice deletes a QSO.
 
-### 5. Repetidores
-Os repetidores da REP, do mais perto para o mais longe. `B` filtra por banda,
-`M` por modo e `O` só os que estão no ar. O pormenor mostra as frequências de
-saída e de entrada, o tom, os modos, a localização, se está no ar e uma
-bússola a apontar para o repetidor. `R` regista um QSO
-feito por ele.
+**Contest:** in *Settings › Log and contests*, start the contest before you begin and
+end it when you finish. The QSOs in between go to the Cabrillo file.
+
+### 5. Repeaters
+Repeaters from REP (the Portuguese national society), nearest first. `B` filters by
+band, `M` by mode and `O` shows only those on the air. The details show the output and
+input frequencies, tone, modes, place, whether it is on the air and a compass pointing
+to it. `R` logs a QSO made through it.
 
 ### 6. DX cluster
-`C` liga ou desliga o cluster. Entra com o seu indicativo e mostra os últimos
-30 spots. `B` filtra pela banda, `X` limpa a lista e Enter passa o spot para o
-registo.
+`C` connects to or disconnects from the cluster. It logs in with your callsign and shows
+the last 30 spots. `B` filters by band, `X` clears the list and Enter passes the spot to
+the log.
 
-### 7. Ferramentas
-- **Calculadoras:** antenas (dipolo, vertical), ROE e potência (dBm, unidades S),
-  perdas no cabo coaxial, percurso rádio (horizonte, zona de Fresnel, perda em
-  espaço livre).
-- **Consulta:** plano de bandas IARU Região 1, tons CTCSS, código Q e alfabeto
-  fonético.
-- **CW:** treino pelo método de Koch (com espaçamento Farnsworth), emissor de CW
-  pelo altifalante e um temporizador que lembra de se identificar.
+### 7. Tools
+- **Calculators:** antennas (dipole, vertical), SWR and power (dBm, S units), coax loss,
+  radio path (horizon, Fresnel zone, free-space loss).
+- **Reference:** IARU Region 1 band plan, CTCSS tones, Q codes and phonetic alphabet.
+- **CW:** Koch-method trainer (with Farnsworth spacing), a CW sender through the speaker
+  and a timer that reminds you to identify.
 
-### 8. Configuração
-Indicativo, locator, Wi-Fi, chave do QRZ, servidor do cluster, satélites
-(elevação mínima e avisos), concurso, velocidade do CW, som, fuso horário e
-ecrã.
+### 8. Settings
+Callsign, locator, Wi-Fi, QRZ key, cluster server, satellites (minimum elevation and
+alerts), contest, CW speed, sound, time zone and screen.
 
-## O que fica guardado
+## What is saved
 
-Na pasta `/fielddeck/radio/` do cartão:
+In the `/fielddeck/radio/` folder on the card:
 
-| Ficheiro | |
+| File | |
 |---|---|
-| `registo.adi` | o registo, em ADIF. Cada QSO é gravado logo. Abre-se no Log4OM, no N1MM, no WSJT-X e noutros programas |
-| `concurso.log` | o Cabrillo do concurso, para enviar à organização |
-| `amateur.tle` | os dados orbitais dos satélites |
-| `repetidores.csv` | a lista de repetidores |
-| `solar.xml` | a última leitura da propagação |
-| `satelites.csv` | opcional: a sua tabela de frequências. Copie `satelites-exemplo.csv` e altere-o |
+| `registo.adi` | the log, in ADIF. Each QSO is written at once. Opens in Log4OM, N1MM, WSJT-X and other programs |
+| `concurso.log` | the contest Cabrillo, to send to the organisers |
+| `amateur.tle` | the satellites' orbital data |
+| `repetidores.csv` | the repeater list |
+| `solar.xml` | the last propagation data |
+| `satelites.csv` | optional: your own frequency table. Copy `satelites-exemplo.csv` and edit it |
 
-O Wi-Fi e a chave do QRZ ficam só na memória do T-Deck, nunca no cartão. A
-rede Wi-Fi fica num espaço comum a todas as apps FieldDeck.
+The Wi-Fi password and the QRZ key stay in the T-Deck's memory, never on the card. The
+Wi-Fi network is stored in a space shared by all the FieldDeck apps.
 
-## Problemas
+## Troubleshooting
 
-| | O que fazer |
+| | What to do |
 |---|---|
-| "sem rede" ao atualizar | confirme o Wi-Fi em *Configuração*; os dados antigos continuam a ser usados |
-| não aparecem passagens | falta a hora certa (GPS ou NTP) ou os dados dos satélites: atualize |
-| o QRZ recusa o envio | confirme a chave da API do logbook; os QSOs que já lá estão são marcados como duplicados |
-| o cluster não liga | precisa do indicativo e de Wi-Fi |
+| no network when updating | check Wi-Fi in *Settings*; the old data is still used |
+| no passes appear | the right time (GPS or NTP) or the satellite data is missing: update |
+| QRZ refuses the upload | check the logbook API key; QSOs already there are marked as duplicates |
+| the cluster does not connect | it needs your callsign and Wi-Fi |

@@ -1,152 +1,163 @@
-# Manual do FieldDeck
+# FieldDeck manual
 
-O FieldDeck é um conjunto de cinco aplicações para o **LILYGO T-Deck Plus**.
-Cada uma transforma o T-Deck num aparelho completo, sem telemóvel nem
-computador:
+FieldDeck is a set of five apps for the **LILYGO T-Deck Plus**. Each one turns
+the T-Deck into a complete device, with no phone or computer:
 
-| App | Para que serve | Manual |
+| App | What it is for | Manual |
 |---|---|---|
-| **Meshtastic** | conversar e acompanhar uma rede Meshtastic | [meshtastic.md](meshtastic.md) |
-| **MeshCore** | conversar numa rede MeshCore, com contactos, repetidores e rooms | [meshcore.md](meshcore.md) |
-| **Cobertura** | medir até onde chegam as redes Meshtastic e MeshCore, e analisar o espectro | [cobertura.md](cobertura.md) |
-| **Rádio** | ferramentas de radioamador: satélites, registo de QSOs, repetidores, DX cluster, CW | [radio.md](radio.md) |
-| **Voz** (protótipo) | mensagens de voz cifradas entre T-Decks pelo LoRa, enviadas ao largar o botão (ou em direto) | [voz.md](voz.md) |
+| **M-Powered** | chat on a Meshtastic network and keep an eye on it | [m-powered.md](m-powered.md) |
+| **MeshCore** | chat on a MeshCore network, with contacts, repeaters and rooms | [meshcore.md](meshcore.md) |
+| **Coverage** | measure how far the Meshtastic and MeshCore networks reach, and analyse the spectrum | [coverage.md](coverage.md) |
+| **Radio** | amateur radio tools: satellites, QSO log, repeaters, DX cluster, CW | [radio.md](radio.md) |
+| **Voice** (prototype) | encrypted voice messages between T-Decks over LoRa, sent when you release the button (or live) | [voice.md](voice.md) |
 
-> As apps ainda não foram testadas no T-Deck: este manual descreve o que o
-> firmware faz no simulador. Algum pormenor pode mudar depois dos primeiros
-> testes no aparelho.
+> This is a beta. Some features may be missing and not every situation has been
+> tested on the device yet. The screenshots use made-up data.
 
-## Antes de ligar
+In a hurry? Start with the [Quick guide (PDF)](../../FieldDeck-Quick-Guide.pdf).
 
-- **Ligue a antena LoRa antes de ligar o T-Deck.** Transmitir sem antena pode
-  danificar o rádio. Isto vale para a Meshtastic, a MeshCore, a Cobertura e a
-  Voz. A Rádio não usa o LoRa.
-- Use um cartão microSD **até 32 GB, formatado em FAT32**. Cada app guarda os
-  seus dados numa pasta própria, em `/fielddeck/`.
+## Before you switch on
 
-## Instalar e trocar de app
+- **Attach the LoRa antenna before you switch the T-Deck on.** Transmitting
+  without an antenna can damage the radio. This applies to M-Powered, MeshCore,
+  Coverage and Voice. Radio does not use LoRa.
+- Use a microSD card **up to 32 GB, formatted as FAT32**. Each app keeps its data
+  in its own folder inside `/fielddeck/`.
 
-Há duas formas de instalar:
+## Installing and switching apps
 
-- **Uma app só**: grava-se por USB e o T-Deck arranca sempre nela.
-- **Várias apps com o Launcher** ([bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)):
-  copie os ficheiros `FieldDeck-*.bin` para o cartão e escolha a app no menu do
-  Launcher. Em cada app, *Configuração › Voltar ao Launcher* reinicia para o
-  menu.
+There are two ways to install:
 
-As apps não apagam os dados umas das outras: cada uma tem as suas definições
-(na memória do T-Deck) e a sua pasta no cartão. Pode passar da Meshtastic para
-a MeshCore e voltar sem perder nada.
+- **One app only**: flash it over USB and the T-Deck always starts in it.
+- **Several apps with the Launcher** ([bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)):
+  copy the `FieldDeck-*.bin` files to the card and choose the app in the Launcher
+  menu. In each app, *Settings › Back to Launcher* restarts into that menu.
 
-## Ao ligar
+To update an app, copy the new `.bin` over the old one and use **Update** in the
+Launcher, not *Install*. Each *Install* adds another copy.
 
-Aparece uma animação com o nome FieldDeck na cor da app, o nome da app e um
-desenho que mostra o seu propósito. Em baixo ficam os créditos e, em letra
-pequena, o que o T-Deck está a preparar (teclado, cartão, GPS, rádio…). Se uma
-dessas linhas disser que algo falhou, veja a secção *Problemas* do manual da
-app.
+The apps do not erase each other's data. Each has its own settings (in the
+T-Deck's memory) and its own folder on the card.
 
-A animação dura cerca de 5 segundos. Quando o arranque termina, qualquer tecla
-a salta.
+## Switching to English
 
-## Comandos comuns a todas as apps
+The apps start in Portuguese. Do this once in each app:
 
-| Tecla | O que faz |
+1. Open the last tab, **Configuração** (Settings).
+2. Under **Sistema** (System), select **Idioma** (Language) and press OK. Choose
+   *English* and press OK again.
+3. In M-Powered and MeshCore, finish with **Save & apply** under *Actions*. The
+   other apps save at once.
+
+Menu paths in this manual use the English names.
+
+## At boot
+
+An animation shows the FieldDeck name in the app's colour, the app's name and a
+drawing of what it does. Below it are the credits and, in small print, what the
+T-Deck is getting ready (keyboard, card, GPS, radio…). If one of those lines says
+something failed, see *Troubleshooting* in that app's manual.
+
+The animation lasts about 5 seconds. Once the T-Deck is ready, any key skips it.
+
+## Controls shared by all the apps
+
+![The keys window, opened with the ? key](../screenshots/m-powered/help.png)
+
+| Key | What it does |
 |---|---|
-| carregar no trackball ~1 s | **travar**: apaga o ecrã e a luz do teclado. Travado (também depois do repouso), teclas, trackball a rolar e ecrã tátil não fazem nada; só um **clique no trackball** destrava. Só uma **mensagem direta** nova acorda o ecrã (Meshtastic e MeshCore), com um aviso animado: o envelope forma-se e aparece o nome de quem escreveu. Fica 8 s, ainda travado; o clique no trackball destrava e abre a conversa. As mensagens de canal só tocam o som (se estiver ligado). Na **Voz**, no separador *Falar*, segurar o trackball é para falar e não trava; uma fala que chega acende o ecrã |
-| trackball ← → | separador anterior ou seguinte (pára no primeiro e no último). Enquanto rola para cima ou para baixo, os pequenos toques para o lado são ignorados |
-| clique num valor das definições | entra no **ajuste**: o campo fica azul, ← → mudam o valor e outro clique confirma (↑ ↓ ou Backspace também saem). Assim um toque sem querer no trackball nunca muda nada |
-| trackball ↑ ↓ | escolher na lista ou deslocar |
-| clique no trackball | abrir, confirmar |
-| Enter | enviar ou confirmar |
-| Backspace | apagar; com o campo vazio, volta atrás |
-| algarismos `1`…`9` e `0` | saltar para um separador (fora dos campos de texto); o `0` é o 10.º (a Configuração no M-Powered e no MeshCore), menos no mapa, onde é o zoom automático |
-| clique enquanto escreve | acentos: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
-| `?` | **ajuda**: as teclas do ecrã em que está (fora dos campos de texto). Qualquer tecla, ou um toque em qualquer sítio do ecrã, fecha |
+| hold the trackball ~1 s | **lock**: turns off the screen and the keyboard light. While locked (also after the screen times out), the keys, the trackball and the touchscreen do nothing. Only a **trackball click** unlocks. Only a new **direct message** wakes the screen (M-Powered and MeshCore), with an animated alert and the sender's name. It stays for 8 s, still locked; a trackball click unlocks and opens the conversation. Channel messages only play their sound, if it is on. In **Voice**, on the *Talk* tab, holding the trackball is for talking and does not lock; an incoming voice message lights the screen |
+| trackball ← → | previous or next tab (stops at the first and last). Small sideways movements are ignored while you roll up or down |
+| click on a value in the settings | starts **adjusting**: the field turns blue, ← → change the value and another click confirms (↑ ↓ or Backspace also leave). An accidental roll never changes anything |
+| trackball ↑ ↓ | choose in a list, or scroll |
+| trackball click (OK) | open, confirm |
+| Enter | send or confirm |
+| Backspace (Del) | delete; goes back when the field is empty |
+| digits `1`…`9` and `0` | jump to a tab (outside text fields). `0` is the 10th (Settings in M-Powered and MeshCore), except on the map, where it is auto zoom |
+| click while typing | accents: `a` → `á` → `à` → `â` → `ã`, `c` → `ç`, `e` → `é` → `ê`… |
+| `?` | **help**: the keys for the current screen (outside text fields). Any key or a tap anywhere closes it |
 
-**Tema:** escuro por defeito. Para um ecrã claro, que se lê melhor ao sol,
-escolha *Configuração › Sistema › Tema › claro* (em todas as apps; muda logo).
+**Theme:** dark by default. For a light screen, easier to read in sunlight,
+choose *Settings › System › Theme › light*. It changes at once, in every app.
 
-**Ecrã tátil** (pode desligar-se em *Configuração › Sistema*):
+**Touchscreen** (can be turned off in *Settings*):
 
-| Gesto | O que faz |
+| Gesture | What it does |
 |---|---|
-| tocar num ícone da barra de baixo | ir para esse separador |
-| tocar no ⓘ ao lado do título | ajuda com as teclas do ecrã. Com a ajuda aberta, um toque em qualquer sítio fecha-a e não faz mais nada |
-| tocar no aviso de baixo | fecha-o (um toque noutro sítio também o fecha e faz o que faria) |
-| tocar no título | grelha com todos os separadores |
-| `‹` antes do título | voltar atrás |
-| deslizar para o lado | separador seguinte ou anterior. No mapa, o dedo desloca o mapa: para mudar de separador, deslize a partir da barra de cima, da de baixo ou da beira do ecrã |
-| arrastar para cima ou para baixo | a lista segue o dedo, sem escolher nada; um deslize rápido continua a andar e um toque pára-a |
-| tocar numa linha | abrir; nas definições, escolher (os interruptores mudam logo) |
-| no mapa: arrastar, pinça, duplo toque | deslocar e fazer zoom |
+| tap an icon in the bottom bar | go to that tab |
+| tap the ⓘ next to the title | the keys for this screen. A tap anywhere closes the window and does nothing else |
+| tap the notice at the bottom | close it (a tap elsewhere also closes it, and does what it normally does) |
+| tap the title | grid with all the tabs |
+| `‹` before the title | go back |
+| swipe sideways | next or previous tab. On the map a finger drags the map: to change tab, swipe from the top bar, the bottom bar or the edge of the screen |
+| drag up or down | the list follows your finger without selecting anything. A quick flick keeps it moving and a tap stops it |
+| tap a row | open it; in the settings, select it (switches change at once) |
+| on the map: drag, pinch, double tap | move and zoom |
 
-**Barra de cima:** o nome do separador com o ⓘ azul da ajuda; depois hora,
-GPS (verde com posição, amarelo à procura), bateria, Bluetooth (cinzento à
-espera, amarelo a emparelhar, azul com a app ligada) e mensagens por ler.
-À direita pode aparecer um aviso do rádio: **LoRa!** (o rádio não arrancou),
-**ESP** (a varrer o espectro) ou **DUTY**.
+**Top bar:** the tab name with the blue help ⓘ; then the time, GPS (green with a
+fix, yellow while searching), battery, Bluetooth (grey waiting, yellow pairing,
+blue with the app connected) and unread messages. A radio notice can appear on
+the right: **LoRa!** (the radio did not start), **ESP** (sweeping the spectrum)
+or **DUTY**.
 
-**DUTY: o tempo no ar da hora acabou.** Na Europa só se pode emitir uma parte de
-cada hora (por exemplo 10 % nos 869,4–869,65 MHz). É o próprio rádio que obriga
-a cumprir o limite, em todas as apps:
-- as mensagens esperam na fila e saem quando voltar a haver tempo;
-- a conta é a mesma para todas as apps;
-- a conta não se apaga ao desligar, ao reiniciar ou ao mudar de app;
-- com a hora do GPS, o tempo em que esteve desligado desconta-se. Sem GPS,
-  conta como recente até haver hora.
+**DUTY: the airtime for this hour is used up.** In Europe you may only transmit
+for part of each hour (for example 10 % in 869.4–869.65 MHz). The radio itself
+enforces the limit, in every app:
 
-**Barra de baixo:** um ícone por separador, sempre à vista. O separador atual
-fica numa pílula verde e as Mensagens têm um ponto vermelho quando há mensagens
-por ler. As teclas de cada ecrã já não ocupam o fundo: estão na ajuda, no ⓘ ou
-na tecla `?`.
+- messages wait in the queue and go out when there is airtime again;
+- all the apps share the same count;
+- switching off, restarting or changing app does not clear it;
+- with GPS time, the time spent switched off is deducted. Without GPS, stored
+  usage counts as recent until the clock is set.
 
-**Listas em cartões:** os *Nós* (M-Powered) e os *Contactos* (MeshCore)
-aparecem em cartões, dois por linha. ↑ ↓ percorre-os pela ordem de leitura (da
-esquerda para a direita, linha a linha) e ← → continua a mudar de separador.
+**Bottom bar:** one icon per tab, always visible. The current tab sits in a green
+pill, and Messages has a red dot when there are unread messages.
 
-**Rolar as listas:** todas as listas deslizam suavemente. Com o trackball, a
-lista acompanha a linha escolhida. Com o dedo, a lista segue o dedo e nenhuma
-linha fica escolhida. Depois, tocar numa linha escolhe-a, e mexer no trackball
-escolhe a primeira linha à vista. Quando há mais linhas, a seguinte aparece
-cortada em baixo.
+**Card lists:** *Nodes* (M-Powered) and *Contacts* (MeshCore) are shown as cards,
+two per row. ↑ ↓ goes through them in reading order, and ← → still changes tab.
 
-## Mapas
+**Scrolling:** with the trackball, the list follows the selected row. With a
+finger, the list follows the finger and nothing is selected. Afterwards, tapping
+a row selects it, and moving the trackball selects the first row in view. When
+there are more rows, the next one shows cut off at the bottom.
 
-O mapa das apps (M-Powered, MeshCore, Cobertura e Voz) vem do OpenStreetMap
-pelo Wi-Fi e fica guardado no cartão, para se usar depois sem rede.
+## Maps
 
-1. Em *Configuração → Mapa*, ligue **Mapa online (Wi-Fi)**.
-2. Escreva a **Rede Wi-Fi** e a **Palavra-passe**.
-3. Abra o mapa e navegue: o que falta no ecrã descarrega-se em segundo plano e
-   aparece ao fim de um momento. Ao mudar de zoom, o mesmo.
+![A route on the map](../screenshots/m-powered/map-route.png)
 
-O que se viu fica em `/maps/osm` no cartão. Da próxima vez, mesmo no campo e
-sem rede, o mapa já lá está. O Wi-Fi liga-se só quando falta algum mosaico e
-desliga-se sozinho um minuto e meio depois.
+The map in M-Powered, MeshCore, Coverage and Voice comes from OpenStreetMap over
+Wi-Fi and is saved on the card for use without a network.
 
-**Tudo é comum às apps.** O mapa guardado, a rede Wi-Fi e o estilo servem em
-todas as apps: configure numa e já está nas outras. O Rádio usa a mesma rede.
+1. In *Settings › Map*, turn on **Online map (Wi-Fi)**.
+2. Enter the **Wi-Fi network** and the **Password**.
+3. Open the map and move around. Whatever is missing on screen downloads in the
+   background and appears a moment later. The same happens when you zoom.
 
-**Estilo do mapa:** *escuro* ou *claro*, sem depender do tema da app. Os dois
-têm menos cor do que o OpenStreetMap, para se verem bem os nós e as rotas.
+What you have seen stays in `/maps/osm` on the card. Next time, even in the field
+with no network, the map is already there. Wi-Fi only turns on when a tile is
+missing, and turns itself off a minute and a half later.
 
-**Rotas:** o traceroute do M-Powered (tecla `M` no separador *Traceroute*), o
-caminho de um contacto no MeshCore e a última sonda da Cobertura aparecem no
-mapa salto a salto. A ida vai a verde vivo e a volta a verde escuro, cada uma
-com o sinal (SNR) de cada salto. Onde falta a posição de um nó, a linha fica
-tracejada.
+**The apps share everything**: the saved map, the Wi-Fi network and the style.
+Set them up in one app and they are ready in the others. Radio uses the same
+Wi-Fi network.
 
-Sem mapa online nem mosaicos no cartão, o mapa é um radar com anéis de
-distância. Para zonas sem rede também pode preparar um pacote no PC e copiá-lo
-para `/maps` (ferramentas `tools/vecmap.py` e `tools/maptiles.py`). Os pacotes
-têm de vir de uma fonte que permita descarregar mosaicos em lote: o
-openstreetmap.org não o permite.
+**Map style:** *dark* or *light*, independent of the app's theme. Both have less
+colour than OpenStreetMap, so that nodes and routes stand out.
 
-Sugestões e problemas: ct7bra.radio@gmail.com.
+**Routes:** the M-Powered traceroute (`M` on the *Traceroute* tab), the path to a
+MeshCore contact and the last Coverage probe are drawn hop by hop. The way out is
+bright green and the way back dark green, each with the signal (SNR) of every
+hop. Where a node's position is missing, the line is dashed.
+
+With no online map and no tiles on the card, the map is a radar with distance
+rings. For areas without a network you can also prepare a tile pack on a computer
+and copy it to `/maps` (see [Offline tile packs](../DEVELOPMENT.md#offline-tile-packs)).
+Packs must come from a source that allows bulk downloads; openstreetmap.org does not.
 
 ---
 
-As apps FieldDeck são independentes e não oficiais. Não são afiliadas nem
-aprovadas pelos projetos Meshtastic ou MeshCore. Meshtastic® é uma marca
-registada da Meshtastic LLC. Sem garantia: use por sua conta e risco.
+Suggestions and problems: ct7bra.radio@gmail.com.
+
+The FieldDeck apps are independent and unofficial. They are not affiliated with
+or endorsed by the Meshtastic or MeshCore projects. Meshtastic® is a registered
+trademark of Meshtastic LLC. No warranty: use at your own risk.
