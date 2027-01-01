@@ -93,7 +93,7 @@ As DMs, a configuração e a telemetria do nó, que o MeshDeckWeb pede ao
 ### 1. Gravar por USB
 
 ```bash
-cd ~/PycharmProjects/tDeck
+cd ~/PycharmProjects/FieldDeck
 ~/.venvs/pio/bin/pio run -e tdeck -t upload
 ~/.venvs/pio/bin/pio device monitor -e tdeck      # consola série, 115200
 ```
